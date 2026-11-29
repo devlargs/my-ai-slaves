@@ -744,6 +744,10 @@ function GeneralSettingsCard() {
   const [patterns, setPatterns] = useState("");
   const [busy, setBusy] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  // A CLI's settings only show once there's a subscription for it (Settings → Subscription accounts).
+  const accounts = useStore((s) => s.accounts);
+  const hasClaude = accounts.some((a) => a.provider === "claude-code");
+  const hasCursorAccount = accounts.some((a) => a.provider === "cursor-agent");
 
   useEffect(() => {
     if (!data) return;
@@ -893,7 +897,9 @@ function GeneralSettingsCard() {
           </Tooltip>
         </div>
 
+        {(hasClaude || hasCursorAccount) && (
         <div className="grid gap-4 sm:grid-cols-2">
+          {hasClaude && (
           <fieldset className="flex flex-col gap-2.5 rounded-lg border border-rule p-3.5">
             <legend className="px-1 text-xs font-semibold">Claude Code</legend>
             <Label>Binary</Label>
@@ -915,6 +921,8 @@ function GeneralSettingsCard() {
               }))}
             />
           </fieldset>
+          )}
+          {hasCursorAccount && (
           <fieldset className="flex flex-col gap-2.5 rounded-lg border border-rule p-3.5">
             <legend className="px-1 text-xs font-semibold">Cursor Agent</legend>
             <Label>Binary</Label>
@@ -944,7 +952,9 @@ function GeneralSettingsCard() {
               className="min-h-20 font-mono text-xs"
             />
           </fieldset>
+          )}
         </div>
+        )}
         <p className="text-[11px] text-muted-foreground">Saved to .data/settings.json · last saved {data.updatedAt}</p>
       </CardContent>
     </Card>
