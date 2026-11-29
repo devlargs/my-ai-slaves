@@ -48,7 +48,8 @@ packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with t
                   sends is the pure planRun in run-plan.ts), RepoActions (graph
                   toolbar: undo/redo/pull/branch), ScriptService
                   (runs a repo's package.json scripts from the Repos page, locally or over ssh; stopped on quit),
-                  AskService (the Ask page's chats, `.data/ask.json`: run at once, read-only, outside the queue)
+                  AskService (the Ask page's chats, `.data/ask.json`: run at once, read-only, outside the queue),
+                  GithubIssueWatcher (github-issues.ts: new GitHub issues → queued tasks, via the gh CLI)
   src/login       LoginService: drives `claude auth login` / `agent login` in a hidden pty
   src/remote        machine.ts (run git/CLIs locally or over ssh), hosts.ts (~/.ssh/config aliases)
   src/http, src/ws, src/security (Host / Origin / Sec-Fetch-Site guard; no token)
@@ -85,7 +86,8 @@ design.md         locked visual design system (Hallmark, Coral theme): read befo
 ## Data (`.data/`, gitignored, never commit it)
 
 Plain pretty-printed JSON: `settings.json`, `accounts.json`, `repos.json`, `queue.json`,
-`prompts.json` (saved prompt library), `ask.json` (Ask page chats; repo-less ones run in the scratch folder `ask/`), `knowledge/<repo>.json` (the repo's prompts; repos also carry
+`prompts.json` (saved prompt library), `github-issues.json` (per repo: issue numbers already queued + the last
+issue list's ETag), `ask.json` (Ask page chats; repo-less ones run in the scratch folder `ask/`), `knowledge/<repo>.json` (the repo's prompts; repos also carry
 a display name and `labels` for filtering, renaming never touches the folder), `activity/NNNN_activity.jsonl` (JSON Lines, only ever appended to, 5 MB rotation;
 older `NNNN_activity.json` files are still read) + `activity/activity-index.json` (summaries + usage cache, so startup
 doesn't parse every file; rebuilt when it doesn't match), `attachments/<id>/`,
@@ -160,6 +162,13 @@ desktop app also uses 3005 and refuses to start if it's taken).
   `GET/PUT /api/visibility` lists them. A hidden subscription stays logged in and is skipped by every chain (tasks
   and Ask); a hidden repo's queued tasks wait until it is shown again. Chain and order edits keep hidden ones in
   place. New lists or endpoints that name a repo or account must filter the same way.
+- **GitHub issues → tasks** (`services/github-issues.ts`): only through the `gh` CLI's own login (no token is
+  stored or read), only while the app is open and Settings → General "Allow issue polling" is on: every 2 minutes,
+  with ETags (an unchanged list is a 304). Each repo picks a mode on the Repos page (Off / Opened by me / Assigned to
+  me / With label / Any open issue); turning it on sets `since`, and issues opened before it are never imported.
+  The task message is the repo's template (`{number} {title} {body} {url}` filled in), visible and editable by
+  you, so it is the task message, not hidden text. `closeOnFinish` comments on and closes the issue only when you
+  click Mark finished. Hidden repos are skipped.
 - Cursor supports **one** account on this Mac (its login lives in the macOS Keychain under a fixed name).
 - **Remote repos (SSH, like VS Code Remote Explorer):** a repo or account can have a `host` (an alias from
   `~/.ssh/config`). For those, git and the CLI run **on that server** via `ssh` (`src/remote/machine.ts`):

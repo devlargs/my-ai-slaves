@@ -76,6 +76,16 @@ export function TaskDetail({ task }: { task: TaskView }) {
           {task.mode !== "auto" && <Meta label="mode" value={task.mode} />}
           {task.checkout && <Meta label="started on" value={`${task.checkout.ref}@${task.checkout.commit.slice(0, 7)}`} />}
           {!task.checkout && task.branch && <Meta label="old branch" value={task.branch.name} />}
+          {task.source && (
+            <div className="flex min-w-0 gap-1">
+              <dt className="text-muted-foreground/70">from</dt>
+              <dd className="truncate">
+                <a href={task.source.url} target="_blank" rel="noreferrer" className="text-signal-ink hover:underline">
+                  Issue #{task.source.number}
+                </a>
+              </dd>
+            </div>
+          )}
           <Meta label="id" value={task.id} />
         </dl>
         {task.waitingNote && (

@@ -1,0 +1,291 @@
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_ISSUE_TEMPLATE, type Task } from "@my-ai-slaves/shared";
+import { createAdapters } from "../src/providers";
+import { AccountService } from "../src/services/account-service";
+import { nullBroadcaster } from "../src/services/common";
+import { GithubIssueWatcher, issueMessage, parseGithubSlug } from "../src/services/github-issues";
+import { PromptAssembler } from "../src/services/prompt-assembler";
+import { PromptLibrary } from "../src/services/prompt-library";
+import { QueueService } from "../src/services/queue-service";
+import { RepoGit } from "../src/services/repo-git";
+import { RepoService } from "../src/services/repo-service";
+import { AttachmentStore } from "../src/storage/attachment-store";
+import { openDataStores } from "../src/storage/data-stores";
+import { fakeCli, memoryLogger, tempDir } from "./helpers";
+
+const FAKE_CLAUDE = fakeCli("fake-claude");
+const FAKE_GH = resolve(fileURLToPath(new URL("./fixtures/fake-gh.mjs", import.meta.url)));
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+
+/** Import was turned on at this moment: issues opened before it are never imported. */
+const NOW = new Date("2026-11-20T00:00:00Z");
+
+interface Script {
+  login?: string;
+  issues?: unknown[];
+  etag?: string;
+  state?: string;
+  status?: number;
+}
+
+const issue = (number: number, createdAt: string, extra: Record<string, unknown> = {}) => ({
+  number,
+  title: `Issue ${number}`,
+  body: `Body of ${number}`,
+  html_url: `https://github.com/o/n/issues/${number}`,
+  created_at: createdAt,
+  ...extra,
+});
+
+async function setup(opts: { gh?: string } = {}) {
+  await chmod(FAKE_CLAUDE, 0o755);
+  const dir = await tempDir();
+  const repoPath = join(dir, "my-repo");
+  await mkdir(repoPath);
+  sh(repoPath, "init", "-q", "-b", "main");
+  sh(repoPath, "config", "user.email", "test@example.com");
+  sh(repoPath, "config", "user.name", "Test");
+  await writeFile(join(repoPath, "README.md"), "hello\n");
+  sh(repoPath, "add", ".");
+  sh(repoPath, "commit", "-q", "-m", "init");
+  sh(repoPath, "remote", "add", "origin", "git@github.com:o/n.git");
+
+  const ghLog = join(dir, "gh.ndjson");
+  const scriptFile = join(dir, "gh-script.json");
+  process.env.FAKE_GH_LOG = ghLog;
+  process.env.FAKE_GH_SCRIPT = scriptFile;
+  process.env.FAKE_PROMPT_LOG = join(dir, "received.ndjson");
+  const script = (s: Script) => writeFile(scriptFile, JSON.stringify(s));
+  const ghCalls = async (): Promise<string[][]> =>
+    (await readFile(ghLog, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+
+  const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
+  await stores.settings.update((s) => {
+    s.providers["claude-code"].binary = FAKE_CLAUDE;
+    s.githubIssuePolling = true;
+  });
+  const adapters = createAdapters();
+  const accounts = new AccountService(stores, adapters, nullBroadcaster);
+  await accounts.create("work-claude", "claude-code");
+  const repos = new RepoService(stores, () => NOW);
+  const repo = await repos.register(repoPath);
+  await repos.update(repo.id, { accountChain: ["work-claude"] });
+  const queue = new QueueService({
+    stores,
+    accounts,
+    repos,
+    git: new RepoGit(),
+    assembler: new PromptAssembler({ globalBasePrompt: async () => "" }),
+    adapters,
+    broadcaster: nullBroadcaster,
+    attachments: new AttachmentStore(stores.paths.attachmentsDir),
+    prompts: new PromptLibrary(stores),
+  });
+  await queue.init();
+  const issues = new GithubIssueWatcher({
+    stores,
+    repos,
+    queue,
+    gh: { command: opts.gh ?? process.execPath, args: opts.gh ? [] : [FAKE_GH] },
+    now: () => NOW,
+  });
+  queue.onTaskFinished((t) => issues.closeIssueOnFinish(t));
+  return { stores, repos, queue, repo, issues, script, ghCalls, repoPath };
+}
+
+const listCalls = (calls: string[][]) => calls.filter((c) => c[0] === "api" && c[1] === "-i");
+const queryOf = (call: string[]) => call[call.length - 1] as string;
+
+async function waitFor<T>(fn: () => Promise<T | undefined | null | false>, timeoutMs = 10000): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const value = await fn();
+    if (value) return value as T;
+    if (Date.now() - start > timeoutMs) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+describe("parseGithubSlug", () => {
+  it("reads ssh, ssh:// and https remotes", () => {
+    expect(parseGithubSlug("git@github.com:o/n.git\n")).toBe("o/n");
+    expect(parseGithubSlug("git@github.com:o/n")).toBe("o/n");
+    expect(parseGithubSlug("ssh://git@github.com/o/n.git")).toBe("o/n");
+    expect(parseGithubSlug("https://github.com/o/n.git")).toBe("o/n");
+    expect(parseGithubSlug("https://github.com/o/my.repo")).toBe("o/my.repo");
+    expect(parseGithubSlug("https://gitlab.com/o/n.git")).toBeNull();
+  });
+});
+
+describe("issueMessage", () => {
+  it("fills the template once (values containing placeholders stay as they are)", () => {
+    const msg = issueMessage(DEFAULT_ISSUE_TEMPLATE, { number: 7, title: "Fix {url}", body: null, html_url: "U" });
+    expect(msg).toBe('#7 Fix {url}\n\n\n\nU\n\nWhen you commit this, end the commit message with "fixes #7".');
+  });
+});
+
+describe("GithubIssueWatcher", () => {
+  it("does nothing while issue polling is off in Settings", async () => {
+    const { stores, repos, repo, issues, ghCalls } = await setup();
+    await repos.update(repo.id, { githubIssues: { mode: "any" } });
+    await stores.settings.update((s) => {
+      s.githubIssuePolling = false;
+    });
+    await issues.pollAll();
+    expect(await ghCalls()).toEqual([]);
+  });
+
+  it("does nothing for repos with import off", async () => {
+    const { issues, ghCalls } = await setup();
+    await issues.pollAll();
+    expect(await ghCalls()).toEqual([]);
+  });
+
+  it("asks for each mode's issues", async () => {
+    const { repos, repo, issues, script, ghCalls } = await setup();
+    await script({ login: "me", issues: [] });
+    const base = "repos/o/n/issues?state=open&per_page=50&sort=created&direction=desc";
+    const expected: Array<[Parameters<RepoService["update"]>[1]["githubIssues"], string]> = [
+      [{ mode: "any" }, base],
+      [{ mode: "mine" }, `${base}&creator=me`],
+      [{ mode: "assigned" }, `${base}&assignee=me`],
+      [{ mode: "label", label: "ai task" }, `${base}&labels=ai%20task`],
+    ];
+    for (const [rule, query] of expected) {
+      await repos.update(repo.id, { githubIssues: rule });
+      await issues.pollAll();
+      expect(queryOf(listCalls(await ghCalls()).at(-1) as string[])).toBe(query);
+    }
+    // The login is asked once and cached.
+    expect((await ghCalls()).filter((c) => c.includes("user")).length).toBe(1);
+  });
+
+  it("refuses label mode without a label", async () => {
+    const { repos, repo } = await setup();
+    await expect(repos.update(repo.id, { githubIssues: { mode: "label", label: "  " } })).rejects.toThrow("Pick a label");
+  });
+
+  it("queues new issues oldest first with the template, skipping PRs, older issues and ones already queued", async () => {
+    const { stores, repos, repo, issues, queue, script, ghCalls } = await setup();
+    await repos.update(repo.id, { githubIssues: { mode: "any", template: "#{number}: {title}\n{body}\n{url}" } });
+    expect((await repos.get(repo.id)).githubIssues.since).toMatch(/^2026-11-20T/);
+    await script({
+      etag: 'W/"one"',
+      issues: [
+        issue(4, "2026-11-22T00:00:00Z"),
+        issue(3, "2026-11-21T00:00:00Z", { pull_request: { url: "x" } }),
+        issue(2, "2026-11-21T00:00:00Z", { body: null }),
+        issue(1, "2026-11-19T00:00:00Z"),
+      ],
+    });
+    await issues.pollAll();
+    let tasks = await queue.list();
+    expect(tasks.map((t) => t.message)).toEqual([
+      "#2: Issue 2\n\nhttps://github.com/o/n/issues/2",
+      "#4: Issue 4\nBody of 4\nhttps://github.com/o/n/issues/4",
+    ]);
+    expect(tasks[0]?.source).toEqual({ kind: "github-issue", repo: "o/n", number: 2, url: "https://github.com/o/n/issues/2" });
+    expect((await stores.githubIssues.read()).repos[repo.id]).toMatchObject({ imported: [2, 4], etag: 'W/"one"', slug: "o/n" });
+    expect(issues.status(repo.id)).toMatchObject({ slug: "o/n", error: null, lastPollAt: expect.any(String) });
+
+    // Same ETag → 304: nothing new.
+    await issues.pollAll();
+    expect(listCalls(await ghCalls()).at(-1)).toContain('If-None-Match: W/"one"');
+    expect((await queue.list()).length).toBe(2);
+
+    // A new ETag with the same issues: nothing queued twice.
+    await script({ etag: 'W/"two"', issues: [issue(4, "2026-11-22T00:00:00Z"), issue(2, "2026-11-21T00:00:00Z")] });
+    await issues.pollAll();
+    tasks = await queue.list();
+    expect(tasks.length).toBe(2);
+  });
+
+  it("a different query drops the saved ETag", async () => {
+    const { repos, repo, issues, script, ghCalls } = await setup();
+    await script({ etag: 'W/"one"', login: "me", issues: [] });
+    await repos.update(repo.id, { githubIssues: { mode: "any" } });
+    await issues.pollAll();
+    await repos.update(repo.id, { githubIssues: { mode: "mine" } });
+    await issues.pollAll();
+    expect(listCalls(await ghCalls()).at(-1)).not.toContain("-H");
+  });
+
+  it("skips hidden repos", async () => {
+    const { repos, repo, issues, script, ghCalls } = await setup();
+    await script({ issues: [issue(5, "2026-11-22T00:00:00Z")] });
+    await repos.update(repo.id, { githubIssues: { mode: "any" } });
+    await repos.setHidden(repo.id, true);
+    await issues.pollAll();
+    expect(await ghCalls()).toEqual([]);
+  });
+
+  it("turning import off clears the baseline", async () => {
+    const { repos, repo } = await setup();
+    await repos.update(repo.id, { githubIssues: { mode: "any" } });
+    await repos.update(repo.id, { githubIssues: { mode: "off" } });
+    expect((await repos.get(repo.id)).githubIssues.since).toBeNull();
+  });
+
+  it("says when gh is missing or logged out", async () => {
+    const missing = await setup({ gh: join(await tempDir(), "no-such-gh") });
+    await missing.repos.update(missing.repo.id, { githubIssues: { mode: "any" } });
+    await missing.issues.pollAll();
+    expect(missing.issues.status(missing.repo.id).error).toBe("GitHub CLI not found. Install it and run gh auth login.");
+
+    const out = await setup();
+    await out.script({ status: 401 });
+    await out.repos.update(out.repo.id, { githubIssues: { mode: "any" } });
+    await out.issues.pollAll();
+    expect(out.issues.status(out.repo.id).error).toBe("Log in with gh auth login.");
+
+    await out.repos.update(out.repo.id, { githubIssues: { mode: "mine" } });
+    await out.issues.pollAll();
+    expect(out.issues.status(out.repo.id).error).toBe("Log in with gh auth login.");
+  });
+
+  it("closes the issue with a comment when its task is marked finished (closeOnFinish)", async () => {
+    const { repos, repo, issues, queue, script, ghCalls } = await setup();
+    await repos.update(repo.id, { githubIssues: { mode: "any", closeOnFinish: true } });
+    await script({ state: "open", issues: [issue(9, "2026-11-22T00:00:00Z")] });
+    await issues.pollAll();
+    const [task] = await queue.list();
+    await waitFor(async () => (await queue.list()).find((t) => t.id === task?.id && t.status === "needs-review"));
+    await queue.markFinished(task?.id as string);
+    const calls = await waitFor(async () => {
+      const all = await ghCalls();
+      return all.some((c) => c.includes("PATCH")) && all;
+    });
+    expect(calls).toContainEqual(["api", "-X", "POST", "repos/o/n/issues/9/comments", "-f", "body=Done."]);
+    expect(calls).toContainEqual(["api", "-X", "PATCH", "repos/o/n/issues/9", "-f", "state=closed", "-f", "state_reason=completed"]);
+  });
+
+  it("names the new commit, and leaves closed issues and repos without closeOnFinish alone", async () => {
+    const { repos, repo, issues, script, ghCalls, repoPath } = await setup();
+    const head = sh(repoPath, "rev-parse", "HEAD").trim();
+    const task = {
+      id: "task_0001_x",
+      repo: repo.id,
+      checkout: { ref: "main", commit: "0".repeat(40) },
+      source: { kind: "github-issue", repo: "o/n", number: 3, url: "u" },
+    } as Task;
+
+    await issues.closeIssueOnFinish(task); // closeOnFinish is off
+    expect(await ghCalls()).toEqual([]);
+
+    await repos.update(repo.id, { githubIssues: { closeOnFinish: true } });
+    await script({ state: "closed" });
+    await issues.closeIssueOnFinish(task);
+    expect((await ghCalls()).some((c) => c.includes("-X"))).toBe(false);
+
+    await script({ state: "open" });
+    await issues.closeIssueOnFinish(task);
+    expect(await ghCalls()).toContainEqual(["api", "-X", "POST", "repos/o/n/issues/3/comments", "-f", `body=Done in ${head.slice(0, 7)}.`]);
+  });
+});

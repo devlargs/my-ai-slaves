@@ -1,0 +1,243 @@
+import { formatLocalIso, type GithubIssuesFile, type Repo, type Task, type TaskSource } from "@my-ai-slaves/shared";
+import { failureReason, runOn } from "../remote/machine";
+import type { DataStores } from "../storage/data-stores";
+import type { QueueService } from "./queue-service";
+import type { RepoService } from "./repo-service";
+
+/** How often the open app checks GitHub (index.ts). */
+export const GITHUB_POLL_MS = 120_000;
+
+interface IssueStatus {
+  slug: string | null;
+  lastPollAt: string | null;
+  error: string | null;
+}
+
+interface GithubIssue {
+  number: number;
+  title: string;
+  body: string | null;
+  html_url: string;
+  created_at: string;
+  pull_request?: unknown;
+}
+
+export interface GithubIssueWatcherDeps {
+  stores: DataStores;
+  repos: RepoService;
+  queue: QueueService;
+  /** The gh CLI to run (tests point it at a fake). Default: `gh`, or SLAVES_GH_BIN. */
+  gh?: { command: string; args: string[] };
+  now?: () => Date;
+}
+
+/** owner/name from a GitHub remote URL (ssh, ssh://, https); null for anything else. */
+export function parseGithubSlug(url: string): string | null {
+  const m = url
+    .trim()
+    .match(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/** The task message for an issue: the repo's template with {number} {title} {body} {url} filled in once. */
+export function issueMessage(template: string, issue: Pick<GithubIssue, "number" | "title" | "body" | "html_url">): string {
+  const values: Record<string, string> = {
+    number: String(issue.number),
+    title: issue.title,
+    body: issue.body ?? "",
+    url: issue.html_url,
+  };
+  return template.replace(/\{(number|title|body|url)\}/g, (_, key: string) => values[key] ?? "");
+}
+
+function defaultGh(): { command: string; args: string[] } {
+  const bin = process.env.SLAVES_GH_BIN;
+  if (!bin) return { command: "gh", args: [] };
+  if (/\.(mjs|js)$/i.test(bin)) return { command: process.execPath, args: [bin] };
+  return { command: bin, args: [] };
+}
+
+/** `gh api -i` output: status code, headers (lowercased names) and body. null = no HTTP status line. */
+function parseHttp(stdout: string): { status: number; headers: Map<string, string>; body: string } | null {
+  const lines = stdout.split(/\r?\n/);
+  const statusMatch = lines[0]?.match(/^HTTP\/[\d.]+\s+(\d{3})/);
+  if (!statusMatch) return null;
+  const headers = new Map<string, string>();
+  let i = 1;
+  for (; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (line === "") break;
+    const colon = line.indexOf(":");
+    if (colon > 0) headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return { status: Number(statusMatch[1]), headers, body: lines.slice(i + 1).join("\n") };
+}
+
+class GhError extends Error {}
+
+/**
+ * Turns new GitHub issues into queued tasks, only while the app runs and Settings' issue polling is on.
+ * Uses the gh CLI's own login (no token stored) and ETags, so an unchanged list costs no rate limit.
+ */
+export class GithubIssueWatcher {
+  private readonly gh: { command: string; args: string[] };
+  private readonly now: () => Date;
+  private readonly statuses = new Map<string, IssueStatus>();
+  private readonly inFlight = new Set<string>();
+  private login: string | null = null;
+
+  constructor(private readonly deps: GithubIssueWatcherDeps) {
+    this.gh = deps.gh ?? defaultGh();
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  status(repoId: string): IssueStatus {
+    return this.statuses.get(repoId) ?? { slug: null, lastPollAt: null, error: null };
+  }
+
+  async pollAll(): Promise<void> {
+    if (!(await this.deps.stores.settings.read()).githubIssuePolling) return;
+    const repos = (await this.deps.repos.list()).filter((r) => !r.hidden && r.githubIssues.mode !== "off" && !this.inFlight.has(r.id));
+    await Promise.all(repos.map((r) => this.poll(r)));
+  }
+
+  private async poll(repo: Repo): Promise<void> {
+    this.inFlight.add(repo.id);
+    const status = { ...this.status(repo.id) };
+    try {
+      const slug = await this.slugOf(repo);
+      status.slug = slug;
+      await this.importNew(repo, slug);
+      status.error = null;
+    } catch (error) {
+      status.error = this.errorText(error);
+    } finally {
+      status.lastPollAt = formatLocalIso(this.now());
+      this.statuses.set(repo.id, status);
+      this.inFlight.delete(repo.id);
+    }
+  }
+
+  private async slugOf(repo: Repo): Promise<string> {
+    let url = "";
+    try {
+      url = (await runOn(repo.host, "git", ["remote", "get-url", "origin"], repo.path, { timeoutMs: 30_000 })).stdout;
+    } catch {
+      throw new GhError("Not a GitHub repo");
+    }
+    const slug = parseGithubSlug(url);
+    if (!slug) throw new GhError("Not a GitHub repo");
+    return slug;
+  }
+
+  private async importNew(repo: Repo, slug: string): Promise<void> {
+    const rule = repo.githubIssues;
+    const params = ["state=open", "per_page=50", "sort=created", "direction=desc"];
+    if (rule.mode === "mine") params.push(`creator=${encodeURIComponent(await this.currentLogin())}`);
+    else if (rule.mode === "assigned") params.push(`assignee=${encodeURIComponent(await this.currentLogin())}`);
+    else if (rule.mode === "label") {
+      if (!rule.label) throw new GhError("Pick a label for issue import");
+      params.push(`labels=${encodeURIComponent(rule.label)}`);
+    }
+    const [owner, name] = slug.split("/") as [string, string];
+    const query = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues?${params.join("&")}`;
+
+    const saved = (await this.deps.stores.githubIssues.read()).repos[repo.id];
+    const etag = saved && saved.query === query && saved.slug === slug ? saved.etag : null;
+    const args = ["api", "-i", ...(etag ? ["-H", `If-None-Match: ${etag}`] : []), query];
+    const { stdout, stderr } = await runOn(null, this.gh.command, [...this.gh.args, ...args], null, {
+      timeoutMs: 60_000,
+      okExitCodes: [1],
+    });
+    const res = parseHttp(stdout);
+    if (!res) throw new GhError(stderr.trim() || "gh api failed");
+    if (res.status === 304) return;
+    if (res.status === 401) throw new GhError("Log in with gh auth login.");
+    if (res.status !== 200) throw new GhError(`GitHub answered ${res.status}: ${messageOf(res.body)}`);
+
+    const issues = JSON.parse(res.body) as GithubIssue[];
+    const since = rule.since ? new Date(rule.since).getTime() : Number.POSITIVE_INFINITY;
+    const imported = new Set(saved?.imported ?? []);
+    const fresh = issues
+      .filter((i) => !i.pull_request && new Date(i.created_at).getTime() >= since && !imported.has(i.number))
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+
+    for (const issue of fresh) {
+      const source: TaskSource = { kind: "github-issue", repo: slug, number: issue.number, url: issue.html_url };
+      await this.deps.queue.create({ repo: repo.id, message: issueMessage(rule.template, issue) }, { source });
+      // Saved right away, so a failure on the next one never queues this one twice.
+      await this.deps.stores.githubIssues.update((file) => {
+        const entry = entryOf(file, repo.id, slug);
+        if (!entry.imported.includes(issue.number)) entry.imported.push(issue.number);
+      });
+    }
+    const nextEtag = res.headers.get("etag") ?? null;
+    await this.deps.stores.githubIssues.update((file) => {
+      const entry = entryOf(file, repo.id, slug);
+      entry.etag = nextEtag;
+      entry.slug = slug;
+      entry.query = query;
+    });
+  }
+
+  private async currentLogin(): Promise<string> {
+    if (this.login) return this.login;
+    const { stdout } = await runOn(null, this.gh.command, [...this.gh.args, "api", "user", "--jq", ".login"], null, { timeoutMs: 30_000 });
+    const login = stdout.trim();
+    if (!login) throw new GhError("Log in with gh auth login.");
+    this.login = login;
+    return login;
+  }
+
+  private errorText(error: unknown): string {
+    if (error instanceof GhError) return error.message;
+    const reason = failureReason(error);
+    if (/ENOENT/.test(reason)) return "GitHub CLI not found. Install it and run gh auth login.";
+    if (/gh auth login|HTTP 401|Bad credentials/i.test(reason)) return "Log in with gh auth login.";
+    return reason;
+  }
+
+  /** After Mark finished: comment on and close the issue the task came from, when the repo asks for it. */
+  async closeIssueOnFinish(task: Task): Promise<void> {
+    const source = task.source;
+    if (!source) return;
+    const repo = (await this.deps.repos.list()).find((r) => r.id === task.repo);
+    if (!repo?.githubIssues.closeOnFinish) return;
+    try {
+      const path = `repos/${source.repo}/issues/${source.number}`;
+      const gh = (args: string[]) => runOn(null, this.gh.command, [...this.gh.args, ...args], null, { timeoutMs: 60_000 });
+      const state = (await gh(["api", path, "--jq", ".state"])).stdout.trim();
+      if (state !== "open") return;
+      let head: string | null = null;
+      try {
+        head = (await runOn(repo.host, "git", ["rev-parse", "HEAD"], repo.path, { timeoutMs: 30_000 })).stdout.trim() || null;
+      } catch {
+        head = null;
+      }
+      const body = head && head !== task.checkout?.commit ? `Done in ${head.slice(0, 7)}.` : "Done.";
+      await gh(["api", "-X", "POST", `${path}/comments`, "-f", `body=${body}`]);
+      await gh(["api", "-X", "PATCH", path, "-f", "state=closed", "-f", "state_reason=completed"]);
+    } catch (error) {
+      console.error(`Couldn't close ${source.repo}#${source.number}: ${failureReason(error)}`);
+    }
+  }
+}
+
+function entryOf(file: GithubIssuesFile, repoId: string, slug: string): GithubIssuesFile["repos"][string] {
+  let entry = file.repos[repoId];
+  if (!entry) {
+    entry = { imported: [], etag: null, slug, query: null };
+    file.repos[repoId] = entry;
+  }
+  return entry;
+}
+
+function messageOf(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { message?: unknown };
+    if (typeof parsed.message === "string") return parsed.message;
+  } catch {
+    // not JSON
+  }
+  return body.trim().slice(0, 200) || "no details";
+}

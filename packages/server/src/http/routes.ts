@@ -34,8 +34,9 @@ import type { AdapterRegistry } from "../providers";
 import type { AccountService } from "../services/account-service";
 import type { AskService } from "../services/ask-service";
 import { AvatarProxy } from "../services/avatar-proxy";
-import { badRequest, HttpError } from "../services/common";
+import { badRequest, HttpError, notFound } from "../services/common";
 import { CommandError } from "../services/git";
+import type { GithubIssueWatcher } from "../services/github-issues";
 import { EmptyMessageError, type PromptAssembler } from "../services/prompt-assembler";
 import { listRemoteHosts } from "../remote/hosts";
 import type { PromptLibrary } from "../services/prompt-library";
@@ -64,6 +65,8 @@ export interface RouteDeps {
   git: RepoGit;
   actions: RepoActions;
   scripts: ScriptService;
+  /** GitHub issues → queued tasks. */
+  issues: GithubIssueWatcher;
   /** Commit-graph avatars; defaults to one that fetches from Gravatar. */
   avatars?: AvatarProxy;
 }
@@ -80,7 +83,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 const params = (req: { params: unknown }) => req.params as { id: string };
 
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
-  const { stores, accounts, repos, queue, ask, assembler, logins, attachments, prompts, git, actions, scripts } = deps;
+  const { stores, accounts, repos, queue, ask, assembler, logins, attachments, prompts, git, actions, scripts, issues } = deps;
   const avatars = deps.avatars ?? new AvatarProxy();
 
   app.setErrorHandler((error, _req, reply) => {
@@ -109,8 +112,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     if (new Set(ids).size !== ids.length) throw badRequest("Two committers share an id.");
     // A default that was just deleted falls back to your git config.
     if (!ids.includes(body.defaultCommitterId ?? "")) body.defaultCommitterId = null;
+    const wasPolling = (await stores.settings.read()).githubIssuePolling;
     const saved = await stores.settings.update(() => ({ ...body, updatedAt: formatLocalIso() }));
     void queue.tick(); // concurrency may have changed
+    if (!wasPolling && saved.githubIssuePolling) void issues.pollAll();
     return saved;
   });
 
@@ -261,7 +266,15 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const body = parseBody(UpdateRepoRequest, req.body);
     const repo = await repos.update(params(req).id, body);
     void queue.tick();
+    if (body.githubIssues) void issues.pollAll();
     return repo;
+  });
+  app.get("/api/repos/:id/github-issues", async (req) => {
+    const id = params(req).id;
+    const repo = (await repos.list()).find((r) => r.id === id);
+    if (!repo || repo.hidden) throw notFound(`No repo "${id}".`);
+    const { githubIssuePolling } = await stores.settings.read();
+    return { polling: githubIssuePolling, ...issues.status(id) };
   });
   app.delete("/api/repos/:id", async (req) => {
     // Check first: a repo that can't be removed (queued tasks) keeps its running scripts.

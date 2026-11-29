@@ -1,5 +1,6 @@
 import type {
   DataFileRecovery,
+  GithubIssueStatus,
   RepoGraph,
   GitActionResult,
   GitRefAction,
@@ -132,6 +133,7 @@ export const api = {
   setLabelColor: (label: string, color: LabelColor | null) =>
     request<LabelColors>("PUT", "/label-colors", { label, color }),
   getRemoteHosts: () => request<RemoteHost[]>("GET", "/remote/hosts"),
+  githubIssueStatus: (id: string) => request<GithubIssueStatus>("GET", `/repos/${enc(id)}/github-issues`),
   updateRepo: (id: string, body: UpdateRepoRequest) => request<Repo>("PATCH", `/repos/${enc(id)}`, body),
   deleteRepo: (id: string) => request<Ok>("DELETE", `/repos/${enc(id)}`),
   browse: (path?: string, host?: string | null) => {

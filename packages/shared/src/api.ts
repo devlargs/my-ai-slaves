@@ -111,6 +111,15 @@ export interface RepoAvailability {
   checkedAt: string | null;
 }
 export type RepoView = Repo & { availability: RepoAvailability };
+/** GET /api/repos/:id/github-issues: the repo's issue import state (kept in memory, never saved). */
+export interface GithubIssueStatus {
+  /** Settings → General "Allow issue polling". */
+  polling: boolean;
+  /** owner/name from the repo's origin remote, once checked. */
+  slug: string | null;
+  lastPollAt: string | null;
+  error: string | null;
+}
 /** GET /api/repos → RepoView[] · POST /api/repos → RepoView · POST /api/repos/:id/check → RepoView */
 
 /** GET /api/remote/hosts: what VS Code's Remote Explorer shows (SSH hosts + remembered folders). */

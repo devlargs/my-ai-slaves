@@ -10,6 +10,7 @@ import { registerCsp } from "./security/csp";
 import { createRequestGuard } from "./security/request-guard";
 import { AccountService } from "./services/account-service";
 import { AskService } from "./services/ask-service";
+import { GITHUB_POLL_MS, GithubIssueWatcher } from "./services/github-issues";
 import { PromptAssembler } from "./services/prompt-assembler";
 import { PromptLibrary } from "./services/prompt-library";
 import { QueueService } from "./services/queue-service";
@@ -61,6 +62,9 @@ const assembler = new PromptAssembler({
   globalBasePrompt: async () => (await stores.settings.read()).basePrompt,
 });
 const queue = new QueueService({ stores, accounts, repos, git, assembler, adapters, broadcaster: hub, attachments, prompts });
+const issues = new GithubIssueWatcher({ stores, repos, queue });
+// Mark finished on a task from an issue can comment on and close that issue (the repo's setting).
+queue.onTaskFinished((task) => issues.closeIssueOnFinish(task));
 const ask = new AskService({ stores, accounts, repos, adapters, broadcaster: hub });
 // Deleting an account is refused while a task or a chat runs on it.
 accounts.useTaskLock((accountId) => queue.taskUsingAccount(accountId) ?? ask.chatUsingAccount(accountId));
@@ -87,7 +91,7 @@ await app.register(fastifyWebsocket);
 app.register(async (scope) => {
   scope.get("/ws", { websocket: true }, (socket) => hub.handle(socket));
 });
-registerRoutes(app, { stores, accounts, repos, queue, ask, assembler, adapters, logins, attachments, prompts, git, actions, scripts });
+registerRoutes(app, { stores, accounts, repos, queue, ask, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues });
 
 let closeVite: (() => Promise<void>) | null = null;
 if (isProduction) {
@@ -135,6 +139,10 @@ await queue.init();
 void repos.checkAll();
 const availabilityTimer = setInterval(() => void repos.checkAll(), 60_000);
 availabilityTimer.unref();
+// New GitHub issues → queued tasks, only while the app is open and Settings allows it.
+void issues.pollAll();
+const issuesTimer = setInterval(() => void issues.pollAll(), GITHUB_POLL_MS);
+issuesTimer.unref();
 void accounts.checkAll().then(() => queue.tick()); // fresh login status + emails
 
 console.log(`
@@ -151,6 +159,8 @@ async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
   shuttingDown = true;
   console.log(`\n${signal}: stopping. Running tasks will show as interrupted next time.`);
   logins.closeAll();
+  clearInterval(issuesTimer);
+  clearInterval(availabilityTimer);
   await ask.shutdown().catch(() => {});
   await queue.shutdown(opts).catch(() => {});
   await scripts.stopAll().catch(() => {});

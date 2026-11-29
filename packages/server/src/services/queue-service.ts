@@ -10,6 +10,7 @@ import {
   type SettingsFile,
   type StreamEvent,
   type Task,
+  type TaskSource,
   type TaskView,
 } from "@my-ai-slaves/shared";
 import type { AdapterRegistry } from "../providers";
@@ -112,6 +113,7 @@ export class QueueService {
   private readonly heldAccounts = new Map<string, string[]>();
   /** Whether a commit-graph action is queued or running in a repo (set by the app; none in tests). */
   private repoActionInFlight: (repoId: string) => boolean = () => false;
+  private taskFinished: (task: Task) => Promise<void> = async () => {};
   private readonly buffers = new Map<string, OutputBuffer>();
   private waitingNotes = new Map<string, string>();
   private ticking = false;
@@ -305,6 +307,11 @@ export class QueueService {
     this.repoActionInFlight = inFlight;
   }
 
+  /** Called (not awaited) after a task is marked finished, e.g. to close the GitHub issue it came from. */
+  onTaskFinished(cb: (task: Task) => Promise<void>): void {
+    this.taskFinished = cb;
+  }
+
   // ── reads ────────────────────────────────────────────────────────────────
 
   /** Repos (main and extra) in a running or starting task right now. */
@@ -370,7 +377,8 @@ export class QueueService {
 
   // ── commands ─────────────────────────────────────────────────────────────
 
-  async create(req: CreateTaskRequest): Promise<TaskView> {
+  /** `internal` is set by the app itself (never from a request body): where the task came from. */
+  async create(req: CreateTaskRequest, internal: { source?: TaskSource } = {}): Promise<TaskView> {
     const message = req.message ?? "";
     if (!message.trim() && !req.attachmentIds?.length) throw badRequest("The task message is empty. Type a message or attach a file.");
     const repo = await this.deps.repos.get(req.repo);
@@ -433,6 +441,7 @@ export class QueueService {
         pendingReply: null,
         fallbacks: 0,
         resumeOnStart: false,
+        source: internal.source ?? null,
         createdAt: stamp,
         updatedAt: stamp,
       };
@@ -582,6 +591,8 @@ export class QueueService {
     void this.releaseAttachments(task);
     this.deps.broadcaster.taskStatus(id, "done", "Marked finished");
     await this.publish();
+    const finished = task;
+    void this.taskFinished(finished).catch(console.error);
   }
 
   /** Remove a task from the queue in any state. A running task is stopped first. The repo is left as it is. */

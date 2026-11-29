@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { ProviderId } from "./common";
 import { TaskEffort, TaskMode, TaskModel } from "./queue";
-import { LabelColor } from "./repos";
+import { LabelColor, RepoGithubIssues } from "./repos";
 
 const PromptIds = z.array(z.string());
 
@@ -54,6 +54,8 @@ export const UpdateRepoRequest = z.object({
   committerId: z.string().max(100).nullable().optional(),
   /** Replaces the repo's labels (trimmed, deduped case-insensitively, blanks dropped). */
   labels: z.array(z.string().max(40)).max(20).optional(),
+  /** Issue import rule (Repos page). Turning it on sets `since` to now; off clears it. */
+  githubIssues: RepoGithubIssues.pick({ mode: true, label: true, template: true, closeOnFinish: true }).partial().optional(),
 });
 export type UpdateRepoRequest = z.infer<typeof UpdateRepoRequest>;
 

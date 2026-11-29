@@ -31,6 +31,7 @@ describe("JsonStore", () => {
       "committers",
       "defaultCommitterId",
       "commitAvatars",
+      "githubIssuePolling",
       "providers",
       "updatedAt",
     ]);
@@ -110,6 +111,7 @@ describe("JsonStore", () => {
       "pendingReply",
       "fallbacks",
       "resumeOnStart",
+      "source",
       "createdAt",
       "updatedAt",
     ]);

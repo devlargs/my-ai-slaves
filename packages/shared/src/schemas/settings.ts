@@ -46,6 +46,11 @@ export const SettingsFile = z.object({
    * gravatar.com for each author's email hash (the browser never does); when off, nothing leaves the machine.
    */
   commitAvatars: z.boolean().default(false),
+  /**
+   * While the app is open, check GitHub (through the gh CLI's login) every 2 minutes for new issues on
+   * repos with issue import turned on, and queue each one as a task. Off by default.
+   */
+  githubIssuePolling: z.boolean().default(false),
   providers: z
     .object({
       "claude-code": ClaudeCodeSettings.prefault({}),

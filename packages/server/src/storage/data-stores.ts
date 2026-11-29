@@ -4,6 +4,7 @@ import {
   AccountsFile,
   AskFile,
   type DataFileRecovery,
+  GithubIssuesFile,
   KnowledgeFile,
   PromptsFile,
   QueueFile,
@@ -26,6 +27,8 @@ export interface DataStores {
   prompts: JsonStore<PromptsFile>;
   /** `.data/ask.json`: the Ask page's chats. */
   ask: JsonStore<AskFile>;
+  /** `.data/github-issues.json`: issues already queued per repo, and the last list's ETag. */
+  githubIssues: JsonStore<GithubIssuesFile>;
   activity: ActivityLog;
   /** `.data/knowledge/<slug>.json`; created blank on first load. */
   knowledge(repoSlug: string): JsonStore<KnowledgeFile>;
@@ -60,6 +63,7 @@ export async function openDataStores(
   const queue = new JsonStore({ file: paths.queue, schema: QueueFile, ...common });
   const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...common });
   const ask = new JsonStore({ file: paths.ask, schema: AskFile, ...common });
+  const githubIssues = new JsonStore({ file: paths.githubIssues, schema: GithubIssuesFile, ...common });
 
   const knowledgeStores = new Map<string, JsonStore<KnowledgeFile>>();
   const knowledge = (repoSlug: string) => {
@@ -78,7 +82,7 @@ export async function openDataStores(
   };
 
   const report: Record<string, LoadOutcome> = {};
-  for (const store of [settings, accounts, repos, queue, prompts, ask]) report[store.file] = await store.load();
+  for (const store of [settings, accounts, repos, queue, prompts, ask, githubIssues]) report[store.file] = await store.load();
 
   for (const name of await readdir(paths.knowledgeDir)) {
     const slug = name.endsWith(".json") ? name.slice(0, -".json".length) : null;
@@ -96,7 +100,7 @@ export async function openDataStores(
   await activity.init();
 
   return {
-    stores: { paths, settings, accounts, repos, queue, prompts, ask, activity, knowledge, recoveries },
+    stores: { paths, settings, accounts, repos, queue, prompts, ask, githubIssues, activity, knowledge, recoveries },
     report,
   };
 }

@@ -9,6 +9,7 @@ import {
   type LabelColor,
   type Repo,
   type RepoAvailability,
+  RepoGithubIssues,
   type RepoView,
   type UpdateRepoRequest,
 } from "@my-ai-slaves/shared";
@@ -166,6 +167,7 @@ export class RepoService {
       committerEmail: null,
       labels: [],
       hidden: false,
+      githubIssues: RepoGithubIssues.parse({}),
       createdAt: stamp,
       updatedAt: stamp,
     };
@@ -274,6 +276,10 @@ export class RepoService {
         throw badRequest(`Branch "${patch.defaultBranch}" not found in ${repo.path}.`);
       }
     }
+    if (patch.githubIssues) {
+      const next = { ...repo.githubIssues, ...patch.githubIssues };
+      if (next.mode === "label" && !next.label?.trim()) throw badRequest("Pick a label for issue import");
+    }
     let updated: Repo | undefined;
     await this.stores.repos.update((file) => {
       updated = file.repos.find((r) => r.id === id);
@@ -290,6 +296,15 @@ export class RepoService {
         updated.committerEmail = null;
       }
       if (patch.labels !== undefined) updated.labels = normalizeLabels(patch.labels);
+      if (patch.githubIssues) {
+        const before = updated.githubIssues;
+        const next = { ...before, ...patch.githubIssues };
+        next.label = next.label?.trim() || null;
+        // Issues opened before import was turned on are never imported.
+        if (next.mode === "off") next.since = null;
+        else if (before.mode === "off" || !next.since) next.since = formatLocalIso(this.now());
+        updated.githubIssues = next;
+      }
       updated.updatedAt = formatLocalIso(this.now());
     });
     const saved = updated as Repo;

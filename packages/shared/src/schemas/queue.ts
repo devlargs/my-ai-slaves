@@ -80,6 +80,16 @@ export const TaskReply = z.object({
   promptIds: z.array(z.string()).default([]),
 });
 
+/** Where a task came from when the app queued it itself (a GitHub issue). */
+export const TaskSource = z.object({
+  kind: z.literal("github-issue"),
+  /** owner/name */
+  repo: z.string(),
+  number: z.int().min(1),
+  url: z.string(),
+});
+export type TaskSource = z.infer<typeof TaskSource>;
+
 export const Task = z.object({
   id: z.string().regex(/^task_\d{4,}_[a-z0-9-]*$/),
   title: z.string(),
@@ -123,6 +133,8 @@ export const Task = z.object({
   fallbacks: z.int().min(0).default(0),
   /** Set when the app quit for an update mid-run: the run starts again when the app is back. */
   resumeOnStart: z.boolean().default(false),
+  /** Set when the task was queued from a GitHub issue; null = queued by you. */
+  source: TaskSource.nullable().default(null),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),
 });
