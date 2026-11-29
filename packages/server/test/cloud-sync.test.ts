@@ -46,8 +46,8 @@ const settle = async () => {
 };
 
 /** One install of the app (its own data folder), signed in against the shared in-memory cloud. */
-async function machine(cloud: MemoryCloud, kind: "mac" | "pc") {
-  const dir = await tempDir();
+async function machine(cloud: MemoryCloud, kind: "mac" | "pc", opts: { dir?: string; repoPlatform?: NodeJS.Platform } = {}) {
+  const dir = opts.dir ?? (await tempDir());
   const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
   const adapters = createAdapters();
   // No CLI is ever asked: every login check here says "logged out".
@@ -55,7 +55,7 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc") {
     Object.assign(adapters[id], { checkAuth: async () => ({ state: "logged-out", email: null, plan: null }) });
   }
   const accounts = new AccountService(stores, adapters, nullBroadcaster);
-  const repos = new RepoService(stores);
+  const repos = new RepoService(stores, undefined, opts.repoPlatform);
   const prompts = new PromptLibrary(stores);
   const busy = new Set<string>();
   let clock = new Date("2026-11-30T10:00:00Z");
@@ -89,7 +89,8 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc") {
   });
   queue.onRunEnded(() => sync.runEnded());
   await sync.init();
-  await sync.setConfig(CONFIG);
+  // A data folder opened again already has the config (and maybe a saved login).
+  if (!opts.dir) await sync.setConfig(CONFIG);
   const machineId = (await stores.cloud.read()).machineId as string;
   return {
     dir,
@@ -159,6 +160,48 @@ describe("cloud sync", () => {
     expect(pulled?.status).toBe("logged-out");
     expect(pulled?.blocked).toContain("Only one Cursor account");
     expect((await pc.accounts.listRaw()).find((a) => a.id === "pc-cursor")?.blocked).toBeNull();
+  });
+
+  it("a Mac's data folder opened on a PC is a new machine: its repos need their path set on the PC", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", { repoPlatform: "darwin" });
+    // A Mac path as repos.json keeps it (the folder doesn't have to exist for this).
+    await mac.stores.repos.update((f) => {
+      f.repos.push({
+        id: "my-app",
+        name: "my-app",
+        host: null,
+        path: "/Users/me/code/my-app",
+        defaultBranch: "main",
+        accountChain: [],
+        committerId: null,
+        committerName: null,
+        committerEmail: null,
+        labels: [],
+        hidden: false,
+        githubIssues: {} as never,
+        createdAt: "2026-11-30T10:00:00+08:00",
+        updatedAt: "2026-11-30T10:00:00+08:00",
+      } as never);
+    });
+    await mac.signIn(true);
+    await settle();
+    expect(cloud.all()["repos/my-app"]?.paths).toEqual({ [mac.machineId]: "/Users/me/code/my-app" });
+    await mac.sync.shutdown();
+
+    // The same folder (a synced drive) opened on a PC, still signed in through its cloud-session.json.
+    const pc = await machine(cloud, "pc", { dir: mac.dir, repoPlatform: "win32" });
+    await settle();
+    const cloudFile = await pc.stores.cloud.read();
+    expect(cloudFile.machineName).toBe("PC");
+    expect(cloudFile.machineId).not.toBe(mac.machineId);
+    if ((await pc.sync.status()).state === "signed-out") await pc.signIn();
+    await settle();
+    const repo = await pc.repos.get("my-app");
+    expect(repo.needsPath).toBe(true);
+    expect((await pc.repos.checkAvailability(repo)).state).toBe("path-missing");
+    // The Mac's path stays the Mac's: nothing was written under the PC's id.
+    expect(cloud.all()["repos/my-app"]?.paths).toEqual({ [mac.machineId]: "/Users/me/code/my-app" });
   });
 
   it("merges repo paths per machine; a repo without a path here is path-missing and its tasks wait", async () => {

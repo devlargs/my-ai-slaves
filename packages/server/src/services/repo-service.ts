@@ -35,6 +35,7 @@ export class RepoService {
   constructor(
     private readonly stores: DataStores,
     private readonly now: () => Date = () => new Date(),
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   setCloudActive(active: () => boolean): void {
@@ -43,12 +44,18 @@ export class RepoService {
 
   /**
    * repos.json's repos, each with `needsPath` filled in from cloud.json (where sync keeps it, so
-   * repos.json keeps its pre-sync shape) or a legacy v0.1.61 value in repos.json.
+   * repos.json keeps its pre-sync shape) or a legacy v0.1.61 value in repos.json. While signed in, a
+   * local repo whose path can't be one on this computer (a Mac's `/Users/…` on a PC, `C:\…` on a Mac:
+   * a data folder or repo list that came from the other kind of computer) needs its path here too,
+   * instead of showing unreachable with the other computer's path as if it were this one's.
    */
   async list(): Promise<Repo[]> {
     const [{ repos }, { needsPath }] = await Promise.all([this.stores.repos.read(), this.stores.cloud.read()]);
     const missing = new Set(needsPath);
-    for (const r of repos) r.needsPath = !r.host && (missing.has(r.id) || r.needsPath === true);
+    const signedIn = this.cloudActive();
+    for (const r of repos) {
+      r.needsPath = !r.host && (missing.has(r.id) || r.needsPath === true || (signedIn && localPathProblem(r.path, this.platform) !== null));
+    }
     return repos;
   }
 
@@ -395,7 +402,7 @@ export class RepoService {
     const stamp = formatLocalIso(this.now());
     let changedPath = false;
     // A path for this machine that can't be one here (a Windows path on a Mac…) counts as none.
-    const mine = path && !localPathProblem(path) ? path : null;
+    const mine = path && !localPathProblem(path, this.platform) ? path : null;
     const wasMissing = (await this.list()).find((r) => r.id === incoming.id)?.needsPath === true;
     let needsPath = wasMissing;
     await this.stores.repos.update((file) => {

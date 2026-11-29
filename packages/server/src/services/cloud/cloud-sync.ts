@@ -202,7 +202,8 @@ export class CloudSync {
     const hasSession = Object.keys((await this.deps.stores.cloudSession.read()).entries).length > 0;
     if (!config || !hasSession) return;
     const cloud = await this.deps.stores.cloud.read();
-    this.machineId = cloud.machineId;
+    // cloud.json made on the other kind of computer: this one gets its own id when it connects.
+    this.machineId = this.otherKindOfMachine(cloud) ? null : cloud.machineId;
     this.lastActive = cloud.activeMachine ?? null;
     this.wanted = true;
     // Locked from the start, quietly (no notification for how the app was left).
@@ -273,15 +274,28 @@ export class CloudSync {
   /** This machine's id in the cloud, made the first time you sign in (not before: signed out, nothing is written). */
   private async ensureMachine(): Promise<void> {
     const cloud = await this.deps.stores.cloud.read();
-    if (cloud.machineId && cloud.machineName) {
+    if (cloud.machineId && cloud.machineName && !this.otherKindOfMachine(cloud)) {
       this.machineId = cloud.machineId;
       return;
     }
     const saved = await this.deps.stores.cloud.update((c) => {
+      if (this.otherKindOfMachine(c)) {
+        // The data folder (and its cloud.json) came from a Mac onto a PC or the other way round, e.g. one
+        // folder on a synced drive: keeping that machine's id would read and overwrite its repo paths
+        // and CLI commands as this computer's. This computer is a new machine in the cloud.
+        c.machineId = randomUUID();
+        c.machineName = localMachineName(this.platform);
+      }
       c.machineId ??= randomUUID();
       if (!c.machineName) c.machineName = localMachineName(this.platform);
     });
     this.machineId = saved.machineId;
+  }
+
+  /** cloud.json was made on a Mac and this is a PC (or the other way round). */
+  private otherKindOfMachine(cloud: Pick<CloudFile, "machineName">): boolean {
+    const here = localMachineName(this.platform);
+    return (cloud.machineName === "Mac" || cloud.machineName === "PC") && cloud.machineName !== here;
   }
 
   /** "Largs-MacBook-Pro (Mac)": the kind of machine plus its own name, so two Macs can be told apart. */

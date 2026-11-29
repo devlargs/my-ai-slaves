@@ -203,7 +203,8 @@ desktop app also uses 3005 and refuses to start if it's taken).
   `blocked` (in `cloud.json`); a pulled deletion uses `AccountService.forget`, which never logs anything out). **Paths are per
   machine**: `repos.json` keeps this machine's `path`; a repo pulled without one `needsPath` (in `cloud.json`) and,
   while signed in, is `path-missing` (tasks wait, not pickable in the composer, the Repos page's overlay "Set the
-  path on this Mac/PC" → `POST /api/repos/:id/path`); a local folder that is gone is `unreachable`, as before sync.
+  path on this Mac/PC" → `POST /api/repos/:id/path`); so is one whose path can't be one on this OS (a Mac's `/Users/…` on a PC),
+  and a `cloud.json` made on the other kind of computer (a shared data folder) gets a new `machineId` here; a local folder that is gone is `unreachable`, as before sync.
   SSH repos keep one shared `path`.
   **Never synced**: Desktop app settings (`desktop.json`), queue, history, activity, attachments (files; prompts keep
   references and show "Screenshot not on this computer"), `cli-config/`, Data recoveries, `github-issues.json` and
