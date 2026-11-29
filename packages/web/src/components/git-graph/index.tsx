@@ -21,6 +21,7 @@ import { cn, formatTime, storageSet } from "@/lib/utils";
 import { type WipSection, WipPanel, CommitPanel, CommitFileView, ComparePanel } from "./details";
 import { autoGraphWidth } from "./columns";
 import { GraphHeader, useColumnWidths } from "./header";
+import { dateDividers } from "./date-groups";
 import { PAGE, ROW, DOT, OVERSCAN, layout, x, WIP, wipCommit, edgePath } from "./layout";
 import { type ActionSpec, ActionDialog, RefMenu } from "./menu";
 import { RebaseDialog } from "./rebase-dialog";
@@ -223,6 +224,8 @@ export function GitGraphDialog({
   const [cols, resizeColumn] = useColumnWidths();
   const graphWidth = cols.graph ?? autoGraphWidth(width);
   const index = useMemo(() => new Map(rows.map((r, i) => [r.commit.hash, i])), [rows]);
+  // GitKraken's date dividers: a line and a "yesterday" / "2 days ago" label where the date bucket changes.
+  const dividers = useMemo(() => dateDividers(rows.map((r) => (r.commit.hash === WIP ? null : r.commit.date))), [rows]);
   const loaded = useMemo(() => new Set(index.keys()), [index]);
   const remoteRefs = useMemo(() => new Map((graph?.remote ?? []).map((r) => [r.ref, r])), [graph]);
   const selectedStash = selected ? graph?.stashes.find((st) => st.hash === selected) : undefined;
@@ -589,6 +592,7 @@ export function GitGraphDialog({
                       const isWip = c.hash === WIP;
                       const groups = c.refs.length ? groupRefs(c.refs, remoteRefs) : [];
                       const isHead = groups.some((g) => g.head);
+                      const divider = dividers[i];
                       return (
                         <button
                           key={c.hash}
@@ -607,6 +611,14 @@ export function GitGraphDialog({
                           )}
                           style={{ top: i * ROW, height: ROW }}
                         >
+                          {divider && (
+                            <>
+                              {i > 0 && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-rule" />}
+                              <span className="pointer-events-none absolute top-0 right-1 z-[1] rounded-b bg-paper-2 px-1.5 text-[10px] leading-[14px] text-muted-foreground">
+                                {divider}
+                              </span>
+                            </>
+                          )}
                           <span className="flex shrink-0 items-center overflow-hidden pl-2 max-lg:max-w-24" style={{ width: cols.ref }}>
                             <RefCell
                               groups={groups}
