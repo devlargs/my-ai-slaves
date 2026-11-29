@@ -3,7 +3,6 @@ import { ChevronRightIcon, Loader2Icon, PlayIcon, SquareIcon, TerminalIcon } fro
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/input";
 import { api, attempt } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { ws } from "@/lib/store";
@@ -31,6 +30,7 @@ export function RepoScriptsPanel({ repoId, active }: { repoId: string; active: b
   const runs = useScriptRuns(repoId, active);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [sectionOpen, setSectionOpen] = useState(false);
   const setOpenFor = (name: string, value: boolean) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -53,71 +53,89 @@ export function RepoScriptsPanel({ repoId, active }: { repoId: string; active: b
 
   const scripts = data?.scripts ?? [];
   const pm = data?.packageManager ?? "npm";
+  const runningCount = scripts.filter((s) => runs[s.name]?.status === "running").length;
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <Label>Scripts</Label>
+      <button
+        type="button"
+        aria-expanded={sectionOpen}
+        onClick={() => setSectionOpen((v) => !v)}
+        className="-mx-1 flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-paper-2/60"
+      >
+        <ChevronRightIcon
+          className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", sectionOpen && "rotate-90")}
+        />
+        <span className="text-xs font-medium text-ink-2">Scripts</span>
         {scripts.length > 0 && <span className="num text-[11px] text-muted-foreground">{scripts.length}</span>}
-      </div>
-      <p className="text-[11px] leading-snug text-muted-foreground">
-        From the repo&apos;s package.json. Runs in the repo&apos;s folder{data ? <> with {pm}</> : null}; stops when the app quits.
-      </p>
+        {runningCount > 0 && (
+          <Badge variant="signal" className="shrink-0">
+            {runningCount} running
+          </Badge>
+        )}
+      </button>
+      {sectionOpen && (
+        <>
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            From the repo&apos;s package.json. Runs in the repo&apos;s folder{data ? <> with {pm}</> : null}; stops when the app quits.
+          </p>
 
-      {!data && loading && (
-        <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <Loader2Icon className="size-3 animate-spin" /> Reading package.json…
-        </span>
-      )}
-      {error && !data && <span className="text-[11px] text-danger-ink">{error}</span>}
-      {data && !data.found && <span className="text-[11px] text-muted-foreground">No package.json at the repo&apos;s root.</span>}
-      {data?.found && scripts.length === 0 && (
-        <span className="text-[11px] text-muted-foreground">package.json has no scripts.</span>
-      )}
+          {!data && loading && (
+            <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <Loader2Icon className="size-3 animate-spin" /> Reading package.json…
+            </span>
+          )}
+          {error && !data && <span className="text-[11px] text-danger-ink">{error}</span>}
+          {data && !data.found && <span className="text-[11px] text-muted-foreground">No package.json at the repo&apos;s root.</span>}
+          {data?.found && scripts.length === 0 && (
+            <span className="text-[11px] text-muted-foreground">package.json has no scripts.</span>
+          )}
 
-      {scripts.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {scripts.map((s) => {
-            const r = runs[s.name];
-            const running = r?.status === "running";
-            const expanded = open.has(s.name) && Boolean(r);
-            return (
-              <div key={s.name} className="rounded-lg border border-rule bg-surface">
-                <div className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
-                  <button
-                    type="button"
-                    disabled={!r}
-                    onClick={() => setOpenFor(s.name, !open.has(s.name))}
-                    aria-expanded={expanded}
-                    aria-label={`Output of ${s.name}`}
-                    className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-ink disabled:cursor-default disabled:opacity-30"
-                  >
-                    <ChevronRightIcon className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
-                  </button>
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-mono text-xs text-ink">
-                      {pm} run {s.name}
-                    </span>
-                    <span className="truncate font-mono text-[10.5px] text-muted-foreground" title={s.command}>
-                      {s.command}
-                    </span>
+          {scripts.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              {scripts.map((s) => {
+                const r = runs[s.name];
+                const running = r?.status === "running";
+                const expanded = open.has(s.name) && Boolean(r);
+                return (
+                  <div key={s.name} className="rounded-lg border border-rule bg-surface">
+                    <div className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
+                      <button
+                        type="button"
+                        disabled={!r}
+                        onClick={() => setOpenFor(s.name, !open.has(s.name))}
+                        aria-expanded={expanded}
+                        aria-label={`Output of ${s.name}`}
+                        className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-ink disabled:cursor-default disabled:opacity-30"
+                      >
+                        <ChevronRightIcon className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
+                      </button>
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-mono text-xs text-ink">
+                          {pm} run {s.name}
+                        </span>
+                        <span className="truncate font-mono text-[10.5px] text-muted-foreground" title={s.command}>
+                          {s.command}
+                        </span>
+                      </div>
+                      {r && <RunBadge run={r} />}
+                      {running ? (
+                        <Button size="sm" variant="outline" disabled={busy === s.name} onClick={() => void stop(s.name)}>
+                          {busy === s.name ? <Loader2Icon className="animate-spin" /> : <SquareIcon />} Stop
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="outline" disabled={busy === s.name} onClick={() => void run(s.name)}>
+                          {busy === s.name ? <Loader2Icon className="animate-spin" /> : <PlayIcon />} Run
+                        </Button>
+                      )}
+                    </div>
+                    {expanded && r && <ScriptOutput output={r.output} />}
                   </div>
-                  {r && <RunBadge run={r} />}
-                  {running ? (
-                    <Button size="sm" variant="outline" disabled={busy === s.name} onClick={() => void stop(s.name)}>
-                      {busy === s.name ? <Loader2Icon className="animate-spin" /> : <SquareIcon />} Stop
-                    </Button>
-                  ) : (
-                    <Button size="sm" variant="outline" disabled={busy === s.name} onClick={() => void run(s.name)}>
-                      {busy === s.name ? <Loader2Icon className="animate-spin" /> : <PlayIcon />} Run
-                    </Button>
-                  )}
-                </div>
-                {expanded && r && <ScriptOutput output={r.output} />}
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
