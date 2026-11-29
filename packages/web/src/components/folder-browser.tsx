@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api, attempt } from "@/lib/api";
+import { thisMachine } from "@/lib/machine";
 
 export function FolderBrowserDialog({
   open,
@@ -48,7 +49,7 @@ export function FolderBrowserDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogTitle>Choose a repository folder</DialogTitle>
-        <DialogDescription>{host ? `Folders on ${host}.` : "Folders on this Mac."} Git repositories are marked.</DialogDescription>
+        <DialogDescription>{host ? `Folders on ${host}.` : `Folders on ${thisMachine}.`} Git repositories are marked.</DialogDescription>
         <form
           className="flex gap-2"
           onSubmit={(e) => {

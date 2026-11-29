@@ -5,6 +5,7 @@ import { LabelColorsButton, labelColorAttr } from "@/components/label-badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLabelColor } from "@/lib/hooks";
+import { thisMachine } from "@/lib/machine";
 import { cn, storageGet, storageSet } from "@/lib/utils";
 
 /** The repos a task works in: the first is the main one (the CLI runs there), the rest are opened as they are. */
@@ -29,7 +30,7 @@ const byName = (a: RepoView, b: RepoView) =>
   (a.host ?? "").localeCompare(b.host ?? "", undefined, { sensitivity: "base", numeric: true });
 
 const machine = (r: RepoView) => r.host ?? null;
-const where = (r: RepoView) => (r.host ? `on ${r.host}` : "on this Mac");
+const where = (r: RepoView) => (r.host ? `on ${r.host}` : `on ${thisMachine}`);
 
 /**
  * Multi-select for the composer. Tick several repos for cross-repo work; they must be on the same

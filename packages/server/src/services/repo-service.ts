@@ -13,7 +13,7 @@ import {
   type RepoView,
   type UpdateRepoRequest,
 } from "@my-ai-slaves/shared";
-import { assertHost, failureReason, runOn, scriptOn, shq } from "../remote/machine";
+import { assertHost, failureReason, runOn, scriptOn, shq, THIS_MACHINE } from "../remote/machine";
 import type { DataStores } from "../storage/data-stores";
 import { badRequest, conflict, notFound, slugify } from "./common";
 import { RepoPromptList } from "./prompt-library";
@@ -55,7 +55,7 @@ export class RepoService {
     for (const id of wanted) {
       const repo = await this.get(id);
       if ((repo.host ?? null) !== (main.host ?? null)) {
-        const where = (r: Repo) => (r.host ? `on ${r.host}` : "on this Mac");
+        const where = (r: Repo) => (r.host ? `on ${r.host}` : `on ${THIS_MACHINE}`);
         throw badRequest(`${repo.name} is ${where(repo)} but ${main.name} is ${where(main)}. A task's repos must be on the same machine.`);
       }
       extras.push(repo);
@@ -261,7 +261,7 @@ export class RepoService {
       const elsewhere = patch.accountChain.filter((a) => (accounts.find((x) => x.id === a)?.host ?? null) !== (repo.host ?? null));
       if (elsewhere.length) {
         throw badRequest(
-          `${elsewhere.join(", ")} run${elsewhere.length === 1 ? "s" : ""} on a different machine than ${repo.name} (${repo.host ?? "this Mac"}).`,
+          `${elsewhere.join(", ")} run${elsewhere.length === 1 ? "s" : ""} on a different machine than ${repo.name} (${repo.host ?? THIS_MACHINE}).`,
         );
       }
     }

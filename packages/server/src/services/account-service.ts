@@ -9,8 +9,9 @@ import {
 } from "@my-ai-slaves/shared";
 import type { AdapterRegistry } from "../providers";
 import { runToCompletion } from "../providers/spawn";
-import { assertHost } from "../remote/machine";
+import { assertHost, THIS_MACHINE } from "../remote/machine";
 import type { AccountContext } from "../providers/types";
+
 import type { DataStores } from "../storage/data-stores";
 import { effectiveStatus } from "./account-router";
 import { badRequest, type Broadcaster, conflict, notFound } from "./common";
@@ -103,7 +104,7 @@ export class AccountService {
     }
     if (!host && provider === "cursor-agent" && accounts.some((a) => !a.host && a.provider === "cursor-agent")) {
       throw conflict(
-        "Only one Cursor account is supported on this Mac: the Cursor CLI keeps its login in the macOS Keychain under a fixed name, so a second account would share the same login.",
+        `Only one Cursor account is supported on ${THIS_MACHINE}: the Cursor CLI keeps its login in one place under a fixed name, so a second account would share the same login.`,
       );
     }
 

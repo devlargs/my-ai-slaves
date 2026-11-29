@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createReadStream, lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { localMachineName } from "@my-ai-slaves/shared";
 import { CommandError } from "../services/git";
 
 /**
@@ -9,6 +10,9 @@ import { CommandError } from "../services/git";
  * VS Code Remote-SSH does: `ssh <host> <command>`. Everything sent to the remote shell is quoted
  * with `shq`, so arguments are never interpreted by it.
  */
+
+/** "this Mac" / "this PC" / "this computer", for messages about the local machine. */
+export const THIS_MACHINE = `this ${localMachineName(process.platform)}`;
 
 /** Overridable for tests (a fake ssh that runs the remote command locally). */
 export const sshBin = () => process.env.SLAVES_SSH_BIN || "ssh";

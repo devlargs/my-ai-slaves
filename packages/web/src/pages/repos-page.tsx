@@ -43,6 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api, attempt } from "@/lib/api";
 import { setRepoNames, useApi, useLabelColor } from "@/lib/hooks";
+import { THIS_MACHINE, thisMachine } from "@/lib/machine";
 import { useStore } from "@/lib/store";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
 
@@ -228,7 +229,7 @@ function RegisterRepoCard({ onRegistered }: { onRegistered: (repo: RepoView) => 
           <div className="flex rounded-full border border-rule bg-paper-2 p-0.5" role="radiogroup" aria-label="Where the repo is">
             {(
               [
-                ["local", "This Mac", LaptopIcon],
+                ["local", THIS_MACHINE, LaptopIcon],
                 ["remote", "Remote (SSH)", ServerIcon],
               ] as const
             ).map(([value, label, Icon]) => (
@@ -996,7 +997,7 @@ function RemoteAccountActions({
       {onHost.length === 0 && (
         <p className="text-xs leading-relaxed text-muted-foreground">
           Tasks for this repo run on <code className="font-mono text-ink-2">{host}</code>, so they need an account that
-          runs there. Your accounts on this Mac can&apos;t be used. It uses the Claude / Cursor login that&apos;s already
+          runs there. Your accounts on {thisMachine} can&apos;t be used. It uses the Claude / Cursor login that&apos;s already
           on the server.
         </p>
       )}

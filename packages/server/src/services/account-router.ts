@@ -1,4 +1,6 @@
-import type { Account, AccountStatus, ProviderId } from "@my-ai-slaves/shared";
+import { type Account, type AccountStatus, localMachineName, type ProviderId } from "@my-ai-slaves/shared";
+
+const THIS_MACHINE = `this ${localMachineName(process.platform)}`;
 
 /** Status as of `now`: a limit whose time has passed reads as available. */
 export function effectiveStatus(account: Account, now: Date): AccountStatus {
@@ -37,7 +39,7 @@ export function pickAccount({ candidates, accounts, now, provider, host, exclude
     }
     if (exclude?.has(id)) continue;
     if (host !== undefined && (account.host ?? null) !== host) {
-      skipped.push(`${id} (runs on ${account.host ?? "this Mac"}, not ${host ?? "this Mac"})`);
+      skipped.push(`${id} (runs on ${account.host ?? THIS_MACHINE}, not ${host ?? THIS_MACHINE})`);
       continue;
     }
     if (provider && account.provider !== provider) {

@@ -43,6 +43,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { api, attempt } from "@/lib/api";
 import { checkedLabel, desktop, desktopAction, useDesktop, useUpdateCheck } from "@/lib/desktop";
 import { clearApiCache, refreshRepoNames, useApi } from "@/lib/hooks";
+import { MACHINE, THIS_MACHINE, thisMachine } from "@/lib/machine";
 import { getState, setAccounts, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -320,7 +321,7 @@ function AccountsCard() {
                 if (v !== THIS_MAC && !label) setLabel(`${v.split(".")[0]?.toLowerCase().replace(/[^a-z0-9_-]/g, "-")}-claude`);
               }}
               options={[
-                { value: THIS_MAC, label: "This Mac" },
+                { value: THIS_MAC, label: THIS_MACHINE },
                 ...hosts.map((h) => ({ value: h, label: `${h} (SSH)` })),
               ]}
             />
@@ -348,8 +349,8 @@ function AccountsCard() {
             ) : (
               <>
                 Labels: lowercase letters, digits, <code>_</code> and <code>-</code>. Each Claude account gets its own
-                config folder so logins don&apos;t collide. Only one Cursor account is supported on this Mac: the Cursor
-                CLI keeps its login in the macOS Keychain, shared by every config folder.
+                config folder so logins don&apos;t collide. Only one Cursor account is supported on {thisMachine}: the Cursor
+                CLI keeps its login in one place, shared by every config folder.
               </>
             )}
           </p>
@@ -459,7 +460,7 @@ function AccountRow({
             )}
             {!account.host && account.provider === "cursor-agent" && (
               <p className="font-medium text-danger-ink">
-                Cursor keeps one login per Mac, so this also logs out the Cursor CLI (<code>agent</code>) everywhere on
+                Cursor keeps one login per {MACHINE}, so this also logs out the Cursor CLI (<code>agent</code>) everywhere on
                 this machine.
               </p>
             )}
