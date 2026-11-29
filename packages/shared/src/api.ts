@@ -296,6 +296,8 @@ export interface CommitDetail extends GraphCommit {
   committer: string;
   /** Committer date, ISO 8601. */
   committerDate: string;
+  /** People credited by `Co-authored-by: Name <email>` trailers in the message, each email once. */
+  coAuthors: { name: string; email: string; avatar: string }[];
   files: CommitFile[];
   /** Unified diff against the first parent (or against nothing, for a root commit). */
   patch: string;

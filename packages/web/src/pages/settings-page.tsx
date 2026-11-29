@@ -865,7 +865,8 @@ function GeneralSettingsCard() {
           </label>
           <p className="text-[11px] text-muted-foreground">
             Off: authors show as initials and nothing leaves this machine. On: this app&rsquo;s server asks
-            gravatar.com for each author&rsquo;s picture by a hash of their email.
+            gravatar.com for each author&rsquo;s picture by a hash of their email, then GitHub (through the gh
+            CLI&rsquo;s login, by the author&rsquo;s email) when Gravatar has none.
           </p>
         </div>
 

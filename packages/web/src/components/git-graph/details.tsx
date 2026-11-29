@@ -410,6 +410,30 @@ export function CommitPanel({
           </div>
         )}
       </div>
+      {detail && detail.coAuthors.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span>Co-authors:</span>
+          {detail.coAuthors.map((a) => (
+            <span
+              key={a.email}
+              title={`${a.name} <${a.email}>`}
+              className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-signal-soft text-[11px] font-medium text-signal-ink"
+            >
+              {initial(a.name)}
+              {avatars && (
+                <img
+                  key={a.avatar}
+                  src={avatarUrl(a.avatar, 48)}
+                  alt={a.name}
+                  loading="lazy"
+                  className="absolute inset-0 size-full"
+                  onError={(e) => (e.currentTarget.style.display = "none")}
+                />
+              )}
+            </span>
+          ))}
+        </div>
+      )}
       {commit.parents.length > 1 && <p className="text-[11px] text-muted-foreground">Merge commit: changes shown against the first parent.</p>}
       <div className="border-t border-rule" />
       {error ? (

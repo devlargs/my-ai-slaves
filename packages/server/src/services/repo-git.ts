@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type {
@@ -19,6 +18,7 @@ import type {
 } from "@my-ai-slaves/shared";
 import { type GitIdentity, gitIdentityEnv } from "../providers/types";
 import { runOn } from "../remote/machine";
+import { avatarId } from "./avatar-proxy";
 import { git, gitOk, run } from "./git";
 
 export type TaskCheckout = NonNullable<Task["checkout"]>;
@@ -140,7 +140,7 @@ export class RepoGit {
         parents: parents.split(" ").filter(Boolean),
         author,
         email,
-        avatar: gravatarId(email),
+        avatar: avatarId(email),
         date,
         subject,
         refs: refs.split(", ").map((r) => r.trim()).filter(Boolean),
@@ -273,13 +273,14 @@ export class RepoGit {
       parents: parentList,
       author: author ?? "",
       email: email ?? "",
-      avatar: gravatarId(email ?? ""),
+      avatar: avatarId(email ?? ""),
       date: date ?? "",
       subject: subject ?? "",
       refs: (refs ?? "").split(", ").map((r) => r.trim()).filter(Boolean),
       committer: committer ?? "",
       committerDate: committerDate ?? "",
       body: (body ?? "").trim(),
+      coAuthors: parseCoAuthors(body ?? ""),
       files: parseNameStatus(names, full),
       // diff-tree prints the commit hash first; the patch starts at the first "diff --git".
       patch: first ? patch : patch.slice(Math.max(0, patch.indexOf("diff --git"))),
@@ -346,7 +347,7 @@ export function parseStashList(out: string): StashEntry[] {
       date: date ?? "",
       author: author ?? "",
       email: email ?? "",
-      avatar: gravatarId(email ?? ""),
+      avatar: avatarId(email ?? ""),
     });
   }
   return list;
@@ -449,7 +450,16 @@ function summarize({ staged, unstaged, conflicted }: ReturnType<typeof parseStat
   return { files: by.size, added, deleted, modified: by.size - added - deleted, conflicts: conflicted.length, merging };
 }
 
-/** Gravatar id: SHA-256 of the trimmed, lowercased email. */
-function gravatarId(email: string): string {
-  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+/** `Co-authored-by: Name <email>` trailers in a commit message, each email once, in message order. */
+export function parseCoAuthors(message: string): CommitDetail["coAuthors"] {
+  const seen = new Set<string>();
+  const list: CommitDetail["coAuthors"] = [];
+  for (const m of message.matchAll(/^[ \t]*co-authored-by:[ \t]*(.*?)[ \t]*<([^<>\s]+)>[ \t]*$/gim)) {
+    const name = (m[1] ?? "").trim();
+    const email = (m[2] ?? "").trim();
+    if (!email || seen.has(email.toLowerCase())) continue;
+    seen.add(email.toLowerCase());
+    list.push({ name: name || email, email, avatar: avatarId(email) });
+  }
+  return list;
 }
