@@ -137,6 +137,8 @@ desktop app also uses 3005 and refuses to start if it's taken).
 - **Mode per task:** the composer's Mode picker (Ask / Plan / Auto, default Auto, not remembered) is stored on the
   task (`mode`) and applies to every run of it: Ask = read-only (`RunInput.readOnly`: Claude `--permission-mode plan` + `--disallowedTools Edit Write NotebookEdit`, Cursor `--mode ask`, never `--force`), Plan =
   `RunInput.plan` (Claude `--permission-mode plan`, Cursor `--mode plan`), Auto = the provider's Settings permission mode.
+  The reply box has the same Mode picker (starts on Auto for a Plan task, else the task's mode); the picked mode
+  becomes the task's `mode` from that reply on, so an approved plan is carried out in Auto.
 - **Cross-repo tasks:** a task can tick several repos (`extraRepos`, same machine as the main `repo`).
   The CLI runs in the main repo and gets the others via `--add-dir` + the "Other repositories:" list.
   Their ticked repo prompts (sent after the main repo's) say how to handle changes in them. A repo is in

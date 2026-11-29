@@ -230,6 +230,8 @@ export const ReplyRequest = z.object({
   message: z.string(),
   attachmentIds: z.array(z.string()).optional(),
   promptIds: PromptIds.optional(),
+  /** Switch the task's mode for this run and the ones after it (e.g. Plan → Auto to carry out an approved plan). */
+  mode: TaskMode.optional(),
 });
 export type ReplyRequest = z.infer<typeof ReplyRequest>;
 

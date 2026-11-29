@@ -1,4 +1,4 @@
-import type { TaskView } from "@my-ai-slaves/shared";
+import type { TaskMode, TaskView } from "@my-ai-slaves/shared";
 import {
   ActivityIcon,
   CheckIcon,
@@ -27,6 +27,7 @@ import {
 } from "@/components/prompt-picker";
 import { TaskStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, attempt } from "@/lib/api";
@@ -35,6 +36,7 @@ import { clearPastes } from "@/lib/pasted-text";
 import { cn, storageGet, storageRemove } from "@/lib/utils";
 import { draftKey, replyDraft, readMessage } from "./drafts";
 import { MessageInput } from "./message-input";
+import { MODE_OPTIONS, MODE_TITLE, replyModeDefault } from "./modes";
 
 export function TaskDetail({ task }: { task: TaskView }) {
   const repoName = useRepoName();
@@ -155,7 +157,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
         </pre>
         <AttachmentList files={task.attachments} className="mx-3 mt-2" />
       </details>
-      {(task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox taskId={task.id} />}
+      {(task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox key={task.id} taskId={task.id} taskMode={task.mode} />}
     </div>
   );
 }
@@ -166,8 +168,11 @@ export function TaskHistory({ taskId, version }: { taskId: string; version?: str
   return <ActivityTimeline entries={data ?? []} />;
 }
 
-function ReplyBox({ taskId }: { taskId: string }) {
+function ReplyBox({ taskId, taskMode }: { taskId: string; taskMode: TaskMode }) {
   const input = useRef<HTMLTextAreaElement>(null);
+  // The mode for this reply's run (and the task's from then on): a plan is approved in Auto.
+  const [mode, setMode] = useState<TaskMode>(() => replyModeDefault(taskMode));
+  useEffect(() => setMode(replyModeDefault(taskMode)), [taskMode]);
   const [hasText, setHasText] = useState(() => Boolean(storageGet(draftKey(replyDraft(taskId)))?.trim()));
   const [busy, setBusy] = useState(false);
   const files = useAttachments();
@@ -178,7 +183,7 @@ function ReplyBox({ taskId }: { taskId: string }) {
     const message = readMessage(input, replyDraft(taskId));
     if (!canSend || (!message.trim() && files.ids.length === 0)) return;
     setBusy(true);
-    const ok = await attempt(api.replyTask(taskId, message, files.ids, bound.ids));
+    const ok = await attempt(api.replyTask(taskId, message, files.ids, bound.ids, mode));
     setBusy(false);
     if (ok !== undefined) {
       if (input.current) input.current.value = "";
@@ -219,6 +224,15 @@ function ReplyBox({ taskId }: { taskId: string }) {
               sections={[librarySection(library, bound)]}
               footer="Sent before your reply. The session already has the base and repo prompts from its first run."
             />
+            <span className="flex max-w-full min-w-0" title={MODE_TITLE}>
+              <Select
+                aria-label="Mode"
+                value={mode}
+                onValueChange={(v) => setMode(v as TaskMode)}
+                className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
+                options={MODE_OPTIONS}
+              />
+            </span>
             <span className="min-w-0 flex-1 basis-32 truncate text-[11px] text-muted-foreground" title="The session already has the base and repo prompts from its first run.">
               Continues the same session. Base and repo prompts aren&apos;t re-sent.
             </span>

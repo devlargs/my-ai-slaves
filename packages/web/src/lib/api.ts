@@ -1,4 +1,5 @@
 import type {
+  TaskMode,
   DataFileRecovery,
   GithubIssueStatus,
   RepoGraph,
@@ -156,8 +157,8 @@ export const api = {
   orderTasks: (ids: string[]) => request<unknown>("PUT", "/tasks/order", { ids }),
   cancelTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/cancel`),
   retryTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/retry`),
-  replyTask: (id: string, message: string, attachmentIds: string[] = [], promptIds: string[] = []) =>
-    request<unknown>("POST", `/tasks/${enc(id)}/reply`, { message, attachmentIds, promptIds }),
+  replyTask: (id: string, message: string, attachmentIds: string[] = [], promptIds: string[] = [], mode?: TaskMode) =>
+    request<unknown>("POST", `/tasks/${enc(id)}/reply`, { message, attachmentIds, promptIds, mode }),
 
   getPrompts: () => request<SavedPromptView[]>("GET", "/prompts"),
   createPrompt: (body: CreatePromptRequest) => request<SavedPromptView>("POST", "/prompts", body),

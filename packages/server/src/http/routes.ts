@@ -354,7 +354,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   app.post("/api/tasks/:id/reply", async (req) => {
     const body = parseBody(ReplyRequest, req.body);
-    await queue.reply(params(req).id, body.message, body.attachmentIds, body.promptIds);
+    await queue.reply(params(req).id, body.message, body.attachmentIds, body.promptIds, body.mode);
     return { ok: true };
   });
   app.get("/api/tasks/:id/history", (req) => stores.activity.forTask(params(req).id));

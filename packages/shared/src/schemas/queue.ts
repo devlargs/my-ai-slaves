@@ -78,6 +78,8 @@ export const TaskReply = z.object({
   attachments: z.array(Attachment).default([]),
   /** Saved prompts bound to this reply (ids from prompts.json). */
   promptIds: z.array(z.string()).default([]),
+  /** The mode picked with this reply (the task's mode from then on). Absent on older replies. */
+  mode: TaskMode.optional(),
 });
 
 /** Where a task came from when the app queued it itself (a GitHub issue). */

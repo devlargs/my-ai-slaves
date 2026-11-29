@@ -10,6 +10,7 @@ import {
   type SettingsFile,
   type StreamEvent,
   type Task,
+  type TaskMode,
   type TaskSource,
   type TaskView,
 } from "@my-ai-slaves/shared";
@@ -536,7 +537,13 @@ export class QueueService {
     void this.tick();
   }
 
-  async reply(id: string, message: string, attachmentIds: string[] = [], promptIdsIn: string[] = []): Promise<void> {
+  async reply(
+    id: string,
+    message: string,
+    attachmentIds: string[] = [],
+    promptIdsIn: string[] = [],
+    mode?: TaskMode,
+  ): Promise<void> {
     if (!message.trim() && attachmentIds.length === 0) throw badRequest("The reply is empty. Type a message or attach a file.");
     const canReply = (t: Task) => (t.status === "needs-review" || t.status === "interrupted") && !!t.session;
     const refused = () => conflict("You can reply to a task once it's waiting for review or was stopped after its session started.");
@@ -547,11 +554,13 @@ export class QueueService {
     // instead of overwriting the first.
     const task = await this.updateTask(id, (t) => {
       if (!canReply(t)) throw refused();
-      t.replies.push({ at: this.stamp(), message, attachments, promptIds });
+      // A mode picked with the reply becomes the task's mode, so a planned task can go on in Auto.
+      if (mode) t.mode = mode;
+      t.replies.push({ at: this.stamp(), message, attachments, promptIds, ...(mode ? { mode } : {}) });
       t.pendingReply = message;
       t.status = "pending";
     });
-    this.log({ taskId: id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds } });
+    this.log({ taskId: id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds, mode: task.mode } });
     await this.publish();
     void this.tick();
   }

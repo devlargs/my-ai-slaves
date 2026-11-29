@@ -355,6 +355,25 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect((await received()).at(-1)?.prompt).toBe("CONVENTIONAL COMMITS\n\nand commit it");
   });
 
+  it("a reply can switch a planned task to Auto, so the approved plan runs without plan mode", async () => {
+    const { queue, repo, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "plan it", mode: "plan" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    const planArgs = (await received()).at(-1)?.args ?? [];
+    expect(planArgs[planArgs.indexOf("--permission-mode") + 1]).toBe("plan");
+    await queue.reply(created.id, "approved", [], [], "auto");
+    await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === created.id);
+      return t?.status === "needs-review" && t.pendingReply === null && t.replies.length === 1;
+    });
+    const t = (await queue.list()).find((x) => x.id === created.id);
+    expect(t?.mode).toBe("auto");
+    expect(t?.replies[0]?.mode).toBe("auto");
+    const replyArgs = (await received()).at(-1)?.args ?? [];
+    expect(replyArgs).toContain("--resume");
+    expect(replyArgs[replyArgs.indexOf("--permission-mode") + 1]).not.toBe("plan");
+  });
+
   it("sends a prompt's screenshots with it: repo prompts' and saved prompts' files before the message's", async () => {
     const { queue, repo, repos, prompts, attachments, received } = await setup();
     const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");

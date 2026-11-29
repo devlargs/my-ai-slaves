@@ -35,14 +35,10 @@ import {
   storedExtras,
 } from "./drafts";
 import { MessageInput } from "./message-input";
+import { MODE_OPTIONS, MODE_TITLE } from "./modes";
 
 const EFFORT_LABELS: Record<TaskEffort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const MODE_OPTIONS: { value: TaskMode; label: string }[] = [
-  { value: "ask", label: "Ask" },
-  { value: "plan", label: "Plan" },
-  { value: "auto", label: "Auto" },
-];
 
 const storedEffort = () => {
   const saved = storageGet(EFFORT_KEY);
@@ -257,7 +253,7 @@ export function Composer({
             </span>
             <span
               className="flex max-w-full min-w-0"
-              title="Ask: answers without changing anything. Plan: researches and proposes a plan, no edits. Auto: works with the permission mode from Settings."
+              title={MODE_TITLE}
             >
               <Select
                 aria-label="Mode"
