@@ -1,0 +1,21 @@
+name: Auto-assign
+
+# Every newly opened issue is assigned to the maintainer. Uses the gh CLI that ships on the
+# runner (no third-party action), with the workflow's own token scoped to issues only.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  assign:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Assign the issue to devlargs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh issue edit "$ISSUE" --add-assignee devlargs
