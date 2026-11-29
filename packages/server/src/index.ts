@@ -88,6 +88,9 @@ const cloud = new CloudSync({
   onStatus: (status) => hub.cloudStatus(status),
   // One active machine at a time: locked, nothing new starts here and issues aren't polled.
   onLockChanged: (locked) => {
+    // A take over: the other computer's last queue changes (a draft it saved…) may still be on their way
+    // through a shared folder's cloud drive. Look again for a little while (the page is told when they land).
+    stores.recheckQueue();
     void queue.tick();
     if (!locked) void issues.pollAll();
   },

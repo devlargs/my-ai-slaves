@@ -157,6 +157,28 @@ describe("a data folder shared by a Mac and a PC", () => {
     }
   });
 
+  it("after a take over, a queue change the cloud drive brings late still reaches the page", async () => {
+    await macFolder();
+    const pc = (await openDataStores({ dataDir: dir, logger: memoryLogger(), platform: "win32", queueRecheckDelaysMs: [0, 150, 400] }))
+      .stores;
+    const mac = await open("darwin");
+    let heard = 0;
+    pc.onQueueChangedElsewhere(() => heard++);
+    await pc.queue.read();
+    // The PC takes over (no folder watcher, its window already in front): it looks at the queue again…
+    pc.recheckQueue();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(heard).toBe(0);
+    // …and the Mac's draft only lands in the shared folder a moment later.
+    await mac.queue.update((q) => {
+      q.nextTaskNumber += 1;
+    });
+    const deadline = Date.now() + 2000;
+    while (heard === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    expect(heard).toBe(1);
+    expect((await pc.queue.read()).nextTaskNumber).toBe((await mac.queue.read()).nextTaskNumber);
+  });
+
   it("without the watcher, the next read of the queue still tells", async () => {
     await macFolder();
     const mac = await open("darwin");

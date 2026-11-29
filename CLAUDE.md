@@ -122,8 +122,9 @@ task's `runningOn` keeps one platform from marking the other's running tasks int
 ever opened gets no new file. Everything else (queue, history, activity, prompts, the repo and account lists) is shared;
 with cloud sync signed in, only the active machine runs tasks.
 A queue change written by the other computer (`stores.watchQueue`: one `fs.watch` on the data folder, plus a re-read
-whenever a window becomes the active one, `WsHub.onWindowFocus`) is pushed to the page (`onQueueChangedElsewhere` →
-`queue.publish`); it starts nothing.
+whenever a window becomes the active one, `WsHub.onWindowFocus`, and a few times over the two minutes after this
+machine is locked or takes over, `stores.recheckQueue`, since the cloud drive can bring the other computer's last
+change late) is pushed to the page (`onQueueChangedElsewhere` → `queue.publish`); it starts nothing.
 Use `SLAVES_DATA_DIR=<dir>` to point the server or scripts at a scratch folder when testing, and
 `SLAVES_PORT=<port>` (default 3005) to run that test copy next to the user's running app. Never stop
 a process on 3005 without checking it isn't the user's own app (no `SLAVES_DATA_DIR` = theirs; the

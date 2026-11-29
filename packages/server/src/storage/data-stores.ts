@@ -61,6 +61,13 @@ export interface DataStores {
    */
   watchQueue(): () => void;
   /**
+   * Looks at `queue.json` now and a few more times over the next two minutes (a stat each, then nothing):
+   * after a take over, a cloud drive can deliver the other computer's last queue change (a draft it
+   * saved, a task it queued) a little later, and the folder watcher may not hear it. A new call starts
+   * the series again; stopping the watcher stops it.
+   */
+  recheckQueue(): void;
+  /**
    * Copies every file cloud sync can change to `<file>.before-sync-<time>` and lists them under
    * Settings → Repaired data files, so the first sync can be undone by hand.
    */
@@ -80,7 +87,12 @@ export interface OpenDataStoresOptions {
   activityFlushDelayMs?: number;
   /** This computer's platform (default: process.platform). */
   platform?: NodeJS.Platform;
+  /** When `recheckQueue()` looks again, in ms from the call (tests make it short). */
+  queueRecheckDelaysMs?: number[];
 }
+
+/** A cloud drive usually brings the other computer's change within seconds, sometimes a minute or two. */
+const QUEUE_RECHECK_DELAYS_MS = [0, 2_000, 5_000, 15_000, 30_000, 60_000, 120_000];
 
 /** The only entry point to `.data/`. Loads (or creates/recovers) every file and reports what happened. */
 export async function openDataStores(
@@ -203,13 +215,32 @@ export async function openDataStores(
     return made;
   };
 
+  const rereadQueue = () =>
+    queue.read().catch((error) => logger.warn(`Couldn't read ${paths.queue} again: ${(error as Error).message}`));
+  let rechecks: ReturnType<typeof setTimeout>[] = [];
+  const stopRechecks = () => {
+    for (const timer of rechecks) clearTimeout(timer);
+    rechecks = [];
+  };
+  const recheckQueue = () => {
+    stopRechecks();
+    for (const delay of options.queueRecheckDelaysMs ?? QUEUE_RECHECK_DELAYS_MS) {
+      const timer = setTimeout(() => {
+        rechecks = rechecks.filter((t) => t !== timer);
+        void rereadQueue();
+      }, delay);
+      timer.unref?.();
+      rechecks.push(timer);
+    }
+  };
+
   const watchQueue = (): (() => void) => {
     const name = basename(paths.queue);
     let timer: ReturnType<typeof setTimeout> | null = null;
     let watcher: FSWatcher;
     const recheck = () => {
       timer = null;
-      queue.read().catch((error) => logger.warn(`Couldn't read ${paths.queue} again: ${(error as Error).message}`));
+      void rereadQueue();
     };
     try {
       watcher = watch(paths.root, { persistent: false }, (_event, file) => {
@@ -220,7 +251,7 @@ export async function openDataStores(
       });
     } catch (error) {
       logger.warn(`Not watching ${paths.root} for queue changes: ${(error as Error).message}`);
-      return () => {};
+      return stopRechecks;
     }
     watcher.on("error", (error) => {
       logger.warn(`Stopped watching ${paths.root} for queue changes: ${error.message}`);
@@ -228,6 +259,7 @@ export async function openDataStores(
     });
     return () => {
       if (timer) clearTimeout(timer);
+      stopRechecks();
       watcher.close();
     };
   };
@@ -250,6 +282,7 @@ export async function openDataStores(
       onSyncedChange: (listener) => void syncListeners.push(listener),
       onQueueChangedElsewhere: (listener) => void queueListeners.push(listener),
       watchQueue,
+      recheckQueue,
       backupForSync,
     },
     report,
