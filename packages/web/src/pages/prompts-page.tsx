@@ -1,14 +1,13 @@
 import type { SavedPromptView } from "@my-ai-slaves/shared";
 import { ChevronRightIcon, LibraryBigIcon, PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DropZone, MissingFilesNote, PromptFiles, sameFiles, useAttachments } from "@/components/attachments";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { PageHeader } from "@/components/page-header";
-import { SortableList } from "@/components/sortable-list";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { api, attempt } from "@/lib/api";
@@ -28,19 +27,14 @@ export function PromptsPage() {
       return next;
     });
 
-  const reorder = async (ids: string[]) => {
-    const previous = prompts ?? [];
-    const byId = new Map(previous.map((p) => [p.id, p]));
-    setData(ids.map((id) => byId.get(id)).filter((p): p is SavedPromptView => Boolean(p)));
-    if ((await attempt(api.orderPrompts(ids))) === undefined) setData(previous);
-  };
+  const sorted = useMemo(() => (prompts ? sortByName(prompts) : undefined), [prompts]);
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
       <PageHeader
         title="Prompts"
         className="items-start"
-        description="Saved prompts you can bind to any task or reply with the Prompts button in the composer. They're sent as written, after the base prompts and before your message, in the order below, with any screenshots you attach to them."
+        description="Saved prompts you can bind to any task or reply with the Prompts button in the composer. They're sent as written, after the base prompts and before your message, in the order you added them, with any screenshots you attach to them."
         actions={
           <Button variant="signal" onClick={() => setAdding(true)}>
             <PlusIcon /> Add prompt
@@ -68,26 +62,40 @@ export function PromptsPage() {
         </div>
       )}
 
-      {prompts && prompts.length > 0 && (
-        <SortableList
-          items={prompts}
-          getId={(p) => p.id}
-          onReorder={(ids) => void reorder(ids)}
-          className="gap-3"
-          renderItem={(p, handle) => (
-            <PromptCard
-              prompt={p}
-              handle={handle}
-              expanded={expanded.has(p.id)}
-              onToggle={() => toggle(p.id)}
-              onSaved={(saved) => setData((list) => list?.map((x) => (x.id === saved.id ? saved : x)))}
-              onDeleted={() => void reload()}
-            />
-          )}
-        />
+      {sorted && sorted.length > 0 && (
+        <Card className="overflow-hidden">
+          <table className="w-full table-fixed text-[13px]">
+            <thead>
+              <tr className="border-b border-rule text-left text-muted-foreground">
+                <th className="w-[38%] py-2 pr-4 pl-10 font-medium max-sm:w-auto">Name</th>
+                <th className="px-3 py-2 font-medium max-sm:hidden">Prompt</th>
+                <th className="w-12 px-2 py-2">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((p) => (
+                <PromptRows
+                  key={p.id}
+                  prompt={p}
+                  expanded={expanded.has(p.id)}
+                  onToggle={() => toggle(p.id)}
+                  onSaved={(saved) => setData((list) => list?.map((x) => (x.id === saved.id ? saved : x)))}
+                  onDeleted={() => void reload()}
+                />
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
     </div>
   );
+}
+
+/** The library shown alphabetically by name (case-insensitive, numbers in numeric order). */
+function sortByName(prompts: SavedPromptView[]): SavedPromptView[] {
+  return [...prompts].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
 }
 
 function NewPromptDialog({
@@ -193,16 +201,14 @@ function NewPromptDialog({
   );
 }
 
-function PromptCard({
+function PromptRows({
   prompt,
-  handle,
   expanded,
   onToggle,
   onSaved,
   onDeleted,
 }: {
   prompt: SavedPromptView;
-  handle: React.ReactNode;
   expanded: boolean;
   onToggle: () => void;
   onSaved: (p: SavedPromptView) => void;
@@ -233,96 +239,101 @@ function PromptCard({
   };
 
   return (
-    <Card>
-      <CardHeader className={cn(!expanded && "border-b-0")}>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {handle}
+    <>
+      <tr className="border-t border-rule first:border-t-0">
+        <td className="px-2 py-1.5" colSpan={2}>
           <button
             type="button"
             onClick={onToggle}
             aria-expanded={expanded}
-            className="-my-1 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-(--color-focus)"
+            className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-(--color-focus)"
           >
             <ChevronRightIcon
               className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150", expanded && "rotate-90")}
             />
-            <CardTitle className="shrink-0">{prompt.name}</CardTitle>
-            {dirty && <Badge variant="warning">unsaved</Badge>}
-            {!expanded && (
-              <span className="min-w-0 truncate text-xs text-muted-foreground">
-                {prompt.body.trim().split("\n")[0] || "(empty)"}
-              </span>
-            )}
-            {!expanded && prompt.attachments.length > 0 && (
+            <span className="flex w-[calc(38%-1rem)] min-w-0 shrink-0 items-center gap-2 max-sm:flex-1">
+              <span className="truncate font-medium">{prompt.name}</span>
+              {dirty && <Badge variant="warning">unsaved</Badge>}
+            </span>
+            <span className="min-w-0 flex-1 truncate pl-3 text-xs text-muted-foreground max-sm:hidden">
+              {prompt.body.trim().split("\n")[0] || "(empty)"}
+            </span>
+            {prompt.attachments.length > 0 && (
               <span className="num shrink-0 text-[11px] text-muted-foreground">
-                · {prompt.attachments.length} file{prompt.attachments.length === 1 ? "" : "s"}
+                {prompt.attachments.length} file{prompt.attachments.length === 1 ? "" : "s"}
               </span>
             )}
           </button>
-        </div>
-        <ConfirmButton
-          size="sm"
-          variant="ghost"
-          className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
-          aria-label={`Delete ${prompt.name}`}
-          title={`Delete “${prompt.name}”?`}
-          description="It disappears from the library. Tasks already queued with it won't send it; their history says so."
-          confirmLabel="Delete prompt"
-          onConfirm={async () => {
-            if (await attempt(api.deletePrompt(prompt.id))) onDeleted();
-          }}
-        >
-          <Trash2Icon />
-        </ConfirmButton>
-      </CardHeader>
-      <CardContent hidden={!expanded} className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`prompt-name-${prompt.id}`}>Name</Label>
-          <Input id={`prompt-name-${prompt.id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <Label htmlFor={`prompt-body-${prompt.id}`}>Prompt</Label>
-            <span className="ml-auto">
-              <FullscreenButton onClick={() => setFullscreen(true)} />
-            </span>
-          </div>
-          <DropZone attachments={files}>
-            <Textarea
-              id={`prompt-body-${prompt.id}`}
+        </td>
+        <td className="px-2 py-1.5 text-right">
+          <ConfirmButton
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
+            aria-label={`Delete ${prompt.name}`}
+            title={`Delete “${prompt.name}”?`}
+            description="It disappears from the library. Tasks already queued with it won't send it; their history says so."
+            confirmLabel="Delete prompt"
+            onConfirm={async () => {
+              if (await attempt(api.deletePrompt(prompt.id))) onDeleted();
+            }}
+          >
+            <Trash2Icon />
+          </ConfirmButton>
+        </td>
+      </tr>
+      <tr hidden={!expanded} className="border-t border-rule">
+        <td colSpan={3} className="px-4 py-4">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`prompt-name-${prompt.id}`}>Name</Label>
+              <Input id={`prompt-name-${prompt.id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <Label htmlFor={`prompt-body-${prompt.id}`}>Prompt</Label>
+                <span className="ml-auto">
+                  <FullscreenButton onClick={() => setFullscreen(true)} />
+                </span>
+              </div>
+              <DropZone attachments={files}>
+                <Textarea
+                  id={`prompt-body-${prompt.id}`}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  onPaste={files.onPaste}
+                  onKeyDown={(e) => {
+                    if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      void save();
+                    }
+                  }}
+                  className="min-h-36 font-mono text-xs"
+                />
+              </DropZone>
+              <PromptFiles attachments={files} />
+              <MissingFilesNote prompt={prompt} />
+            </div>
+            <FullscreenEditor
+              open={fullscreen}
+              onOpenChange={setFullscreen}
+              title={`Prompt: ${prompt.name}`}
+              note={`Stored in .data/prompts.json as "${prompt.id}"`}
               value={body}
-              onChange={(e) => setBody(e.target.value)}
-              onPaste={files.onPaste}
-              onKeyDown={(e) => {
-                if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  void save();
-                }
-              }}
-              className="min-h-36 font-mono text-xs"
+              onChange={setBody}
+              dirty={dirty}
+              saving={busy}
+              onSave={() => void save()}
             />
-          </DropZone>
-          <PromptFiles attachments={files} />
-          <MissingFilesNote prompt={prompt} />
-        </div>
-        <FullscreenEditor
-          open={fullscreen}
-          onOpenChange={setFullscreen}
-          title={`Prompt: ${prompt.name}`}
-          note={`Stored in .data/prompts.json as "${prompt.id}"`}
-          value={body}
-          onChange={setBody}
-          dirty={dirty}
-          saving={busy}
-          onSave={() => void save()}
-        />
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[11px] text-muted-foreground">id: {prompt.id}</span>
-          <Button size="sm" disabled={!canSave} onClick={() => void save()}>
-            <SaveIcon /> Save
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] text-muted-foreground">id: {prompt.id}</span>
+              <Button size="sm" disabled={!canSave} onClick={() => void save()}>
+                <SaveIcon /> Save
+              </Button>
+            </div>
+          </div>
+        </td>
+      </tr>
+    </>
   );
 }

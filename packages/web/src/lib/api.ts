@@ -181,7 +181,6 @@ export const api = {
   createPrompt: (body: CreatePromptRequest) => request<SavedPromptView>("POST", "/prompts", body),
   updatePrompt: (id: string, body: UpdatePromptRequest) => request<SavedPromptView>("PATCH", `/prompts/${enc(id)}`, body),
   deletePrompt: (id: string) => request<Ok>("DELETE", `/prompts/${enc(id)}`),
-  orderPrompts: (ids: string[]) => request<unknown>("PUT", "/prompts/order", { ids }),
   uploadAttachment: async (file: File): Promise<Attachment> => {
     const res = await fetch(`/api/attachments?name=${enc(file.name || "pasted-image.png")}`, {
       method: "POST",
