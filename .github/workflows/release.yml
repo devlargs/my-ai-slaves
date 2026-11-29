@@ -237,3 +237,24 @@ jobs:
           gh release delete "v$VERSION" --yes
           gh workflow run release.yml --ref "${GITHUB_REF_NAME}"
           echo "::notice::main moved during the build; v$VERSION was not released. A new run releases the current main."
+
+  # GitHub sends no workflow_run event for a run started with GITHUB_TOKEN (the "start a new
+  # run" step above), so ci-failure-issues.yml never hears how such a run ended: it would neither
+  # open an issue when it fails nor close one when it passes. Such a run asks for its own report;
+  # the tracker waits for it to finish. Runs started by a person are reported through
+  # workflow_run as usual, so they skip this (no double report).
+  report:
+    needs: [version, checks, build, release]
+    if: ${{ !cancelled() && github.triggering_actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Report this run to CI failure issues
+        # Never turn a good release red because the report couldn't be requested.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          gh workflow run ci-failure-issues.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
+          -f run_id="$GITHUB_RUN_ID" -f workflow="$GITHUB_WORKFLOW" -f branch="$GITHUB_REF_NAME"

@@ -16,14 +16,22 @@ on:
     types: [completed]
     # Branches to track. Add more here (e.g. [main, release/*]) to open issues for them too.
     branches: [main]
-  # Reports one run by hand: a run that finished before this file reached main (or that GitHub
-  # never sent a workflow_run event for) is never reported on its own. Pass its run ID, e.g.
-  # `gh workflow run ci-failure-issues.yml -f run_id=46314136409`.
+  # Reports one run by its ID. GitHub sends no workflow_run event for a run started with
+  # GITHUB_TOKEN (Release's own "start a new run" step), so release.yml's `report` job asks for
+  # its run to be reported this way; it also reports by hand a run that finished before this
+  # file reached main, e.g. `gh workflow run ci-failure-issues.yml -f run_id=46314136409`.
+  # A run that hasn't finished yet is waited for (up to 15 minutes).
   workflow_dispatch:
     inputs:
       run_id:
         description: "ID of the Checks or Release run to report (the number in its URL)"
         required: true
+      workflow:
+        description: "That run's workflow name (optional; puts this report in the same concurrency group as workflow_run's)"
+        required: false
+      branch:
+        description: "That run's branch (optional, as above)"
+        required: false
 
 permissions:
   issues: write
@@ -31,14 +39,17 @@ permissions:
   contents: read
 
 # One tracker run per (workflow, branch) at a time and never cancelled, so two runs finishing
-# together can't both miss the open issue and create duplicates.
+# together can't both miss the open issue and create duplicates. A run reported by ID joins the
+# same group when it's given its workflow and branch (release.yml's report job does).
 concurrency:
-  group: ci-failure-${{ github.event.workflow_run.workflow_id || 'manual' }}-${{ github.event.workflow_run.head_branch || inputs.run_id }}
+  group: ci-failure-${{ github.event.workflow_run.name || inputs.workflow || 'manual' }}-${{ github.event.workflow_run.head_branch || inputs.branch || inputs.run_id }}
   cancel-in-progress: false
 
 jobs:
   track:
     runs-on: ubuntu-24.04
+    # Waiting for an unfinished run takes at most 15 minutes, the report itself seconds.
+    timeout-minutes: 20
     steps:
       # Pinned to a commit like every action in this repo (the tag it was at in the comment).
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -52,12 +63,25 @@ jobs:
             // The run, from the event or (reported by hand) from the API: both are the same workflow run object.
             let run = context.payload.workflow_run;
             if (!run) {
-              const runId = Number(context.payload.inputs?.run_id);
-              if (!Number.isInteger(runId) || runId <= 0) throw new Error(`run_id must be a run ID, got "${context.payload.inputs?.run_id}"`);
-              run = (await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId })).data;
+              const inputs = context.payload.inputs ?? {};
+              const runId = Number(inputs.run_id);
+              if (!Number.isInteger(runId) || runId <= 0) throw new Error(`run_id must be a run ID, got "${inputs.run_id}"`);
+              const getRun = async () => (await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId })).data;
+              run = await getRun();
               if (!WATCHED.includes(run.name)) throw new Error(`Run ${runId} is "${run.name}", not one of the watched workflows (${WATCHED.join(', ')})`);
               if (!BRANCHES.includes(run.head_branch)) throw new Error(`Run ${runId} is on ${run.head_branch}, not a tracked branch (${BRANCHES.join(', ')})`);
-              if (run.status !== 'completed') throw new Error(`Run ${runId} hasn't finished yet (${run.status})`);
+              if (inputs.workflow && inputs.workflow !== run.name) throw new Error(`Run ${runId} is "${run.name}", not "${inputs.workflow}"`);
+              if (inputs.branch && inputs.branch !== run.head_branch) throw new Error(`Run ${runId} is on ${run.head_branch}, not ${inputs.branch}`);
+              // A run that reports itself (release.yml's last job) is still finishing: wait for it.
+              const WAIT_MS = 15 * 60 * 1000;
+              const POLL_MS = 15 * 1000;
+              const deadline = Date.now() + WAIT_MS;
+              while (run.status !== 'completed') {
+                if (Date.now() > deadline) throw new Error(`Run ${runId} still hasn't finished after ${WAIT_MS / 60000} minutes (${run.status})`);
+                core.info(`Run ${runId} is ${run.status}, checking again in ${POLL_MS / 1000} s`);
+                await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+                run = await getRun();
+              }
             }
 
             const LABEL = 'ci-failure';

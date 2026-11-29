@@ -21,6 +21,20 @@ when the workflow passes again. It uses only `actions/github-script` and the wor
 On `main`, Checks runs inside Release (`workflow_call`), so a failing check there is reported as a
 Release failure.
 
+## Runs GitHub sends no event for
+
+GitHub sends no `workflow_run` event for a run started with `GITHUB_TOKEN`. Release starts one
+itself when `main` moved during a build ("Drop release and start a new run"), so without help such a
+run would never open an issue when it fails or close one when it passes. Release's last job,
+`report`, runs only in those bot-started runs (`github.triggering_actor == 'github-actions[bot]'`)
+and starts `ci-failure-issues.yml` by `workflow_dispatch` with its own run ID, workflow and branch
+(dispatch events are the exception: they do start workflows from `GITHUB_TOKEN`). The tracker waits for the
+run to finish (up to 15 minutes) and then reports it exactly like a `workflow_run` one, in the same
+concurrency group. Runs started by a person skip `report`, so nothing is reported twice.
+
+To report any other missed run by hand (for example one that finished before the tracker reached
+`main`): `gh workflow run ci-failure-issues.yml -f run_id=<run ID>`.
+
 ## Watching another workflow
 
 Add its `name:` to `on.workflow_run.workflows` in `ci-failure-issues.yml`. Never add
