@@ -1,5 +1,6 @@
+import { type FSWatcher, watch } from "node:fs";
 import { copyFile, mkdir, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   AccountsFile,
   CloudFile,
@@ -48,6 +49,17 @@ export interface DataStores {
    * prompts). Nothing else is watched, so queue / activity writes cost nothing extra.
    */
   onSyncedChange(listener: () => void): void;
+  /**
+   * Called when `queue.json` was found changed by someone else: the other computer of a data folder
+   * shared through Google Drive / OneDrive (it marked a task finished, queued one…), or a hand edit.
+   */
+  onQueueChangedElsewhere(listener: () => void): void;
+  /**
+   * Looks at `queue.json` again when the folder says it changed (one `fs.watch` on the data folder: no
+   * timer, nothing while idle). Returns a function that stops watching. A folder that can't be watched
+   * is fine: the queue is still re-read on every use and when a window becomes the active one.
+   */
+  watchQueue(): () => void;
   /**
    * Copies every file cloud sync can change to `<file>.before-sync-<time>` and lists them under
    * Settings → Repaired data files, so the first sync can be undone by hand.
@@ -112,7 +124,16 @@ export async function openDataStores(
     accounts = accountsView(sharedAccounts, ownFile("accounts.json", PlatformAccountsFile));
     repos = reposView(sharedRepos, ownFile("repos.json", PlatformReposFile, synced));
   }
-  const queue = new JsonStore({ file: paths.queue, schema: QueueFile, ...common });
+  const queueListeners: (() => void)[] = [];
+  const queue = new JsonStore({
+    file: paths.queue,
+    schema: QueueFile,
+    ...common,
+    // Outside the file's queue, so listeners can read the queue again.
+    onExternalChange: () => void setImmediate(() => {
+      for (const listener of queueListeners) listener();
+    }),
+  });
   const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...synced });
   const githubIssues = new JsonStore({ file: paths.githubIssues, schema: GithubIssuesFile, ...common });
   // Cloud sync's own files: only written once you use sync, so a data folder that never did stays as it is.
@@ -182,6 +203,35 @@ export async function openDataStores(
     return made;
   };
 
+  const watchQueue = (): (() => void) => {
+    const name = basename(paths.queue);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let watcher: FSWatcher;
+    const recheck = () => {
+      timer = null;
+      queue.read().catch((error) => logger.warn(`Couldn't read ${paths.queue} again: ${(error as Error).message}`));
+    };
+    try {
+      watcher = watch(paths.root, { persistent: false }, (_event, file) => {
+        // Some platforms don't say which file; a cloud drive renames its download into place.
+        if (file !== null && basename(String(file)) !== name) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(recheck, 300);
+      });
+    } catch (error) {
+      logger.warn(`Not watching ${paths.root} for queue changes: ${(error as Error).message}`);
+      return () => {};
+    }
+    watcher.on("error", (error) => {
+      logger.warn(`Stopped watching ${paths.root} for queue changes: ${error.message}`);
+      watcher.close();
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      watcher.close();
+    };
+  };
+
   return {
     stores: {
       paths,
@@ -198,6 +248,8 @@ export async function openDataStores(
       cloudSession,
       recoveries,
       onSyncedChange: (listener) => void syncListeners.push(listener),
+      onQueueChangedElsewhere: (listener) => void queueListeners.push(listener),
+      watchQueue,
       backupForSync,
     },
     report,

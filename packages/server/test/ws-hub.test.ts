@@ -113,3 +113,19 @@ describe("the raw line buffer", () => {
     expect(b.rawChars).toBe(500);
   });
 });
+
+describe("window focus", () => {
+  it("tells listeners each time a window becomes the active one", async () => {
+    const a = fakeSocket();
+    const b = fakeSocket();
+    const hub = hubWith(a, b);
+    let focused = 0;
+    hub.onWindowFocus(() => focused++);
+    await a.say({ type: "window", active: true });
+    await a.say({ type: "window", active: true }); // still active: not a new focus
+    await b.say({ type: "window", active: true }); // another window, while one already was
+    await a.say({ type: "window", active: false });
+    await a.say({ type: "window", active: true });
+    expect(focused).toBe(3);
+  });
+});

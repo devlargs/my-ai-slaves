@@ -128,4 +128,46 @@ describe("a data folder shared by a Mac and a PC", () => {
     const pc = await open("win32");
     expect(pc.platform).toMatchObject({ here: "windows", root: "windows", ownDir: null });
   });
+
+  it("a queue change made by the other computer reaches this one's page, and its own changes don't count", async () => {
+    await macFolder();
+    const mac = await open("darwin");
+    const pc = await open("win32");
+    let heard = 0;
+    mac.onQueueChangedElsewhere(() => heard++);
+    const stop = mac.watchQueue();
+    try {
+      // The Mac's own write: not news.
+      await mac.queue.update((q) => {
+        q.nextTaskNumber += 1;
+      });
+      await new Promise((r) => setTimeout(r, 600));
+      expect(heard).toBe(0);
+
+      // The PC marks a task finished (writes the shared queue.json): the folder watcher notices.
+      await pc.queue.update((q) => {
+        q.nextTaskNumber += 1;
+      });
+      const deadline = Date.now() + 5000;
+      while (heard === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      expect(heard).toBe(1);
+      expect((await mac.queue.read()).nextTaskNumber).toBe((await pc.queue.read()).nextTaskNumber);
+    } finally {
+      stop();
+    }
+  });
+
+  it("without the watcher, the next read of the queue still tells", async () => {
+    await macFolder();
+    const mac = await open("darwin");
+    const pc = await open("win32");
+    let heard = 0;
+    mac.onQueueChangedElsewhere(() => heard++);
+    await pc.queue.update((q) => {
+      q.nextTaskNumber += 5;
+    });
+    await mac.queue.read();
+    await new Promise((r) => setImmediate(r));
+    expect(heard).toBe(1);
+  });
 });

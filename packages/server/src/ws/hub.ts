@@ -45,7 +45,13 @@ export class WsHub implements Broadcaster, ScriptListener {
   private readonly clients = new Set<Client>();
   private sources: HubSources | null = null;
   private readonly windowListeners: ((active: boolean) => void)[] = [];
+  private readonly focusListeners: (() => void)[] = [];
   private anyActive = false;
+
+  /** Called every time a window becomes the active one (also when another one already was). */
+  onWindowFocus(listener: () => void): void {
+    this.focusListeners.push(listener);
+  }
 
   /** Called when "some window of the app is the active one" changes. */
   onWindowActive(listener: (active: boolean) => void): void {
@@ -97,8 +103,10 @@ export class WsHub implements Broadcaster, ScriptListener {
 
   private async onMessage(client: Client, msg: ClientMessage): Promise<void> {
     if (msg.type === "window") {
+      const wasActive = client.active;
       client.active = msg.active === true;
       this.updateActive();
+      if (client.active && !wasActive) for (const listener of this.focusListeners) listener();
       return;
     }
     const sources = this.sources;

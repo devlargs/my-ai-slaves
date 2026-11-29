@@ -274,6 +274,31 @@ describe("JsonStore", () => {
     expect((await store.read()).basePrompt).toBe("edited by hand");
   });
 
+  it("says when a read took a version someone else wrote, and not for its own writes", async () => {
+    const dir = await tempDir();
+    let external = 0;
+    const store = new JsonStore({
+      file: join(dir, "settings.json"),
+      schema: SettingsFile,
+      logger: memoryLogger(),
+      now: fixedNow,
+      onExternalChange: () => external++,
+    });
+    await store.load();
+    await store.update((s) => {
+      s.basePrompt = "mine";
+    });
+    await store.read();
+    expect(external).toBe(0);
+
+    const edited = JSON.parse(await readFile(store.file, "utf8"));
+    edited.basePrompt = "from the other computer";
+    await writeFile(store.file, JSON.stringify(edited, null, 2));
+    expect((await store.read()).basePrompt).toBe("from the other computer");
+    await store.read();
+    expect(external).toBe(1);
+  });
+
   it("restores the last good version if a hand edit breaks the file while running", async () => {
     const dir = await tempDir();
     const { store, logger } = await settingsStore(dir);

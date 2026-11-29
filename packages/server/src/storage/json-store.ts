@@ -53,6 +53,12 @@ export interface JsonStoreOptions<T> {
   /** Called after every `update()` saved the file (cloud sync uploads changes from here). */
   onUpdate?: () => void;
   /**
+   * Called when a read found the file changed by someone else (a hand edit, or the other computer of a
+   * data folder shared through Google Drive) and took that version. Runs inside the file's queue: don't
+   * await this store from it.
+   */
+  onExternalChange?: () => void;
+  /**
    * A file that only exists once something was saved to it (cloud sync's files): missing = the
    * defaults, in memory only. Nothing is created on load, a corrupt one is backed up without writing a
    * fresh copy, and `remove()` deletes it for good.
@@ -82,6 +88,7 @@ export class JsonStore<T> {
   private readonly now: () => Date;
   private readonly onRecovery: (recovery: DataFileRecovery) => void;
   private readonly onUpdate: () => void;
+  private readonly onExternalChange: () => void;
   private readonly optional: boolean;
   private value: T | null = null;
   /** mtime+size of the file as of our last read/write; a mismatch means someone edited it. */
@@ -95,6 +102,7 @@ export class JsonStore<T> {
     this.now = options.now ?? (() => new Date());
     this.onRecovery = options.onRecovery ?? (() => {});
     this.onUpdate = options.onUpdate ?? (() => {});
+    this.onExternalChange = options.onExternalChange ?? (() => {});
     this.optional = options.optional ?? false;
   }
 
@@ -216,6 +224,7 @@ export class JsonStore<T> {
     if (parsed.ok) {
       this.value = parsed.value;
       this.diskStamp = stamp;
+      this.onExternalChange();
       return;
     }
     const backup = await backupCorrupt(this.file, this.now());
