@@ -61,7 +61,7 @@ async function run(call: () => Promise<CloudStatus>): Promise<string | null> {
   }
 }
 
-/** Settings → Cloud sync: your settings on every machine, through your own Firebase project. */
+/** Account → Cloud sync: your settings on every machine, through your own Firebase project. */
 export function CloudSyncCard() {
   const cloud = useCloud();
   if (!cloud) {
@@ -358,7 +358,7 @@ export function CloudSyncIndicator({ compact = false }: { compact?: boolean }) {
   const title = cloud.error ? `${STATE_LABEL[cloud.state]}: ${cloud.error}` : STATE_LABEL[cloud.state];
   return (
     <a
-      href="#/settings"
+      href="#/account"
       title={title}
       aria-label={`Cloud sync: ${title}`}
       className={cn(

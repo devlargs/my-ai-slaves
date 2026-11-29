@@ -4,7 +4,7 @@ import { Timestamp } from "./common";
 /**
  * The Firebase web app config (Firebase console → Project settings → Your apps). None of it is a
  * secret (every Firebase web page ships it), but it names your project, so it is never committed:
- * it comes from Settings → Cloud sync or the SLAVES_FIREBASE_* env vars.
+ * it comes from Account → Cloud sync or the SLAVES_FIREBASE_* env vars.
  */
 export const FirebaseConfig = z.object({
   apiKey: z.string().trim().min(1).max(200),

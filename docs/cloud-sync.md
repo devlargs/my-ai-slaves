@@ -1,6 +1,6 @@
 # Cloud sync (Firebase)
 
-Settings → **Cloud sync** keeps your settings the same on every computer you use My AI Slaves on (a Mac
+The Account page's **Cloud sync** card keeps your settings the same on every computer you use My AI Slaves on (a Mac
 and a Windows PC, say). It goes through **your own Firebase project** on the free **Spark** plan: only
 Firebase Authentication (email + password) and Cloud Firestore are used. No Cloud Functions, no Storage,
 nothing that needs billing.
@@ -37,7 +37,7 @@ Data recoveries, `github-issues.json` (so no issue is queued twice) and anything
 
 ## Sign in
 
-On each computer: Settings → Cloud sync, paste the four config values (**Save config**), then **Create
+On each computer: Account → Cloud sync, paste the four config values (**Save config**), then **Create
 account** the first time and **Sign in** on the others. Instead of typing the config you can set
 `SLAVES_FIREBASE_API_KEY`, `SLAVES_FIREBASE_AUTH_DOMAIN`, `SLAVES_FIREBASE_PROJECT_ID` and
 `SLAVES_FIREBASE_APP_ID` before starting the app.

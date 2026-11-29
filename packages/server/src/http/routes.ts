@@ -127,7 +127,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return saved;
   });
 
-  // ── cloud sync (Settings → Cloud sync) ──────────────────────────────────────
+  // ── cloud sync (Account → Cloud sync) ──────────────────────────────────────
   // The page only talks to these; the server does every Firebase request. The password is passed
   // to Firebase Auth once and never stored or logged; the saved login (cloud-session.json) is never served.
   app.get("/api/cloud/status", () => cloud.status());

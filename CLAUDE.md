@@ -57,9 +57,9 @@ packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with t
   src/http, src/ws, src/security (Host / Origin / Sec-Fetch-Site guard; no token)
   src/scripts       data-init, demo-activity, prompt-preview, run-task
 packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style components (radix-ui)
-                  components/cloud-sync.tsx: Settings' Cloud sync card (+ first-sync choice dialog), the sidebar's
+                  components/cloud-sync.tsx: the Account page's Cloud sync card (+ first-sync choice dialog), the sidebar's
                   sync state and the "repos need their path" alert at the top of every page
-                  pages: queue, history, repos, prompts, settings,
+                  pages: queue, history, repos, prompts, settings, account (Cloud sync),
                   stats (token usage per account + overall)
                   components/git-graph/ (layout.ts, view-state.ts, columns.ts + date-groups.ts (GitKraken's "today / yesterday /
                   last week…" row dividers) are pure; header (resizable columns), rows, toolbar, sidebar, files,
@@ -197,7 +197,7 @@ desktop app also uses 3005 and refuses to start if it's taken).
   The task message is the repo's template (`{number} {title} {body} {url}` filled in), visible and editable by
   you, so it is the task message, not hidden text. Issue tasks always run on Opus (`model: "opus"`, `ISSUE_TASK_MODEL`). `closeOnFinish` comments on and closes the issue only when you
   click Mark finished. Hidden repos are skipped.
-- **Cloud sync** (`services/cloud/`, Settings → Cloud sync, docs/cloud-sync.md, `firestore.rules`): Firebase Auth
+- **Cloud sync** (`services/cloud/`, Account → Cloud sync, docs/cloud-sync.md, `firestore.rules`): Firebase Auth
   (email + password; `CloudCredentials` leaves room for Google later) + Firestore only (free Spark plan: no
   Functions, no Storage). **The browser never talks to Firebase**: the server runs the SDK and the page only calls
   `/api/cloud/*` + the `cloud` WS topic; the password is passed to Firebase once, never stored or logged. The

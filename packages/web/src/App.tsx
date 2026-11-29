@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   MenuIcon,
   SettingsIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
 import { ActiveMachineLock } from "@/components/active-machine-lock";
@@ -21,6 +22,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { useStore, ws } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { AccountPage } from "@/pages/account-page";
 import { HistoryPage } from "@/pages/history-page";
 import { PromptsPage } from "@/pages/prompts-page";
 import { QueuePage } from "@/pages/queue-page";
@@ -28,13 +30,14 @@ import { ReposPage } from "@/pages/repos-page";
 import { SettingsPage } from "@/pages/settings-page";
 import { StatsPage } from "@/pages/stats-page";
 
-type Route = "queue" | "repos" | "prompts" | "settings" | "history" | "stats";
+type Route = "queue" | "repos" | "prompts" | "settings" | "account" | "history" | "stats";
 
 const NAV: { route: Route; label: string; icon: LucideIcon }[] = [
   { route: "queue", label: "Queue", icon: ListOrderedIcon },
   { route: "repos", label: "Repos", icon: FolderGit2Icon },
   { route: "prompts", label: "Prompts", icon: LibraryBigIcon },
   { route: "settings", label: "Settings", icon: SettingsIcon },
+  { route: "account", label: "Account", icon: UserRoundIcon },
   { route: "history", label: "History", icon: HistoryIcon },
   { route: "stats", label: "Statistics", icon: BarChart3Icon },
 ];
@@ -84,6 +87,7 @@ export function App() {
         {page === "repos" && <ReposPage />}
         {page === "prompts" && <PromptsPage />}
         {page === "settings" && <SettingsPage />}
+        {page === "account" && <AccountPage />}
         {page === "history" && <HistoryPage />}
         {page === "stats" && <StatsPage />}
       </main>

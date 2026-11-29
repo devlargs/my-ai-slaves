@@ -26,7 +26,6 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { CloudSyncCard } from "@/components/cloud-sync";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { InstallButton, RosettaNotice } from "@/components/desktop-update";
 import { SortableList } from "@/components/sortable-list";
@@ -58,7 +57,6 @@ export function SettingsPage() {
       <AccountsCard />
       <CommittersCard />
       <GeneralSettingsCard />
-      <CloudSyncCard />
       <DesktopCard />
       <SecurityCard />
       <DataRecoveriesCard />
