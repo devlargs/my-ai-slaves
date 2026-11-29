@@ -142,12 +142,9 @@ function Sidebar({ route }: { route: Route }) {
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
         <QueueCounts running={running} review={review} />
         <CloudSyncIndicator compact />
-        <span
-          role="status"
-          aria-label={connected ? "Live" : "Reconnecting"}
-          title={connected ? "Live" : "Reconnecting…"}
-          className={cn("size-1.5 rounded-full", connected ? "bg-success" : "bg-danger")}
-        />
+        {!connected && (
+          <span role="status" aria-label="Reconnecting" title="Reconnecting…" className="size-1.5 rounded-full bg-danger" />
+        )}
       </span>
     </header>
     {open && (
@@ -175,18 +172,12 @@ function Sidebar({ route }: { route: Route }) {
           <Mark />
           <span className="title-display text-[15px]">My AI Slaves</span>
         </div>
-        <div className="flex items-center gap-1.5 pl-7 text-[11px] text-muted-foreground" role="status">
-          {connected ? (
-            <>
-              {/* A still dot: a pulse here would keep the GPU drawing every frame while nothing is happening. */}
-              <span className="size-1.5 rounded-full bg-success" aria-hidden /> Live
-            </>
-          ) : (
-            <>
-              <span className="size-1.5 rounded-full bg-danger" aria-hidden /> Reconnecting…
-            </>
-          )}
-        </div>
+        {/* Only a lost server connection is shown; being connected is the normal state. */}
+        {!connected && (
+          <div className="flex items-center gap-1.5 pl-7 text-[11px] text-muted-foreground" role="status">
+            <span className="size-1.5 rounded-full bg-danger" aria-hidden /> Reconnecting…
+          </div>
+        )}
         <div className="pl-7">
           <CloudSyncIndicator />
         </div>
