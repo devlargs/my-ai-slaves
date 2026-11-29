@@ -111,6 +111,9 @@ The marketing site lives in [`packages/landing`](packages/landing) (`npm run lan
 infographics are generated from demo data, never from your own: `npm run landing:shots` and `npm run landing:cards`
 (they need Google Chrome).
 
+A failing CI workflow on `main` opens a `ci-failure` issue that closes itself once it passes again; see
+[docs/ci.md](docs/ci.md).
+
 See [CLAUDE.md](CLAUDE.md) for the architecture and the rules the app follows.
 [docs/history/DESIGN.md](docs/history/DESIGN.md) is the original design proposal, kept as history.
 
