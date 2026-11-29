@@ -878,6 +878,7 @@ function GeneralSettingsCard() {
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-1.5">
           <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink select-none">
             <Switch
@@ -886,7 +887,7 @@ function GeneralSettingsCard() {
             />
             Allow issue polling
           </label>
-          <Tooltip content="While My AI Slaves is open, checks GitHub every 2 minutes for new issues on repos that have issue import turned on, and adds each one to the queue as a task. Uses the GitHub CLI's login (gh auth login); no token is stored. Nothing is checked while this is off or the app is closed.">
+          <Tooltip content="While My AI Slaves is open, checks GitHub every few minutes (the interval beside it) for new issues on repos that have issue import turned on, and adds each one to the queue as a task. Uses the GitHub CLI's login (gh auth login); no token is stored. Nothing is checked while this is off or the app is closed.">
             <button
               type="button"
               aria-label="About issue polling"
@@ -895,6 +896,23 @@ function GeneralSettingsCard() {
               <CircleHelpIcon className="size-3.5" />
             </button>
           </Tooltip>
+        </div>
+          <label className="flex items-center gap-2 text-[13px] whitespace-nowrap text-ink">
+            Every
+            <Input
+              type="number"
+              min={1}
+              max={1440}
+              value={draft.githubIssuePollMinutes}
+              onChange={(e) =>
+                set({ githubIssuePollMinutes: Math.min(1440, Math.max(1, Math.round(Number(e.target.value)) || 1)) })
+              }
+              disabled={!draft.githubIssuePolling}
+              aria-label="Issue polling interval in minutes"
+              className="h-8 w-20"
+            />
+            minutes
+          </label>
         </div>
 
         {(hasClaude || hasCursorAccount) && (

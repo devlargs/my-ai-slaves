@@ -163,7 +163,7 @@ desktop app also uses 3005 and refuses to start if it's taken).
   and Ask); a hidden repo's queued tasks wait until it is shown again. Chain and order edits keep hidden ones in
   place. New lists or endpoints that name a repo or account must filter the same way.
 - **GitHub issues → tasks** (`services/github-issues.ts`): only through the `gh` CLI's own login (no token is
-  stored or read), only while the app is open and Settings → General "Allow issue polling" is on: every 2 minutes,
+  stored or read), only while the app is open and Settings → General "Allow issue polling" is on: every `githubIssuePollMinutes` (Settings, default 2),
   with ETags (an unchanged list is a 304). Each repo picks a mode on the Repos page (Off / Opened by me / Assigned to
   me / With label / Any open issue); turning it on sets `since`, and issues opened before it are never imported.
   The task message is the repo's template (`{number} {title} {body} {url}` filled in), visible and editable by

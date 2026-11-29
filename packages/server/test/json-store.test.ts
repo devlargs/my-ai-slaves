@@ -32,6 +32,7 @@ describe("JsonStore", () => {
       "defaultCommitterId",
       "commitAvatars",
       "githubIssuePolling",
+      "githubIssuePollMinutes",
       "providers",
       "updatedAt",
     ]);

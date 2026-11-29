@@ -10,7 +10,7 @@ import { registerCsp } from "./security/csp";
 import { createRequestGuard } from "./security/request-guard";
 import { AccountService } from "./services/account-service";
 import { AskService } from "./services/ask-service";
-import { GITHUB_POLL_MS, GithubIssueWatcher } from "./services/github-issues";
+import { GITHUB_POLL_CHECK_MS, GithubIssueWatcher } from "./services/github-issues";
 import { PromptAssembler } from "./services/prompt-assembler";
 import { PromptLibrary } from "./services/prompt-library";
 import { QueueService } from "./services/queue-service";
@@ -139,9 +139,10 @@ await queue.init();
 void repos.checkAll();
 const availabilityTimer = setInterval(() => void repos.checkAll(), 60_000);
 availabilityTimer.unref();
-// New GitHub issues → queued tasks, only while the app is open and Settings allows it.
+// New GitHub issues → queued tasks, only while the app is open and Settings allows it, every
+// githubIssuePollMinutes (checked twice a minute, so a changed interval applies without a restart).
 void issues.pollAll();
-const issuesTimer = setInterval(() => void issues.pollAll(), GITHUB_POLL_MS);
+const issuesTimer = setInterval(() => void issues.pollIfDue(), GITHUB_POLL_CHECK_MS);
 issuesTimer.unref();
 void accounts.checkAll().then(() => queue.tick()); // fresh login status + emails
 

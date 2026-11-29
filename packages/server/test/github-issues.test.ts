@@ -66,6 +66,7 @@ async function setup(opts: { gh?: string } = {}) {
       .filter(Boolean)
       .map((l) => JSON.parse(l));
 
+  const clock = { now: NOW };
   const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
   await stores.settings.update((s) => {
     s.providers["claude-code"].binary = FAKE_CLAUDE;
@@ -94,10 +95,10 @@ async function setup(opts: { gh?: string } = {}) {
     repos,
     queue,
     gh: { command: opts.gh ?? process.execPath, args: opts.gh ? [] : [FAKE_GH] },
-    now: () => NOW,
+    now: () => clock.now,
   });
   queue.onTaskFinished((t) => issues.closeIssueOnFinish(t));
-  return { stores, repos, queue, repo, issues, script, ghCalls, repoPath };
+  return { stores, repos, queue, repo, issues, script, ghCalls, repoPath, clock };
 }
 
 const listCalls = (calls: string[][]) => calls.filter((c) => c[0] === "api" && c[1] === "-i");
@@ -214,6 +215,34 @@ describe("GithubIssueWatcher", () => {
     await issues.pollAll();
     tasks = await queue.list();
     expect(tasks.length).toBe(2);
+  });
+
+  it("polls again only once Settings' interval has passed", async () => {
+    const { stores, repos, repo, issues, script, ghCalls, clock } = await setup();
+    await script({ etag: 'W/"one"', issues: [] });
+    await repos.update(repo.id, { githubIssues: { mode: "any" } });
+    await stores.settings.update((s) => {
+      s.githubIssuePollMinutes = 5;
+    });
+    await issues.pollIfDue(); // never polled yet → due
+    const first = listCalls(await ghCalls()).length;
+    expect(first).toBe(1);
+
+    clock.now = new Date(NOW.getTime() + 4 * 60_000);
+    await issues.pollIfDue();
+    expect(listCalls(await ghCalls()).length).toBe(first);
+
+    clock.now = new Date(NOW.getTime() + 5 * 60_000);
+    await issues.pollIfDue();
+    expect(listCalls(await ghCalls()).length).toBe(first + 1);
+
+    // A shorter interval applies at the next check, no restart needed.
+    await stores.settings.update((s) => {
+      s.githubIssuePollMinutes = 1;
+    });
+    clock.now = new Date(NOW.getTime() + 6 * 60_000);
+    await issues.pollIfDue();
+    expect(listCalls(await ghCalls()).length).toBe(first + 2);
   });
 
   it("a different query drops the saved ETag", async () => {

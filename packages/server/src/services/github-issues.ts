@@ -4,8 +4,8 @@ import type { DataStores } from "../storage/data-stores";
 import type { QueueService } from "./queue-service";
 import type { RepoService } from "./repo-service";
 
-/** How often the open app checks GitHub (index.ts). */
-export const GITHUB_POLL_MS = 120_000;
+/** How often the open app asks the watcher whether a poll is due (index.ts); the interval itself is a setting. */
+export const GITHUB_POLL_CHECK_MS = 30_000;
 
 interface IssueStatus {
   slug: string | null;
@@ -85,6 +85,7 @@ export class GithubIssueWatcher {
   private readonly statuses = new Map<string, IssueStatus>();
   private readonly inFlight = new Set<string>();
   private login: string | null = null;
+  private lastPollAllAt: number | null = null;
 
   constructor(private readonly deps: GithubIssueWatcherDeps) {
     this.gh = deps.gh ?? defaultGh();
@@ -95,8 +96,17 @@ export class GithubIssueWatcher {
     return this.statuses.get(repoId) ?? { slug: null, lastPollAt: null, error: null };
   }
 
+  /** Polls when Settings' interval (githubIssuePollMinutes) has passed since the last poll. */
+  async pollIfDue(): Promise<void> {
+    const { githubIssuePolling, githubIssuePollMinutes } = await this.deps.stores.settings.read();
+    if (!githubIssuePolling) return;
+    const due = this.lastPollAllAt === null || this.now().getTime() - this.lastPollAllAt >= githubIssuePollMinutes * 60_000;
+    if (due) await this.pollAll();
+  }
+
   async pollAll(): Promise<void> {
     if (!(await this.deps.stores.settings.read()).githubIssuePolling) return;
+    this.lastPollAllAt = this.now().getTime();
     const repos = (await this.deps.repos.list()).filter((r) => !r.hidden && r.githubIssues.mode !== "off" && !this.inFlight.has(r.id));
     await Promise.all(repos.map((r) => this.poll(r)));
   }
