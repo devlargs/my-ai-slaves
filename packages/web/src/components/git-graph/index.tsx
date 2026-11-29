@@ -9,6 +9,8 @@ import type {
   Settings,
   StashEntry,
   WorkingChanges,
+  PullRequestSummary,
+  RepoPullRequests,
 } from "@my-ai-slaves/shared";
 import { CircleXIcon, GitBranchIcon, Loader2Icon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +28,7 @@ import { PAGE, ROW, DOT, OVERSCAN, layout, x, WIP, wipCommit, edgePath } from ".
 import { type ActionSpec, ActionDialog, RefMenu } from "./menu";
 import { RebaseDialog } from "./rebase-dialog";
 import { CommitAvatar, RefCell, BranchNameInput, StashMark, WipMessage } from "./rows";
-import { BranchSidebar, StashMenu } from "./sidebar";
+import { BranchSidebar, PullMenu, StashMenu } from "./sidebar";
 import { PULL_KEY, storedPullMode, type GitAction, GitToolbar } from "./toolbar";
 import {
   groupRefs,
@@ -105,6 +107,11 @@ export function GitGraphDialog({
   const [naming, setNaming] = useState<{ at: string | null } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget } | null>(null);
   const [stashMenu, setStashMenu] = useState<{ x: number; y: number; stash: StashEntry } | null>(null);
+  const [pullMenu, setPullMenu] = useState<{ x: number; y: number; pr: PullRequestSummary } | null>(null);
+  /** The sidebar's Pull Requests: read when the graph opens and on its refresh button (never polled). */
+  const [pulls, setPulls] = useState<RepoPullRequests | null>(null);
+  const [pullsLoading, setPullsLoading] = useState(false);
+  const pullsFor = useRef(repoId);
   const [ask, setAsk] = useState<ActionSpec | null>(null);
   const [rebaseOnto, setRebaseOnto] = useState<string | null>(null);
   const [view, setViewState] = useState<GraphView>(() => storedView(repoId));
@@ -131,6 +138,26 @@ export function GitGraphDialog({
     }
   };
 
+  const loadPulls = async () => {
+    const id = repoId;
+    pullsFor.current = id;
+    setPullsLoading(true);
+    try {
+      const res = await api.getRepoPulls(id);
+      if (pullsFor.current === id) setPulls(res);
+    } catch (e) {
+      if (pullsFor.current === id) setPulls({ slug: null, pulls: [], error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      if (pullsFor.current === id) setPullsLoading(false);
+    }
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once per open repo
+  useEffect(() => {
+    setPulls(null);
+    if (open) void loadPulls();
+  }, [open, repoId]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when opened or when more commits are asked for
   useEffect(() => {
     if (open) void load(limit);
@@ -145,6 +172,7 @@ export function GitGraphDialog({
       setNaming(null);
       setMenu(null);
       setStashMenu(null);
+      setPullMenu(null);
       setCompare(null);
       setCompareFile(null);
       details.current.clear();
@@ -340,6 +368,12 @@ export function GitGraphDialog({
     setStashMenu({ x: e.clientX, y: e.clientY, stash });
   };
 
+  const openPullMenu = (e: React.MouseEvent, pr: PullRequestSummary) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setPullMenu({ x: e.clientX, y: e.clientY, pr });
+  };
+
   const compareWith = async (commit: string) => {
     setError(null);
     try {
@@ -480,6 +514,7 @@ export function GitGraphDialog({
             onClick={() => {
               details.current.clear();
               void load(limit);
+              void loadPulls();
             }}
           >
             {loading ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />} Refresh
@@ -544,6 +579,10 @@ export function GitGraphDialog({
               onStashMenu={openStashMenu}
               onShowAll={() => setView({ ...view, hidden: [], solo: [] })}
               onShowStashes={() => setView({ ...view, hiddenStashes: [] })}
+              pulls={pulls}
+              pullsLoading={pullsLoading}
+              onRefreshPulls={() => void loadPulls()}
+              onPullMenu={openPullMenu}
             />
             </div>
             <div className={paneClass("graph")}>
@@ -808,6 +847,16 @@ export function GitGraphDialog({
             const live = new Set(graph?.stashes.map((x) => x.hash));
             setView({ ...view, hiddenStashes: [...view.hiddenStashes.filter((h) => live.has(h)), st.hash] });
             if (selected === st.hash) setSelected(null);
+          }}
+        />
+        <PullMenu
+          menu={pullMenu}
+          graph={graph}
+          onClose={() => setPullMenu(null)}
+          onCheckout={(ref) => void checkout(ref)}
+          onPick={(hash) => {
+            jump(hash);
+            setPane("graph");
           }}
         />
         <ActionDialog spec={ask} onClose={() => setAsk(null)} />

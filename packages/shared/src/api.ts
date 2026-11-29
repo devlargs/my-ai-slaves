@@ -166,6 +166,33 @@ export interface RepoGraph {
   stashes: StashEntry[];
 }
 
+/** GET /api/repos/:id/pulls → the repo's open GitHub pull requests (`gh pr list`, the gh CLI's own login). */
+export interface PullRequestSummary {
+  number: number;
+  title: string;
+  /** The author's GitHub login. */
+  author: string;
+  /** The PR's branch, and the branch it merges into. */
+  head: string;
+  base: string;
+  /** The head branch lives in a fork (its owner is `headOwner`). */
+  fork: boolean;
+  headOwner: string | null;
+  draft: boolean;
+  /** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null. */
+  review: string | null;
+  url: string;
+  /** ISO 8601. */
+  updatedAt: string;
+}
+export interface RepoPullRequests {
+  /** owner/name, null when origin isn't on GitHub. */
+  slug: string | null;
+  pulls: PullRequestSummary[];
+  /** Why the list couldn't be read (not a GitHub repo, gh missing or logged out); null when it was. */
+  error: string | null;
+}
+
 /** One stash (`stash@{index}`). */
 export interface StashEntry {
   /** 0 = stash@{0}, the newest. */

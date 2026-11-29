@@ -180,6 +180,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const [graph, history] = await Promise.all([git.graph(repo, limit), actions.history(repo)]);
     return { ...graph, history };
   });
+  // The graph sidebar's Pull Requests: the repo's open GitHub PRs via the gh CLI (read-only).
+  app.get("/api/repos/:id/pulls", async (req) => issues.pullRequests(await repos.get(params(req).id)));
   // The graph toolbar (Undo / Redo / Pull / Branch): the only repo changes the app makes, and only on a click.
   app.post("/api/repos/:id/git/undo", async (req) => ({ history: await actions.undo(await repos.get(params(req).id)) }));
   app.post("/api/repos/:id/git/redo", async (req) => ({ history: await actions.redo(await repos.get(params(req).id)) }));

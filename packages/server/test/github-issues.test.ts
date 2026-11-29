@@ -30,6 +30,7 @@ interface Script {
   etag?: string;
   state?: string;
   status?: number;
+  pulls?: unknown[];
 }
 
 const issue = (number: number, createdAt: string, extra: Record<string, unknown> = {}) => ({
@@ -325,5 +326,58 @@ describe("GithubIssueWatcher", () => {
     await script({ state: "open" });
     await issues.closeIssueOnFinish(task);
     expect(await ghCalls()).toContainEqual(["api", "-X", "POST", "repos/o/n/issues/3/comments", "-f", `body=Done in ${head.slice(0, 7)}.`]);
+  });
+});
+
+describe("pull requests (commit graph sidebar)", () => {
+  it("lists the repo's open PRs through gh pr list, newest first", async () => {
+    const { repo, issues, script, ghCalls } = await setup();
+    await script({
+      login: "me",
+      pulls: [
+        {
+          number: 3,
+          title: "Add a thing",
+          author: { login: "alice" },
+          headRefName: "feat/thing",
+          baseRefName: "main",
+          isCrossRepository: false,
+          headRepositoryOwner: { login: "o" },
+          isDraft: false,
+          reviewDecision: "APPROVED",
+          url: "https://github.com/o/n/pull/3",
+          updatedAt: "2026-11-21T00:00:00Z",
+        },
+        {
+          number: 5,
+          title: "WIP from a fork",
+          author: { login: "bob" },
+          headRefName: "patch-1",
+          baseRefName: "main",
+          isCrossRepository: true,
+          headRepositoryOwner: { login: "bob" },
+          isDraft: true,
+          reviewDecision: "",
+          url: "https://github.com/o/n/pull/5",
+          updatedAt: "2026-11-22T00:00:00Z",
+        },
+      ],
+    });
+    const res = await issues.pullRequests(repo);
+    expect(res.error).toBeNull();
+    expect(res.slug).toBe("o/n");
+    expect(res.pulls.map((p) => p.number)).toEqual([5, 3]);
+    expect(res.pulls[0]).toMatchObject({ author: "bob", head: "patch-1", fork: true, headOwner: "bob", draft: true, review: null });
+    expect(res.pulls[1]).toMatchObject({ author: "alice", head: "feat/thing", base: "main", fork: false, review: "APPROVED" });
+    const call = (await ghCalls()).find((c) => c[0] === "pr");
+    expect(call?.slice(0, 7)).toEqual(["pr", "list", "--repo", "o/n", "--state", "open", "--limit"]);
+  });
+
+  it("says why when gh is logged out or origin isn't on GitHub", async () => {
+    const { repo, issues, script, repoPath } = await setup();
+    await script({});
+    expect((await issues.pullRequests(repo)).error).toBe("Log in with gh auth login.");
+    sh(repoPath, "remote", "set-url", "origin", "https://gitlab.com/o/n.git");
+    expect(await issues.pullRequests(repo)).toEqual({ slug: null, pulls: [], error: "Not a GitHub repo" });
   });
 });

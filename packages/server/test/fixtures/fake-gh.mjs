@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fake `gh` CLI for tests. Logs its argv (one JSON line each) to FAKE_GH_LOG and answers from
-// FAKE_GH_SCRIPT, a JSON file: { login, issues, etag, state, status }.
+// FAKE_GH_SCRIPT, a JSON file: { login, issues, etag, state, status, pulls }.
+//   pr list …                                  → pulls (JSON)
 //   api -i [-H "If-None-Match: <etag>"] <path>  → HTTP/2.0 200 + Etag + issues (304 when the etag matches)
 //   api user --jq .login                       → login
 //   api <issue path> --jq .state               → state
@@ -12,6 +13,14 @@ if (process.env.FAKE_GH_LOG) appendFileSync(process.env.FAKE_GH_LOG, `${JSON.str
 const file = process.env.FAKE_GH_SCRIPT;
 const script = file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 
+if (args[0] === "pr" && args[1] === "list") {
+  if (!script.login) {
+    process.stderr.write("To get started with GitHub CLI, please run:  gh auth login\n");
+    process.exit(4);
+  }
+  process.stdout.write(JSON.stringify(script.pulls ?? []));
+  process.exit(0);
+}
 if (args[0] !== "api") {
   process.stderr.write(`unknown command "${args[0]}"\n`);
   process.exit(1);

@@ -131,6 +131,9 @@ desktop app also uses 3005 and refuses to start if it's taken).
   task runs there. Its Hide / Solo / Pin to Left (and a stash's Hide) only change the view (localStorage); its "Create
   worktree" and "Explain Branch Changes" items are left out on purpose.
   Undo/Redo read HEAD's reflog (their own commands are tagged `my-ai-slaves` via GIT_REFLOG_ACTION).
+  The sidebar's Pull Requests group (`GET /api/repos/:id/pulls`, `GithubIssueWatcher.pullRequests`) lists the
+  repo's open GitHub PRs through the `gh` CLI's own login, read-only, when the graph opens or is refreshed (never
+  polled); clicking one selects its branch (local, else origin's), or opens it on GitHub when that isn't fetched.
 - **Model and effort per task:** the composer's Model and Effort pickers (beside the account picker) are stored on
   the task (`model`, `effort`) and sent to Claude Code as `--model` / `--effort` on every run of it (replies too);
   no pick = the Settings model and the CLI's own effort. Cursor ignores both and keeps its Settings model.

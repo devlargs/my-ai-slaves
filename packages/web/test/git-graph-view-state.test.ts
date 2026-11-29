@@ -1,6 +1,7 @@
-import type { GraphCommit, RepoGraph, StashEntry } from "@my-ai-slaves/shared";
+import type { GraphCommit, PullRequestSummary, RepoGraph, StashEntry } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
 import {
+  pullBranch,
   buildTree,
   groupRefs,
   stashCommit,
@@ -168,5 +169,32 @@ describe("workingLabel", () => {
   it("covers the toolbar actions and falls back for the rest", () => {
     expect(workingLabel("pull")).toBe("Pulling…");
     expect(workingLabel({ op: "stash-rename" })).toBe("Working…");
+  });
+});
+
+describe("pullBranch", () => {
+  const pr = (head: string, fork = false): PullRequestSummary => ({
+    number: 1,
+    title: "t",
+    author: "a",
+    head,
+    base: "main",
+    fork,
+    headOwner: null,
+    draft: false,
+    review: null,
+    url: "u",
+    updatedAt: "2026-11-01T00:00:00Z",
+  });
+  const g = graph([], [["feat/x", "l1"]], [["upstream", "feat/y", "u1"], ["origin", "feat/y", "o1"], ["origin", "feat/x", "o2"]]);
+
+  it("prefers the local branch, then origin's", () => {
+    expect(pullBranch(g, pr("feat/x"))).toEqual({ ref: "feat/x", commit: "l1" });
+    expect(pullBranch(g, pr("feat/y"))).toEqual({ ref: "origin/feat/y", commit: "o1" });
+  });
+
+  it("is null for a fork's branch or one that isn't here", () => {
+    expect(pullBranch(g, pr("feat/x", true))).toBeNull();
+    expect(pullBranch(g, pr("nope"))).toBeNull();
   });
 });

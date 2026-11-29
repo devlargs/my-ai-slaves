@@ -1,4 +1,4 @@
-import type { GraphCommit, RemoteBranch, RepoGraph, StashEntry } from "@my-ai-slaves/shared";
+import type { GraphCommit, PullRequestSummary, RemoteBranch, RepoGraph, StashEntry } from "@my-ai-slaves/shared";
 import { storageGet } from "@/lib/utils";
 
 /** One label on a commit: a branch shown once even when it's both local and on remotes (laptop + cloud icons). */
@@ -126,6 +126,19 @@ export function withStashes(commits: GraphCommit[], stashes: StashEntry[], hidde
 }
 
 /** What was right-clicked: a branch label (local and/or on remotes) or a commit row. */
+/**
+ * The branch a pull request comes from, when it's in this checkout: the local branch of that name, else
+ * origin's (any remote's when there's no origin). A fork's branch isn't here, so null.
+ */
+export function pullBranch(graph: RepoGraph, pr: PullRequestSummary): { ref: string; commit: string } | null {
+  if (pr.fork) return null;
+  const local = graph.local.find((b) => b.name === pr.head);
+  if (local) return { ref: local.name, commit: local.commit };
+  const remotes = graph.remote.filter((b) => b.name === pr.head);
+  const remote = remotes.find((b) => b.remote === "origin") ?? remotes[0];
+  return remote ? { ref: remote.ref, commit: remote.commit } : null;
+}
+
 export interface MenuTarget {
   commit: string;
   /** Local branch name, when the label is (or has) a local branch. */

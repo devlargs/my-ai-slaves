@@ -1,4 +1,12 @@
-import { formatLocalIso, type GithubIssuesFile, type Repo, type Task, type TaskSource } from "@my-ai-slaves/shared";
+import {
+  formatLocalIso,
+  type GithubIssuesFile,
+  type PullRequestSummary,
+  type Repo,
+  type RepoPullRequests,
+  type Task,
+  type TaskSource,
+} from "@my-ai-slaves/shared";
 import { failureReason, runOn } from "../remote/machine";
 import type { DataStores } from "../storage/data-stores";
 import type { QueueService } from "./queue-service";
@@ -199,6 +207,26 @@ export class GithubIssueWatcher {
     return login;
   }
 
+  /**
+   * The repo's open pull requests, for the commit graph's Pull Requests section. Read-only, only when the
+   * graph asks (no polling), through the gh CLI's own login on this machine (a remote repo's origin decides
+   * which GitHub repo).
+   */
+  async pullRequests(repo: Repo): Promise<RepoPullRequests> {
+    let slug: string | null = null;
+    try {
+      slug = await this.slugOf(repo);
+      const fields = "number,title,author,headRefName,baseRefName,isCrossRepository,headRepositoryOwner,isDraft,reviewDecision,url,updatedAt";
+      const args = ["pr", "list", "--repo", slug, "--state", "open", "--limit", "100", "--json", fields];
+      const { stdout } = await runOn(null, this.gh.command, [...this.gh.args, ...args], null, { timeoutMs: 60_000 });
+      const raw = JSON.parse(stdout || "[]") as GhPullRequest[];
+      const pulls = raw.map(toPullRequest).sort((a, b) => b.number - a.number);
+      return { slug, pulls, error: null };
+    } catch (error) {
+      return { slug, pulls: [], error: this.errorText(error) };
+    }
+  }
+
   private errorText(error: unknown): string {
     if (error instanceof GhError) return error.message;
     const reason = failureReason(error);
@@ -231,6 +259,36 @@ export class GithubIssueWatcher {
       console.error(`Couldn't close ${source.repo}#${source.number}: ${failureReason(error)}`);
     }
   }
+}
+
+interface GhPullRequest {
+  number: number;
+  title: string;
+  author?: { login?: string } | null;
+  headRefName: string;
+  baseRefName: string;
+  isCrossRepository?: boolean;
+  headRepositoryOwner?: { login?: string } | null;
+  isDraft?: boolean;
+  reviewDecision?: string | null;
+  url: string;
+  updatedAt: string;
+}
+
+function toPullRequest(pr: GhPullRequest): PullRequestSummary {
+  return {
+    number: pr.number,
+    title: pr.title,
+    author: pr.author?.login ?? "",
+    head: pr.headRefName,
+    base: pr.baseRefName,
+    fork: pr.isCrossRepository === true,
+    headOwner: pr.headRepositoryOwner?.login ?? null,
+    draft: pr.isDraft === true,
+    review: pr.reviewDecision || null,
+    url: pr.url,
+    updatedAt: pr.updatedAt,
+  };
 }
 
 function entryOf(file: GithubIssuesFile, repoId: string, slug: string): GithubIssuesFile["repos"][string] {

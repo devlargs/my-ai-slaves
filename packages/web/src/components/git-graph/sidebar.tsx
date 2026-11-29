@@ -1,4 +1,4 @@
-import type { GitRefAction, LocalBranch, RemoteBranch, RepoGraph, StashEntry } from "@my-ai-slaves/shared";
+import type { GitRefAction, LocalBranch, PullRequestSummary, RemoteBranch, RepoGraph, RepoPullRequests, StashEntry } from "@my-ai-slaves/shared";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -7,9 +7,13 @@ import {
   EyeOffIcon,
   FolderIcon,
   GitBranchIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
   InboxIcon,
   LaptopIcon,
+  Loader2Icon,
   PinIcon,
+  RefreshCwIcon,
   SearchIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -23,7 +27,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { ActionSpec } from "./menu";
-import { type TreeNode, buildTree, stashLabel, type MenuTarget, type GraphView } from "./view-state";
+import { type TreeNode, buildTree, pullBranch, stashLabel, type MenuTarget, type GraphView } from "./view-state";
 
 function SectionHeader({
   open,
@@ -31,23 +35,80 @@ function SectionHeader({
   icon,
   label,
   count,
+  action,
 }: {
   open: boolean;
   onToggle: () => void;
   icon: React.ReactNode;
   label: string;
   count: number;
+  /** A small button beside the header (e.g. refresh). */
+  action?: React.ReactNode;
 }) {
+  return (
+    <div className="flex items-center">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 py-1.5 text-left text-[11px] font-medium text-ink-2 label-mono hover:text-ink"
+      >
+        {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+        {icon}
+        <span className="flex-1 whitespace-nowrap">{label}</span>
+        <span className="num text-signal-ink">{count}</span>
+      </button>
+      {action}
+    </div>
+  );
+}
+
+const REVIEW_LABEL: Record<string, string> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "changes requested",
+  REVIEW_REQUIRED: "review required",
+};
+
+function PullRow({
+  pr,
+  branch,
+  selected,
+  onPick,
+  onMenu,
+  onCheckout,
+}: {
+  pr: PullRequestSummary;
+  branch: { ref: string; commit: string } | null;
+  selected: boolean;
+  onPick: () => void;
+  onMenu: (e: React.MouseEvent) => void;
+  onCheckout?: () => void;
+}) {
+  const where = pr.fork && pr.headOwner ? `${pr.headOwner}:${pr.head}` : pr.head;
+  const review = pr.review ? REVIEW_LABEL[pr.review] : null;
+  const title = [
+    `#${pr.number} ${pr.title}`,
+    `${where} → ${pr.base}, by ${pr.author}${pr.draft ? " (draft)" : ""}${review ? `, ${review}` : ""}`,
+    branch ? null : pr.fork ? "From a fork: click to open it on GitHub" : "Branch not fetched: click to open it on GitHub",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const Icon = pr.draft ? GitPullRequestDraftIcon : GitPullRequestIcon;
   return (
     <button
       type="button"
-      onClick={onToggle}
-      className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1.5 text-left text-[11px] font-medium text-ink-2 label-mono hover:text-ink"
+      onClick={onPick}
+      onContextMenu={onMenu}
+      onDoubleClick={onCheckout}
+      title={title}
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left text-xs text-ink-2 hover:bg-paper-2 hover:text-ink",
+        selected && "bg-signal-soft text-signal-ink hover:bg-signal-soft",
+      )}
+      style={{ paddingLeft: 8 + 14 }}
     >
-      {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
-      {icon}
-      <span className="flex-1">{label}</span>
-      <span className="num text-signal-ink">{count}</span>
+      <Icon className={cn("size-3.5 shrink-0", pr.review === "APPROVED" ? "text-success-ink" : "opacity-70")} />
+      <span className="num shrink-0 text-muted-foreground">#{pr.number}</span>
+      <span className={cn("min-w-0 flex-1 truncate", pr.draft && "opacity-70")}>{pr.title}</span>
     </button>
   );
 }
@@ -160,6 +221,10 @@ export function BranchSidebar({
   onStashMenu,
   onShowAll,
   onShowStashes,
+  pulls,
+  pullsLoading,
+  onRefreshPulls,
+  onPullMenu,
 }: {
   graph: RepoGraph;
   loaded: Set<string>;
@@ -173,6 +238,11 @@ export function BranchSidebar({
   onStashMenu: (e: React.MouseEvent, stash: StashEntry) => void;
   onShowAll: () => void;
   onShowStashes: () => void;
+  /** Open GitHub pull requests; null until read. */
+  pulls: RepoPullRequests | null;
+  pullsLoading: boolean;
+  onRefreshPulls: () => void;
+  onPullMenu: (e: React.MouseEvent, pr: PullRequestSummary) => void;
 }) {
   const isHidden = (key: string) => (view.solo.length > 0 ? !view.solo.includes(key) : view.hidden.includes(key));
   const [filter, setFilter] = useState("");
@@ -200,6 +270,14 @@ export function BranchSidebar({
   const localOpen = !closed.has("section:local");
   const remoteOpen = !closed.has("section:remote");
   const stashesOpen = !closed.has("section:stashes");
+  const pullsOpen = !closed.has("section:pulls");
+  const pullList = useMemo(
+    () =>
+      (pulls?.pulls ?? []).filter(
+        (p) => !q || p.title.toLowerCase().includes(q) || p.head.toLowerCase().includes(q) || `#${p.number}`.includes(q),
+      ),
+    [pulls, q],
+  );
 
   const renderLocal = (b: LocalBranch, name: string, depth: number) => (
     <BranchRow
@@ -256,7 +334,7 @@ export function BranchSidebar({
           <Input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter branches and stashes"
+            placeholder="Filter branches, PRs and stashes"
             className="h-7 pr-7 text-xs"
           />
           <SearchIcon className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -296,6 +374,49 @@ export function BranchSidebar({
                   <FolderRow depth={1} name={r.name} open={open} onToggle={() => toggle(key)} />
                   {open && <BranchTree nodes={r.tree} depth={2} prefix={`${key}/`} closed={closed} toggle={toggle} render={renderRemote} />}
                 </div>
+              );
+            })
+          ))}
+        <div className="my-1 border-t border-rule" />
+        <SectionHeader
+          open={pullsOpen}
+          onToggle={() => toggle("section:pulls")}
+          icon={<GitPullRequestIcon className="size-3.5" />}
+          label="Pull Requests"
+          count={pullList.length}
+          action={
+            <button
+              type="button"
+              onClick={onRefreshPulls}
+              disabled={pullsLoading}
+              aria-label="Refresh pull requests"
+              title="Refresh pull requests"
+              className="mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-paper-2 hover:text-ink disabled:cursor-default"
+            >
+              {pullsLoading ? <Loader2Icon className="size-3 animate-spin" /> : <RefreshCwIcon className="size-3" />}
+            </button>
+          }
+        />
+        {pullsOpen &&
+          (pulls?.error ? (
+            <p className="px-3 py-1 text-xs text-muted-foreground">{pulls.error}</p>
+          ) : !pulls ? (
+            <p className="px-3 py-1 text-xs text-muted-foreground">Loading…</p>
+          ) : pullList.length === 0 ? (
+            <p className="px-3 py-1 text-xs text-muted-foreground">{q ? "No match." : "No open pull requests."}</p>
+          ) : (
+            pullList.map((pr) => {
+              const branch = pullBranch(graph, pr);
+              return (
+                <PullRow
+                  key={pr.number}
+                  pr={pr}
+                  branch={branch}
+                  selected={branch !== null && selected === branch.commit}
+                  onPick={() => (branch ? onPick(branch.commit) : openUrl(pr.url))}
+                  onMenu={(e) => onPullMenu(e, pr)}
+                  onCheckout={branch ? () => onCheckout(branch.ref) : undefined}
+                />
               );
             })
           ))}
@@ -408,6 +529,51 @@ export function StashMenu({
         <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(st.hash)}>Copy stash sha</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onHide(st)}>Hide</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Opens a link in the browser (the desktop app hands it to the system browser). */
+export function openUrl(url: string) {
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** Right-click on a pull request. */
+export function PullMenu({
+  menu,
+  graph,
+  onClose,
+  onCheckout,
+  onPick,
+}: {
+  menu: { x: number; y: number; pr: PullRequestSummary } | null;
+  graph: RepoGraph | null;
+  onClose: () => void;
+  onCheckout: (ref: string) => void;
+  onPick: (hash: string) => void;
+}) {
+  if (!menu || !graph) return null;
+  const pr = menu.pr;
+  const branch = pullBranch(graph, pr);
+  return (
+    <DropdownMenu key={`${menu.x},${menu.y}`} open modal={false} onOpenChange={(o) => !o && onClose()}>
+      <DropdownMenuTrigger asChild>
+        <span aria-hidden className="pointer-events-none fixed size-0" style={{ left: menu.x, top: menu.y }} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="bottom" className="max-w-[min(640px,90vw)]">
+        <DropdownMenuItem onSelect={() => openUrl(pr.url)}>Open pull request on GitHub</DropdownMenuItem>
+        {branch && (
+          <>
+            <DropdownMenuItem onSelect={() => onPick(branch.commit)}>Show branch in graph</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCheckout(branch.ref)}>
+              Checkout <span className="ml-1 truncate font-mono">{branch.ref}</span>
+            </DropdownMenuItem>
+          </>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(pr.url)}>Copy link to pull request</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(pr.head)}>Copy branch name</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
