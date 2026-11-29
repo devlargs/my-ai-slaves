@@ -42,7 +42,9 @@ module.exports = {
   },
   // One DMG per CPU; the updater picks the one ending in -<arch>.dmg.
   dmg: { artifactName: "My-AI-Slaves-${arch}.${ext}" },
-  win: { target: [{ target: "nsis", arch: ["x64"] }] },
+  // Windows draws the icon edge to edge: the macOS icon.png keeps Apple's grid margin, which made
+  // the taskbar, desktop and Start menu icon look too small there (#31).
+  win: { target: [{ target: "nsis", arch: ["x64"] }], icon: "build/icon-win.png" },
   nsis: { artifactName: "My-AI-Slaves-Setup.${ext}" },
   linux: { target: "AppImage" },
 };
