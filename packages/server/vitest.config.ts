@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     // Fixed zone so timestamp assertions are deterministic (+08:00, like the spec examples).
-    env: { TZ: "Asia/Manila" },
+    // core.autocrlf off for every git the tests start: Windows runners default it on, which would
+    // check committed text out with CRLF and break the byte-for-byte assertions.
+    env: { TZ: "Asia/Manila", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "false" },
   },
 });

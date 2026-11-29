@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createAdapters } from "../src/providers";
 import { CursorAgentAdapter } from "../src/providers/cursor-agent/adapter";
@@ -10,11 +9,10 @@ import { AskService, messagesToEvents } from "../src/services/ask-service";
 import { nullBroadcaster } from "../src/services/common";
 import { RepoService } from "../src/services/repo-service";
 import { openDataStores } from "../src/storage/data-stores";
-import { memoryLogger, tempDir } from "./helpers";
+import { fakeCli, memoryLogger, tempDir } from "./helpers";
 
-const fixtures = resolve(fileURLToPath(new URL("./fixtures", import.meta.url)));
-const FAKE_CLAUDE = join(fixtures, "fake-claude.mjs");
-const FAKE_CURSOR = join(fixtures, "fake-cursor.mjs");
+const FAKE_CLAUDE = fakeCli("fake-claude");
+const FAKE_CURSOR = fakeCli("fake-cursor");
 
 interface Received {
   cli: "claude" | "cursor";

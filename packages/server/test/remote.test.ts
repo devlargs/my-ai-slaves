@@ -95,7 +95,8 @@ async function setup() {
 }
 
 describe("remote machine plumbing", () => {
-  it("quotes every argument so the remote shell takes it literally", async () => {
+  // fake-ssh runs the "remote" side with sh, and remote paths are POSIX: SSH is tested on macOS / Linux.
+  it.skipIf(process.platform === "win32")("quotes every argument so the remote shell takes it literally", async () => {
     const nasty = ["a b", "it's", "$HOME", "`whoami`", "; rm -rf /", "\"q\"", "line\nbreak", ""];
     const out = (await runOn("testhost", "printf", ["%s|", ...nasty], null)).stdout;
     expect(out).toBe(`${nasty.join("|")}|`);
@@ -139,7 +140,7 @@ describe("remote machine plumbing", () => {
   });
 });
 
-describe("repos on an SSH host", () => {
+describe.skipIf(process.platform === "win32")("repos on an SSH host", () => {
   it("registers, browses and runs a task on the server with the server's login", async () => {
     const { accounts, repos, queue, repoPath, received, createRemote } = await setup();
     await accounts.create("mac-claude", "claude-code");

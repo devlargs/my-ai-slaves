@@ -1,15 +1,14 @@
 import { chmod } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import type { Account } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { nullBroadcaster } from "../src/services/common";
 import { openDataStores } from "../src/storage/data-stores";
-import { memoryLogger, tempDir } from "./helpers";
+import { fakeCli, memoryLogger, tempDir } from "./helpers";
 
-const FAKE_CLAUDE = resolve(fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url)));
+const FAKE_CLAUDE = fakeCli("fake-claude");
 
 // The desktop app can run on any data folder, so a local account's CLI config folder must follow
 // the data folder rather than the project checkout.

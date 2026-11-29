@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Attachment, CreateTaskRequest } from "@my-ai-slaves/shared";
 import { createAdapters } from "../src/providers";
@@ -15,11 +14,10 @@ import { QueueService } from "../src/services/queue-service";
 import { RepoService } from "../src/services/repo-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
-import { memoryLogger, tempDir } from "./helpers";
+import { fakeCli, memoryLogger, tempDir } from "./helpers";
 
-const fixtures = resolve(fileURLToPath(new URL("./fixtures", import.meta.url)));
-const FAKE_CLAUDE = join(fixtures, "fake-claude.mjs");
-const FAKE_CURSOR = join(fixtures, "fake-cursor.mjs");
+const FAKE_CLAUDE = fakeCli("fake-claude");
+const FAKE_CURSOR = fakeCli("fake-cursor");
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 const head = (cwd: string) => sh(cwd, "rev-parse", "--abbrev-ref", "HEAD").trim();

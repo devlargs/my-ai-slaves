@@ -123,18 +123,20 @@ describe("RepoActions", () => {
 
   it("stages and unstages single files, everything, deletions and odd names", async () => {
     const { path, repo } = await newRepo();
+    // `*` can't be in a Windows file name; `[1]` is pathspec magic too.
+    const odd = process.platform === "win32" ? "new [1].txt" : "new *.txt";
     await writeFile(join(path, "a.txt"), "changed\n");
-    await writeFile(join(path, "new *.txt"), "new\n");
+    await writeFile(join(path, odd), "new\n");
     await writeFile(join(path, "other.txt"), "other\n");
     const actions = new RepoActions();
     const staged = () => sh(path, "diff", "--cached", "--name-only").split("\n").filter(Boolean).sort();
 
-    await actions.stage(repo, ["new *.txt"]);
-    expect(staged()).toEqual(["new *.txt"]);
+    await actions.stage(repo, [odd]);
+    expect(staged()).toEqual([odd]);
     await actions.stage(repo, null);
-    expect(staged()).toEqual(["a.txt", "new *.txt", "other.txt"]);
+    expect(staged()).toEqual(["a.txt", odd, "other.txt"]);
     await actions.unstage(repo, ["a.txt"]);
-    expect(staged()).toEqual(["new *.txt", "other.txt"]);
+    expect(staged()).toEqual([odd, "other.txt"]);
     expect(sh(path, "diff", "--name-only")).toBe("a.txt");
     await actions.unstage(repo, null);
     expect(staged()).toEqual([]);

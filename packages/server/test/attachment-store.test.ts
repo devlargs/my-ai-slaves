@@ -14,7 +14,8 @@ describe("AttachmentStore", () => {
     expect(await readFile(store.pathOf(a))).toEqual(PNG);
     const meta = await readFile(join(store.dirOf(a.id), "meta.json"), "utf8");
     expect(meta).toBe(`${JSON.stringify(a, null, 2)}\n`);
-    expect((await stat(store.pathOf(a))).mode & 0o777).toBe(0o600);
+    // Windows has no owner-only mode bits to check.
+    if (process.platform !== "win32") expect((await stat(store.pathOf(a))).mode & 0o777).toBe(0o600);
     expect(await store.find(a.id)).toEqual(a);
   });
 

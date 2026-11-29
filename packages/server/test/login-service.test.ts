@@ -8,7 +8,7 @@ import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { nullBroadcaster } from "../src/services/common";
 import { openDataStores } from "../src/storage/data-stores";
-import { memoryLogger, tempDir } from "./helpers";
+import { fakeCli, memoryLogger, tempDir } from "./helpers";
 
 const fixtures = resolve(fileURLToPath(new URL("./fixtures", import.meta.url)));
 
@@ -18,8 +18,8 @@ async function setup() {
   const dir = await tempDir();
   const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
   await stores.settings.update((s) => {
-    s.providers["claude-code"].binary = join(fixtures, "fake-claude.mjs");
-    s.providers["cursor-agent"].binary = join(fixtures, "fake-cursor.mjs");
+    s.providers["claude-code"].binary = fakeCli("fake-claude");
+    s.providers["cursor-agent"].binary = fakeCli("fake-cursor");
   });
   const adapters = createAdapters();
   const accounts = new AccountService(stores, adapters, nullBroadcaster);
