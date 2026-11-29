@@ -82,7 +82,7 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, opt
   const claude = fakeCli("fake-claude");
   if (process.platform !== "win32") await chmod(claude, 0o755);
   const dir = await tempDir();
-  const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
+  const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger(), platform: kind === "mac" ? "darwin" : "win32" });
   await stores.settings.update((st) => {
     st.providers["claude-code"].binary = claude;
   });
@@ -457,6 +457,7 @@ describe("one active machine", () => {
       storeFactory: () => new Promise(() => {}),
       busyRepoIds: () => new Set(),
       onStatus: () => {},
+      platform: "darwin",
       env: {},
     });
     syncs.push(again);

@@ -48,7 +48,7 @@ const settle = async () => {
 /** One install of the app (its own data folder), signed in against the shared in-memory cloud. */
 async function machine(cloud: MemoryCloud, kind: "mac" | "pc", opts: { dir?: string; repoPlatform?: NodeJS.Platform } = {}) {
   const dir = opts.dir ?? (await tempDir());
-  const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
+  const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger(), platform: kind === "mac" ? "darwin" : "win32" });
   const adapters = createAdapters();
   // No CLI is ever asked: every login check here says "logged out".
   for (const id of ["claude-code", "cursor-agent"] as const) {
@@ -189,14 +189,17 @@ describe("cloud sync", () => {
     expect(cloud.all()["repos/my-app"]?.paths).toEqual({ [mac.machineId]: "/Users/me/code/my-app" });
     await mac.sync.shutdown();
 
-    // The same folder (a synced drive) opened on a PC, still signed in through its cloud-session.json.
+    // The same folder (a synced drive) opened on a PC: the PC keeps its own cloud.json and login
+    // (.data/windows/), so it signs in itself and is a new machine in the cloud.
     const pc = await machine(cloud, "pc", { dir: mac.dir, repoPlatform: "win32" });
+    await settle();
+    expect((await pc.sync.status()).state).toBe("signed-out");
+    await pc.sync.setConfig(CONFIG);
+    await pc.signIn();
     await settle();
     const cloudFile = await pc.stores.cloud.read();
     expect(cloudFile.machineName).toBe("PC");
     expect(cloudFile.machineId).not.toBe(mac.machineId);
-    if ((await pc.sync.status()).state === "signed-out") await pc.signIn();
-    await settle();
     const repo = await pc.repos.get("my-app");
     expect(repo.needsPath).toBe(true);
     expect((await pc.repos.checkAvailability(repo)).state).toBe("path-missing");
