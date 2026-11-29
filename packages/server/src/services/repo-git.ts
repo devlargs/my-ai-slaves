@@ -118,7 +118,7 @@ export class RepoGit {
     const format = `${["%H", "%P", "%an", "%ae", "%aI", "%s", "%D"].join("%x1f")}%x1e`;
     const out = await this.git(repo, [
       "log",
-      // Stashes (and their index / untracked commits) are listed in the sidebar, not drawn.
+      // Stashes come from `git stash list` (the web app draws each above its commit); their index / untracked commits aren't drawn.
       "--exclude=refs/stash",
       "--all",
       "--date-order",

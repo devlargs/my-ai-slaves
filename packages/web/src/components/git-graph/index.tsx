@@ -25,12 +25,14 @@ import { dateDividers } from "./date-groups";
 import { PAGE, ROW, DOT, OVERSCAN, layout, x, WIP, wipCommit, edgePath } from "./layout";
 import { type ActionSpec, ActionDialog, RefMenu } from "./menu";
 import { RebaseDialog } from "./rebase-dialog";
-import { CommitAvatar, RefCell, BranchNameInput, WipMessage } from "./rows";
+import { CommitAvatar, RefCell, BranchNameInput, StashMark, WipMessage } from "./rows";
 import { BranchSidebar, StashMenu } from "./sidebar";
 import { PULL_KEY, storedPullMode, type GitAction, GitToolbar } from "./toolbar";
 import {
   groupRefs,
   stashCommit,
+  stashRowLabel,
+  withStashes,
   type MenuTarget,
   type GraphView,
   viewKey,
@@ -210,17 +212,20 @@ export function GitGraphDialog({
 
   const { rows, width } = useMemo(() => {
     if (!graph) return layout([]);
-    const commits = visibleCommits(graph, view);
+    // Stashes are drawn where they were made, a dotted line down to their commit.
+    const commits = withStashes(visibleCommits(graph, view), graph.stashes, view.hiddenStashes);
     const pinned = view.pinned ? (refCommits(graph).get(view.pinned) ?? null) : null;
-    if (!graph.wip) return layout(commits, pinned);
+    const dotted = new Set(graph.stashes.map((st) => st.hash));
+    if (!graph.wip) return layout(commits, pinned, dotted);
     // The WIP row hangs off the checked-out commit (when that's shown).
     const head =
       graph.commits.find((c) => c.refs.some((ref) => ref === "HEAD" || ref.startsWith("HEAD -> ")))?.hash ??
       graph.local.find((b) => b.current)?.commit ??
       null;
-    if (head && !commits.some((c) => c.hash === head)) return layout(commits, pinned);
-    return layout([wipCommit(head), ...commits], pinned);
+    if (head && !commits.some((c) => c.hash === head)) return layout(commits, pinned, dotted);
+    return layout([wipCommit(head), ...commits], pinned, dotted);
   }, [graph, view]);
+  const stashByHash = useMemo(() => new Map((graph?.stashes ?? []).map((st) => [st.hash, st])), [graph]);
   const [cols, resizeColumn] = useColumnWidths();
   const graphWidth = cols.graph ?? autoGraphWidth(width);
   const index = useMemo(() => new Map(rows.map((r, i) => [r.commit.hash, i])), [rows]);
@@ -228,7 +233,7 @@ export function GitGraphDialog({
   const dividers = useMemo(() => dateDividers(rows.map((r) => (r.commit.hash === WIP ? null : r.commit.date))), [rows]);
   const loaded = useMemo(() => new Set(index.keys()), [index]);
   const remoteRefs = useMemo(() => new Map((graph?.remote ?? []).map((r) => [r.ref, r])), [graph]);
-  const selectedStash = selected ? graph?.stashes.find((st) => st.hash === selected) : undefined;
+  const selectedStash = selected ? stashByHash.get(selected) : undefined;
   const current = selected ? (rows[index.get(selected) ?? -1]?.commit ?? (selectedStash && stashCommit(selectedStash))) : undefined;
 
   const first = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN);
@@ -335,15 +340,6 @@ export function GitGraphDialog({
     setStashMenu({ x: e.clientX, y: e.clientY, stash });
   };
 
-  /** A stash's files and diff in the details pane (stashes aren't rows in the graph). */
-  const pickStash = (stash: StashEntry) => {
-    setSelected(stash.hash);
-    setOpenFile(null);
-    setWipFile(null);
-    setCompare(null);
-    setCompareFile(null);
-  };
-
   const compareWith = async (commit: string) => {
     setError(null);
     try {
@@ -418,8 +414,8 @@ export function GitGraphDialog({
 
   const jump = (hash: string) => {
     const i = index.get(hash);
-    // A stash isn't a row in the graph: still leave its file for its details, just with nothing to scroll to.
-    if (i === undefined && !graph?.stashes.some((st) => st.hash === hash)) return;
+    // A stash whose commit isn't drawn (not loaded, or hidden) has no row: still show its details, with nothing to scroll to.
+    if (i === undefined && !stashByHash.has(hash)) return;
     setSelected(hash);
     setOpenFile(null);
     setWipFile(null);
@@ -542,8 +538,8 @@ export function GitGraphDialog({
               onMenu={openMenu}
               onCheckout={(ref) => void checkout(ref)}
               onPickStash={(stash) => {
-                pickStash(stash);
-                setPane("details");
+                jump(stash.hash);
+                setPane(index.has(stash.hash) ? "graph" : "details");
               }}
               onStashMenu={openStashMenu}
               onShowAll={() => setView({ ...view, hidden: [], solo: [] })}
@@ -590,6 +586,7 @@ export function GitGraphDialog({
                       const c = row.commit;
                       const isSelected = c.hash === selected;
                       const isWip = c.hash === WIP;
+                      const stash = stashByHash.get(c.hash);
                       const groups = c.refs.length ? groupRefs(c.refs, remoteRefs) : [];
                       const isHead = groups.some((g) => g.head);
                       const divider = dividers[i];
@@ -602,7 +599,9 @@ export function GitGraphDialog({
                             setSelected(isSelected ? null : c.hash);
                             if (!isSelected) setPane("details");
                           }}
-                          onContextMenu={isWip ? undefined : (e) => openMenu(e, { commit: c.hash, local: null, remotes: [] })}
+                          onContextMenu={
+                            isWip ? undefined : stash ? (e) => openStashMenu(e, stash) : (e) => openMenu(e, { commit: c.hash, local: null, remotes: [] })
+                          }
                           className={cn(
                             "absolute inset-x-0 flex cursor-pointer items-center text-left text-xs hover:bg-paper-2",
                             // The checked-out commit: a coral edge and a faint coral wash across the row.
@@ -667,12 +666,18 @@ export function GitGraphDialog({
                                 strokeWidth={2}
                                 strokeDasharray="3 2"
                               />
+                            ) : stash ? (
+                              <StashMark cx={x(row.lane)} color={row.color} />
                             ) : (
                               <CommitAvatar commit={c} cx={x(row.lane)} color={row.color} avatars={avatars} head={isHead} />
                             )}
                           </svg>
                           {isWip && graph.wip ? (
                             <WipMessage summary={graph.wip} />
+                          ) : stash ? (
+                            <span className="min-w-0 flex-1 truncate px-2 text-ink" title={`stash@{${stash.index}}: ${stash.message}`}>
+                              {stashRowLabel(stash)}
+                            </span>
                           ) : (
                             <span className={cn("min-w-0 flex-1 truncate px-2", c.parents.length > 1 ? "text-muted-foreground" : "text-ink", isHead && "font-semibold")}>
                               {c.subject}

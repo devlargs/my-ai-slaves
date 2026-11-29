@@ -5,11 +5,13 @@ import {
   groupRefs,
   stashCommit,
   stashLabel,
+  stashRowLabel,
   storedView,
   targetKeys,
   targetName,
   viewKey,
   visibleCommits,
+  withStashes,
   workingLabel,
 } from "@/components/git-graph/view-state";
 import { memoryStorage } from "./memory-storage";
@@ -85,6 +87,32 @@ describe("stashes", () => {
   it("turns one into a commit row on its base", () => {
     expect(stashCommit(st)).toMatchObject({ hash: "s1", parents: ["a"], subject: st.message, refs: [] });
     expect(stashCommit({ ...st, base: "" }).parents).toEqual([]);
+  });
+});
+
+describe("stash rows", () => {
+  const at = (hash: string, date: string, parents: string[] = []) => ({ ...c(hash, parents), date });
+  const st = (hash: string, base: string, date: string, index = 0) =>
+    ({ index, hash, base, message: "WIP on main: abc x", date, author: "n", email: "e", avatar: "" }) as StashEntry;
+  const commits = [at("d", "2026-01-04T00:00:00Z", ["c"]), at("c", "2026-01-03T00:00:00Z", ["b"]), at("b", "2026-01-02T00:00:00Z", ["a"]), at("a", "2026-01-01T00:00:00Z")];
+  const order = (list: GraphCommit[]) => list.map((x) => x.hash);
+
+  it("labels a plain stash by its branch, else by its message", () => {
+    expect(stashRowLabel(st("s", "a", ""))).toBe("WIP on main");
+    expect(stashRowLabel({ ...st("s", "a", ""), message: "On main: my message" })).toBe("my message");
+  });
+  it("puts each stash among the commits by date, never below its commit", () => {
+    expect(order(withStashes(commits, [st("s", "a", "2026-01-02T12:00:00Z")]))).toEqual(["d", "c", "s", "b", "a"]);
+    // Dated before its commit (clock skew): still right above it.
+    expect(order(withStashes(commits, [st("s", "b", "2025-12-01T00:00:00Z")]))).toEqual(["d", "c", "s", "b", "a"]);
+    // Newer than everything: at the top.
+    expect(order(withStashes(commits, [st("s", "c", "2026-02-01T00:00:00Z")]))).toEqual(["s", "d", "c", "b", "a"]);
+  });
+  it("keeps newest-first order for stashes in the same place and skips hidden or unloaded ones", () => {
+    const two = [st("s0", "a", "2026-01-01T12:00:00Z", 0), st("s1", "a", "2026-01-01T06:00:00Z", 1)];
+    expect(order(withStashes(commits, two))).toEqual(["d", "c", "b", "s0", "s1", "a"]);
+    expect(order(withStashes(commits, two, ["s0"]))).toEqual(["d", "c", "b", "s1", "a"]);
+    expect(order(withStashes(commits, [st("s", "zz", "2026-01-01T12:00:00Z")]))).toEqual(["d", "c", "b", "a"]);
   });
 });
 

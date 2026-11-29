@@ -87,6 +87,44 @@ export function stashCommit(st: StashEntry): GraphCommit {
   };
 }
 
+/** A stash's row text, as GitKraken shows it: "WIP on main" for a plain `git stash`, else your message. */
+export function stashRowLabel(st: StashEntry): string {
+  return /^WIP on [^:]*:/.test(st.message) ? st.message.slice(0, st.message.indexOf(":")) : stashLabel(st);
+}
+
+/**
+ * The graph's rows with the stashes drawn in (GitKraken's): each one where it was made, above the commit
+ * it was made on and among the commits by date (newer ones above it). A stash whose commit isn't shown
+ * (not loaded yet, or on a hidden branch) or that is hidden itself isn't drawn.
+ */
+export function withStashes(commits: GraphCommit[], stashes: StashEntry[], hidden: readonly string[] = []): GraphCommit[] {
+  if (stashes.length === 0) return commits;
+  const at = new Map(commits.map((c, i) => [c.hash, i]));
+  const placed: { before: number; order: number; commit: GraphCommit }[] = [];
+  stashes.forEach((st, order) => {
+    const base = at.get(st.base);
+    if (base === undefined || hidden.includes(st.hash)) return;
+    const time = Date.parse(st.date);
+    let before = base;
+    for (let i = 0; i < base; i++) {
+      if (Date.parse(commits[i]!.date) <= time) {
+        before = i;
+        break;
+      }
+    }
+    placed.push({ before, order, commit: stashCommit(st) });
+  });
+  if (placed.length === 0) return commits;
+  placed.sort((a, b) => a.before - b.before || a.order - b.order);
+  const out: GraphCommit[] = [];
+  let k = 0;
+  commits.forEach((c, i) => {
+    while (k < placed.length && placed[k]!.before === i) out.push(placed[k++]!.commit);
+    out.push(c);
+  });
+  return out;
+}
+
 /** What was right-clicked: a branch label (local and/or on remotes) or a commit row. */
 export interface MenuTarget {
   commit: string;
@@ -104,7 +142,7 @@ export interface GraphView {
   hidden: string[];
   solo: string[];
   pinned: string | null;
-  /** Stash commit hashes hidden from the sidebar's Stashes group (the stash's Hide). */
+  /** Stash commit hashes hidden from the sidebar's Stashes group and the graph (the stash's Hide). */
   hiddenStashes: string[];
 }
 const EMPTY_VIEW: GraphView = { hidden: [], solo: [], pinned: null, hiddenStashes: [] };

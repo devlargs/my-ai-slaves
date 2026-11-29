@@ -162,7 +162,7 @@ export interface RepoGraph {
   history: GitHistory;
   /** Uncommitted changes in the checkout (the graph's "// WIP" row); null when the tree is clean. */
   wip: WipSummary | null;
-  /** `git stash list`, newest first (stash@{0} first). Stashes aren't drawn in the graph itself. */
+  /** `git stash list`, newest first (stash@{0} first). The graph draws each above the commit it was made on. */
   stashes: StashEntry[];
 }
 

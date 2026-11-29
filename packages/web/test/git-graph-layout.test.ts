@@ -75,3 +75,15 @@ describe("git graph lane layout", () => {
     expect(edgePath({ from: 0, to: 1, half: "bottom", color: "" })).toMatch(new RegExp(`^M${x(0)} ${ROW / 2}C`));
   });
 });
+
+describe("stash rows in the graph", () => {
+  it("dots a stash's line down to the commit it was made on, on its own lane", () => {
+    // s was stashed on a, below b.
+    const commits = [c("b", ["a"]), c("s", ["a"]), c("a")];
+    const { rows } = layout(commits, null, new Set(["s"]));
+    expect(rows.map((r) => r.lane)).toEqual([0, 1, 0]);
+    expect(rows[1]!.edges).toContainEqual(expect.objectContaining({ from: 1, to: 1, half: "bottom", dashed: true }));
+    expect(rows[2]!.edges).toContainEqual(expect.objectContaining({ from: 1, to: 0, half: "top", dashed: true }));
+    expect(rows[2]!.edges).toContainEqual(expect.objectContaining({ from: 0, to: 0, half: "top", dashed: false }));
+  });
+});

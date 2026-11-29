@@ -20,7 +20,7 @@ interface Edge {
   half: "top" | "bottom";
   /** Pass-through lines run the full row height without touching the dot. */
   through?: boolean;
-  /** The dotted line from the WIP row down to the checked-out commit. */
+  /** The dotted line from the WIP row down to the checked-out commit (or a stash down to its commit). */
   dashed?: boolean;
   color: string;
 }
@@ -36,10 +36,15 @@ interface Row {
  * lane waiting for it (lanes of other children converge into it), hands that lane to its first
  * parent and opens (or joins) lanes for the other parents.
  */
-export function layout(commits: GraphCommit[], pinned: string | null = null): { rows: Row[]; width: number } {
-  // The lane the WIP row opened towards the checked-out commit, drawn dotted until it gets there.
-  let dashedLane: number | null = null;
-  let dashedHash: string | null = null;
+export function layout(
+  commits: GraphCommit[],
+  pinned: string | null = null,
+  /** Rows whose line down is dotted besides WIP's: the stashes, down to the commit each was made on. */
+  dotted: ReadonlySet<string> = new Set(),
+): { rows: Row[]; width: number } {
+  // Lanes the WIP row or a stash opened towards their commit (lane → that commit), drawn dotted until they get there.
+  const dashedLanes = new Map<number, string>();
+  const isDashed = (i: number, h: string) => dashedLanes.get(i) === h;
   // "Pin to Left": lane 0 is kept for the pinned branch (its tip, then its first parents) until it arrives.
   const pin = pinned && commits.some((c) => c.hash === pinned) ? pinned : null;
   const lanes: (string | null)[] = pin ? [PIN] : [];
@@ -68,8 +73,7 @@ export function layout(commits: GraphCommit[], pinned: string | null = null): { 
     before.forEach((h, i) => {
       if (h === null || h === PIN) return;
       if (h === commit.hash) {
-        const dashed = i === dashedLane && h === dashedHash;
-        edges.push({ from: i, to: lane, half: "top", dashed, color: laneColor(colors[i] ?? 0) });
+        edges.push({ from: i, to: lane, half: "top", dashed: isDashed(i, h), color: laneColor(colors[i] ?? 0) });
         if (i !== lane) lanes[i] = null;
       }
     });
@@ -77,11 +81,11 @@ export function layout(commits: GraphCommit[], pinned: string | null = null): { 
     // Parents outside the loaded page still get a line down, so the graph doesn't look cut off.
     const parents = commit.parents;
     lanes[lane] = parents[0] ?? null;
-    if (commit.hash === WIP) {
-      dashedLane = lane;
-      dashedHash = parents[0] ?? null;
-    } else if (lane === dashedLane) dashedLane = null;
-    if (parents[0]) edges.push({ from: lane, to: lane, half: "bottom", dashed: commit.hash === WIP, color });
+    const dotsDown = commit.hash === WIP || dotted.has(commit.hash);
+    // Lanes that converged into this commit stop being dotted.
+    for (const [i, h] of dashedLanes) if (h === commit.hash || i === lane) dashedLanes.delete(i);
+    if (dotsDown && parents[0]) dashedLanes.set(lane, parents[0]);
+    if (parents[0]) edges.push({ from: lane, to: lane, half: "bottom", dashed: dotsDown, color });
     for (const parent of parents.slice(1)) {
       let target = lanes.indexOf(parent);
       if (target < 0) {
@@ -94,8 +98,7 @@ export function layout(commits: GraphCommit[], pinned: string | null = null): { 
     // Lanes that just pass by this row.
     before.forEach((h, i) => {
       if (h !== null && h !== PIN && h !== commit.hash && lanes[i] === h) {
-        const dashed = i === dashedLane && h === dashedHash;
-        edges.push({ from: i, to: i, half: "top", through: true, dashed, color: laneColor(colors[i] ?? 0) });
+        edges.push({ from: i, to: i, half: "top", through: true, dashed: isDashed(i, h), color: laneColor(colors[i] ?? 0) });
       }
     });
     while (lanes.length && lanes.at(-1) === null) lanes.pop();

@@ -127,7 +127,7 @@ desktop app also uses 3005 and refuses to start if it's taken).
   becomes GitKraken's "Merge conflicts detected" panel: conflicted files (Mark Resolved = stage), resolved
   files, Commit and Merge / Abort Merge; a merge that fails for another reason shows a "Merge Failed" alert in the corner), a double click on a local or remote branch (label or sidebar row: checks it out,
   and an alert says why when it can't: a merge in progress, changes that would be overwritten), and the sidebar's Stashes group (right-click: apply, pop, delete,
-  edit message, hide; stashes are listed there, not drawn in the graph) change the repo **only when you click them**, and are refused while a
+  edit message, hide; each stash is also drawn in the graph above the commit it was made on, dotted down to it, and clicking it in the sidebar scrolls to and selects it) change the repo **only when you click them**, and are refused while a
   task runs there. Its Hide / Solo / Pin to Left (and a stash's Hide) only change the view (localStorage); its "Create
   worktree" and "Explain Branch Changes" items are left out on purpose.
   Undo/Redo read HEAD's reflog (their own commands are tagged `my-ai-slaves` via GIT_REFLOG_ACTION).
