@@ -56,8 +56,11 @@ packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with t
 packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style components (radix-ui)
                   pages: queue, history, repos, prompts, settings,
                   stats (token usage per account + overall)
-                  components/git-graph/ (layout.ts, view-state.ts + columns.ts are pure; header (resizable columns), rows, toolbar, sidebar, files,
-                  details, menu, rebase dialog) and pages/queue/ (list, composer, task detail) are split by part
+                  components/git-graph/ (layout.ts, view-state.ts, columns.ts + date-groups.ts (GitKraken's "today / yesterday /
+                  last week…" row dividers) are pure; header (resizable columns), rows, toolbar, sidebar, files,
+                  details, menu, rebase dialog) and pages/queue/ (list, composer, task detail) are split by part.
+                  A History task has the queue's Live / Diff / History tabs, read-only: its Live output is rebuilt by
+                  the server from the task's activity log, and its diff uses the checkout recorded on its first run
 packages/desktop  Electron 45 shell (main.ts, preload.ts): picks the data folder (remembered in
                   <userData>/desktop.json), forks the bundled server on Electron's Node
                   (ELECTRON_RUN_AS_NODE, SLAVES_DATA_DIR/SLAVES_PORT/SLAVES_WEB_DIR), loads the same UI,

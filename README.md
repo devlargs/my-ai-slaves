@@ -5,6 +5,25 @@ A desktop app (macOS and Windows) that queues AI coding tasks and runs them thro
 across several logged-in subscriptions when one hits a usage limit. Tasks run directly in your repo as
 it's checked out; you review what changed, then mark the task finished or discard it.
 
+## What it does
+
+- **Queue tasks** for one repo or several at once (cross-repo), each with its own account, model, effort and
+  mode (Ask = read-only, Plan, Auto). Replies resume the same session and can switch the mode, so an
+  approved plan runs in Auto.
+- **Fall back across subscriptions:** when one Claude Code or Cursor login hits its usage limit, the task
+  moves on to the next one in the chain.
+- **Exactly what you wrote reaches the CLI:** a global base prompt, the repo prompts you tick and saved
+  prompts from the library, then your message. No hidden text is added.
+- **Review, then decide:** live output, the diff since the task started and its history, in the queue and
+  in History. Mark it finished or discard it. The app never creates branches or worktrees.
+- **A GitKraken-style commit graph** on the Repos page: date dividers, stashes drawn where they were made,
+  authors' GitHub avatars (off by default, fetched by the app's server) and co-authors, a sidebar with
+  branches, stashes and the repo's open pull requests (read through your `gh` login), and the usual
+  pull / push / merge / rebase / cherry-pick / reset / stage / commit actions, run only when you click them.
+- **GitHub issues to tasks:** new issues in a repo (opened by you, assigned to you, with a label, or any)
+  can be queued automatically through the `gh` CLI.
+- **Remote repos over SSH**, repo scripts from `package.json`, token usage stats per account.
+
 ## Install
 
 Download the latest installer from the
