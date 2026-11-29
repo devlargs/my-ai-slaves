@@ -135,7 +135,9 @@ export function TaskDetail({ task }: { task: TaskView }) {
           <LiveOutput taskId={task.id} />
         </TabsContent>
         <TabsContent value="diff" className="flex min-h-0 flex-col">
-          {reviewable && <DiffPanel task={task} onDone={() => setTab("history")} />}
+          {reviewable && (
+            <DiffPanel taskId={task.id} version={task.updatedAt} actions={<ReviewActions task={task} onDone={() => setTab("history")} />} />
+          )}
         </TabsContent>
         <TabsContent value="history" className="scroll-quiet min-h-0 overflow-auto">
           <TaskHistory taskId={task.id} version={task.updatedAt} />

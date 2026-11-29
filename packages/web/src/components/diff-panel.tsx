@@ -1,6 +1,6 @@
 import type { DiffResponse, TaskView } from "@my-ai-slaves/shared";
 import { CheckCheckIcon, GitBranchIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Diff, type FileData, Hunk, parseDiff } from "react-diff-view";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -89,8 +89,9 @@ export const FileDiff = memo(function FileDiff({
   );
 });
 
-export function DiffPanel({ task, onDone }: { task: TaskView; onDone: () => void }) {
-  const { data, loading, reload } = useApi<DiffResponse>(() => api.taskDiff(task.id), [task.id, task.updatedAt], `diff:${task.id}`);
+/** What changed since the task started. `actions` (the review buttons) sit beside Refresh; History shows it without them. */
+export function DiffPanel({ taskId, version, actions }: { taskId: string; version?: string; actions?: ReactNode }) {
+  const { data, loading, error, reload } = useApi<DiffResponse>(() => api.taskDiff(taskId), [taskId, version], `diff:${taskId}`);
   const files = useMemo(() => {
     if (!data?.patch.trim()) return [];
     try {
@@ -123,11 +124,13 @@ export function DiffPanel({ task, onDone }: { task: TaskView; onDone: () => void
         <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading}>
           <RefreshCwIcon className={cn(loading && "animate-spin")} /> Refresh
         </Button>
-        <ReviewActions task={task} onDone={onDone} />
+        {actions}
       </div>
 
       {loading && !data ? (
         <p className="text-[13px] text-muted-foreground">Loading diff…</p>
+      ) : error && !data ? (
+        <p className="text-[13px] text-muted-foreground">{error}</p>
       ) : files === null ? (
         <pre className="scroll-quiet min-h-0 flex-1 overflow-auto rounded-lg border border-rule bg-surface p-3 font-mono text-xs">{data?.patch}</pre>
       ) : files.length === 0 ? (

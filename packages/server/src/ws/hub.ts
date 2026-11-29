@@ -28,7 +28,8 @@ interface Client {
 export interface HubSources {
   listQueue(): Promise<TaskView[]>;
   listAccounts(): Promise<AccountView[]>;
-  replay(taskId: string): { events: StreamEvent[]; raw: RawLine[] };
+  /** A task's live output when its view opens (rebuilt from the activity log once the run's buffer is gone). */
+  replay(taskId: string): { events: StreamEvent[]; raw: RawLine[] } | Promise<{ events: StreamEvent[]; raw: RawLine[] }>;
   scriptRuns(repoId: string): ScriptRun[];
 }
 
@@ -96,10 +97,10 @@ export class WsHub implements Broadcaster, ScriptListener {
       this.send(client, { type: "accounts.updated", accounts: await sources.listAccounts() });
     } else if (msg.topic === "task") {
       client.tasks.add(msg.taskId);
-      this.send(client, { type: "task.replay", taskId: msg.taskId, events: sources.replay(msg.taskId).events });
+      this.send(client, { type: "task.replay", taskId: msg.taskId, events: (await sources.replay(msg.taskId)).events });
     } else if (msg.topic === "task-raw") {
       client.rawTasks.add(msg.taskId);
-      this.send(client, { type: "task.raw-replay", taskId: msg.taskId, raw: sources.replay(msg.taskId).raw });
+      this.send(client, { type: "task.raw-replay", taskId: msg.taskId, raw: (await sources.replay(msg.taskId)).raw });
     }
   }
 

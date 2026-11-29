@@ -77,7 +77,7 @@ const logins = new LoginService(stores, accounts, adapters, {
 hub.setSources({
   listQueue: () => queue.list(),
   listAccounts: () => accounts.list(),
-  replay: (taskId) => queue.replay(taskId),
+  replay: (taskId) => queue.replayForView(taskId),
   scriptRuns: (repoId) => scripts.replay(repoId),
 });
 

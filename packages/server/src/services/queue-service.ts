@@ -1,5 +1,6 @@
 import {
   type Account,
+  type ActivityEntry,
   type CreateTaskRequest,
   type DiffResponse,
   formatLocalIso,
@@ -57,6 +58,62 @@ export interface OutputBuffer {
 }
 
 const newBuffer = (): OutputBuffer => ({ events: [], raw: [], rawChars: 0 });
+
+/**
+ * A task's live output rebuilt from its activity log, for when its in-memory buffer is gone (an ended
+ * task in History, or a task after a restart): what you sent each run, the agent's messages, tool
+ * calls, file edits and warnings. Streaming text and raw lines aren't logged, so they aren't in it.
+ */
+export function eventsFromActivity(entries: readonly ActivityEntry[]): StreamEvent[] {
+  const events: StreamEvent[] = [];
+  let message = "";
+  const replies: string[] = [];
+  let calls = 0;
+  for (const e of entries) {
+    const data = e.data ?? {};
+    switch (e.event) {
+      case "queued":
+        if (typeof data.message === "string") message = data.message;
+        break;
+      case "reply":
+        if (typeof data.message === "string") replies.push(data.message);
+        break;
+      case "started": {
+        const reply = data.kind === "reply";
+        const names = (list: unknown) => (Array.isArray(list) ? list.map((p) => String((p as { name?: unknown }).name ?? "")).filter(Boolean) : []);
+        events.push({
+          kind: "user",
+          text: reply ? (replies.shift() ?? "") : message,
+          reply,
+          attachments: [],
+          prompts: reply ? names(data.boundPrompts) : [...names(data.repoPrompts), ...names(data.boundPrompts)],
+        });
+        break;
+      }
+      case "message":
+        events.push({ kind: "message", text: typeof data.text === "string" ? data.text : e.detail });
+        break;
+      case "tool-call": {
+        const tool = typeof data.tool === "string" ? data.tool : (e.detail.split(":")[0] ?? "");
+        const summary = e.detail.startsWith(`${tool}: `) ? e.detail.slice(tool.length + 2) : e.detail;
+        const callId = typeof data.callId === "string" ? data.callId : `logged-${calls}`;
+        calls++;
+        // Tool results aren't logged: the call is shown as finished.
+        events.push({ kind: "tool-start", callId, tool, summary }, { kind: "tool-end", callId, ok: true, summary: "" });
+        break;
+      }
+      case "file-edit":
+        events.push({ kind: "file-edit", path: e.detail });
+        break;
+      case "warning":
+        events.push({ kind: "warning", text: e.detail });
+        break;
+      default:
+        break;
+    }
+  }
+  return events;
+}
 
 export interface QueueDeps {
   stores: DataStores;
@@ -350,6 +407,13 @@ export class QueueService {
     return this.buffers.get(taskId) ?? newBuffer();
   }
 
+  /** What a task view shows on opening: the live buffer, else the output rebuilt from the activity log. */
+  async replayForView(taskId: string): Promise<OutputBuffer> {
+    const buffer = this.buffers.get(taskId);
+    if (buffer) return buffer;
+    return { ...newBuffer(), events: eventsFromActivity(await this.stores.activity.forTask(taskId)) };
+  }
+
   async publish(): Promise<void> {
     this.deps.broadcaster.queueUpdated(await this.list());
   }
@@ -569,7 +633,7 @@ export class QueueService {
 
   /** What changed in the checkout since the task started. Read-only. */
   async diff(id: string): Promise<DiffResponse> {
-    const task = await this.getTask(id);
+    const task = (await this.stores.queue.read()).tasks.find((t) => t.id === id) ?? (await this.endedTaskCheckout(id));
     const repo = await this.deps.repos.get(task.repo);
     if (task.checkout) {
       const changes = await this.deps.git.changesSince(repo, task.checkout);
@@ -580,6 +644,15 @@ export class QueueService {
       return { patch: await this.deps.git.legacyDiff(repo, task.branch), ref: task.branch.name, from: task.branch.baseCommit, startedOn: null, repoPath: repo.path };
     }
     throw conflict("This task hasn't run yet.");
+  }
+
+  /** An ended task (History): where its checkout was when it first ran, from its activity log. */
+  private async endedTaskCheckout(id: string): Promise<Pick<Task, "repo" | "checkout" | "branch">> {
+    const entries = await this.stores.activity.forTask(id);
+    if (entries.length === 0) throw notFound(`Task "${id}" is not in the queue or History.`);
+    const started = entries.find((e) => e.event === "started" && typeof e.data?.commit === "string" && typeof e.data?.ref === "string");
+    if (!started) throw conflict("This task never ran, so there is nothing to diff.");
+    return { repo: started.repo, checkout: { ref: String(started.data?.ref), commit: String(started.data?.commit) }, branch: null };
   }
 
   /** You're done with it: off the queue, into History as done. Nothing in the repo is touched. */

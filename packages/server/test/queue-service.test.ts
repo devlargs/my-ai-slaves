@@ -10,7 +10,7 @@ import { RepoGit } from "../src/services/repo-git";
 import { nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
-import { QueueService } from "../src/services/queue-service";
+import { eventsFromActivity, QueueService } from "../src/services/queue-service";
 import { RepoService } from "../src/services/repo-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
@@ -106,6 +106,29 @@ const taskWith = (queue: QueueService, id: string, status: string) => () =>
   queue.list().then((ts) => ts.find((t) => t.id === id && t.status === status));
 
 const FULL = (message: string) => `GLOBAL RULES\n\nREPO RULES\n\n${message}`;
+
+describe("eventsFromActivity", () => {
+  const entry = (event: string, detail: string, data?: Record<string, unknown>) =>
+    ({ at: "2026-01-01T00:00:00.000Z", taskId: "t", repo: "r", account: null, event, detail, data }) as Parameters<typeof eventsFromActivity>[0][number];
+  it("rebuilds what you sent, messages, tool calls, edits and warnings", () => {
+    const events = eventsFromActivity([
+      entry("queued", "Queued: x", { message: "do it" }),
+      entry("started", "Started", { kind: "fresh", repoPrompts: [{ name: "Rules" }], boundPrompts: [] }),
+      entry("tool-call", "Bash: npm test", { callId: "c1", tool: "Bash" }),
+      entry("file-edit", "src/a.ts"),
+      entry("message", "done", { text: "done in full" }),
+      entry("warning", "careful"),
+    ]);
+    expect(events).toEqual([
+      { kind: "user", text: "do it", reply: false, attachments: [], prompts: ["Rules"] },
+      { kind: "tool-start", callId: "c1", tool: "Bash", summary: "npm test" },
+      { kind: "tool-end", callId: "c1", ok: true, summary: "" },
+      { kind: "file-edit", path: "src/a.ts" },
+      { kind: "message", text: "done in full" },
+      { kind: "warning", text: "careful" },
+    ]);
+  });
+});
 
 describe("QueueService: runs in the repo as it is (no branches, no worktrees)", () => {
   it("runs in the repo as it's checked out: no branch created, switched or committed", async () => {
@@ -841,6 +864,29 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(await queue.historyPage(1, 1)).toEqual({ items: [all[1]], total: 2, nextOffset: null });
     expect(await queue.historyPage(5, 10)).toEqual({ items: [], total: 2, nextOffset: null });
     expect((await stores.activity.forTask(running.id)).at(-1)?.detail).toContain("Stopped and discarded");
+  });
+
+  it("keeps an ended task's live output and diff for History", async () => {
+    const { queue, repo } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "COMMIT real work" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    await queue.reply(created.id, "one more thing");
+    await waitFor(async () => (await queue.list()).find((t) => t.id === created.id && t.status === "needs-review" && t.replies.length === 1));
+    await queue.markFinished(created.id);
+    // The run's buffer is gone: the output is rebuilt from the activity log.
+    expect(queue.replay(created.id).events).toEqual([]);
+    const { events } = await queue.replayForView(created.id);
+    const sent = events.filter((e) => e.kind === "user");
+    expect(sent).toMatchObject([
+      { text: "COMMIT real work", reply: false },
+      { text: "one more thing", reply: true },
+    ]);
+    expect(events.some((e) => e.kind === "message")).toBe(true);
+    // The diff still shows what changed since the task first ran.
+    const diff = await queue.diff(created.id);
+    expect(diff.ref).toBe("main");
+    expect(diff.patch).toContain("out-work_1-claude.txt");
+    await expect(queue.diff("task_9999_nope")).rejects.toThrow("not in the queue or History");
   });
 
   it("marks a reviewed task finished without touching the repo", async () => {
