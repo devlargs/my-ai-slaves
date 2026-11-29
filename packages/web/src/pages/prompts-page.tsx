@@ -9,6 +9,7 @@ import { SortableList } from "@/components/sortable-list";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { api, attempt } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
@@ -17,6 +18,7 @@ import { cn } from "@/lib/utils";
 /** The saved prompt library: reusable prompts you bind to a task message or reply. */
 export function PromptsPage() {
   const { data: prompts, setData, reload } = useApi<SavedPromptView[]>(() => api.getPrompts(), [], "prompts");
+  const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -37,11 +39,20 @@ export function PromptsPage() {
     <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
       <PageHeader
         title="Prompts"
+        className="items-start"
         description="Saved prompts you can bind to any task or reply with the Prompts button in the composer. They're sent as written, after the base prompts and before your message, in the order below, with any screenshots you attach to them."
+        actions={
+          <Button variant="signal" onClick={() => setAdding(true)}>
+            <PlusIcon /> Add prompt
+          </Button>
+        }
       />
 
-      <NewPromptCard
+      <NewPromptDialog
+        open={adding}
+        onOpenChange={setAdding}
         onCreated={(p) => {
+          setAdding(false);
           setExpanded((prev) => new Set(prev).add(p.id));
           void reload();
         }}
@@ -51,7 +62,7 @@ export function PromptsPage() {
         <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-rule-strong p-5">
           <LibraryBigIcon className="size-5 text-muted-foreground" />
           <p className="text-[13px] text-muted-foreground">
-            No saved prompts yet. Add your first one above, for example &ldquo;Analyze a Jira ticket&rdquo; or &ldquo;Plan
+            No saved prompts yet. Add your first one with Add prompt, for example &ldquo;Analyze a Jira ticket&rdquo; or &ldquo;Plan
             first and wait for my OK&rdquo;.
           </p>
         </div>
@@ -79,7 +90,15 @@ export function PromptsPage() {
   );
 }
 
-function NewPromptCard({ onCreated }: { onCreated: (p: SavedPromptView) => void }) {
+function NewPromptDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (p: SavedPromptView) => void;
+}) {
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -101,13 +120,14 @@ function NewPromptCard({ onCreated }: { onCreated: (p: SavedPromptView) => void 
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>New prompt</CardTitle>
-      </CardHeader>
-      <CardContent>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl">
+        <DialogTitle>New prompt</DialogTitle>
+        <DialogDescription className="text-[13px]">
+          Sent exactly as written whenever you bind it to a task or reply.
+        </DialogDescription>
         <form
-          className="flex flex-col gap-3"
+          className="flex min-h-0 flex-col gap-3 overflow-y-auto"
           onSubmit={(e) => {
             e.preventDefault();
             void add();
@@ -121,6 +141,7 @@ function NewPromptCard({ onCreated }: { onCreated: (p: SavedPromptView) => void 
               onChange={(e) => setName(e.target.value)}
               placeholder="Analyze Jira ticket"
               maxLength={120}
+              autoFocus
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -136,8 +157,14 @@ function NewPromptCard({ onCreated }: { onCreated: (p: SavedPromptView) => void 
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 onPaste={files.onPaste}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    void add();
+                  }
+                }}
                 placeholder="Exactly what should be sent when you bind this prompt."
-                className="min-h-28 font-mono text-xs"
+                className="min-h-40 font-mono text-xs"
               />
             </DropZone>
             <PromptFiles attachments={files} />
@@ -150,14 +177,19 @@ function NewPromptCard({ onCreated }: { onCreated: (p: SavedPromptView) => void 
             onChange={setBody}
             placeholder="Exactly what should be sent when you bind this prompt."
           />
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!canAdd}>
+          <DialogFooter className="flex-wrap">
+            <DialogClose asChild>
+              <Button type="button" variant="ghost">
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button type="submit" variant="signal" disabled={!canAdd}>
               <PlusIcon /> Add prompt
             </Button>
-          </div>
+          </DialogFooter>
         </form>
-      </CardContent>
-    </Card>
+      </DialogContent>
+    </Dialog>
   );
 }
 
