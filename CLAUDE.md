@@ -75,9 +75,7 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   (QueueService.restore) puts the same task back with the status it had before it ended (statusBeforeEnd:
                   needs-review / interrupted, pending only if it never ran), so it doesn't run again
 packages/desktop  Electron 45 shell (main.ts, preload.ts): picks the data folder (remembered in
-                  <userData>/desktop.json, with this install's `installId`; one computer per folder: the
-                  folder's `machine.json` names the install using it, and a folder another computer uses,
-                  e.g. one folder on a synced drive opened on a Mac and a PC, asks first: folder-owner.ts), forks the bundled server on Electron's Node
+                  <userData>/desktop.json), forks the bundled server on Electron's Node
                   (ELECTRON_RUN_AS_NODE, SLAVES_DATA_DIR/SLAVES_PORT/SLAVES_WEB_DIR), loads the same UI,
                   pulls the login shell's PATH on macOS (shell-env.ts), and src/updater/ (in-app updates
                   from GitHub Releases, sha256-verified; no token unless GitHub rate-limits, then GH_TOKEN/GITHUB_TOKEN
@@ -113,6 +111,16 @@ doesn't parse every file; rebuilt when it doesn't match), `attachments/<id>/`,
 that `needsPath` here and the `blockedAccounts`; only written once you use sync) and
 `cloud-session.json` (Firebase Auth's saved login / refresh token: treat like `cli-config/`, never read into
 logs or responses). It can contain the user's API tokens.
+**One folder, a Mac and a PC** (`storage/platform-layout.ts`, `shared/schemas/platform.ts`): a data folder on a synced
+drive can be opened on both. The platform that used it first (`platforms.json` `root`, written when a second one opens
+it; worked out from `cloud.json`'s "Mac"/"PC", else the repo paths' shape) keeps the files above exactly as they are.
+Another platform keeps its own part in `.data/<platform>/` (`windows/`, `mac/`, `linux/`): `repos.json` (its repo
+paths), `accounts.json` (its subscriptions' status), `settings.json` (its CLI commands), `cloud.json`,
+`cloud-session.json` and `cli-config/<account>/` (its own logins and cloud sync id). `stores.repos` / `accounts` /
+`settings` show those merged in and write them back there (`PlatformView`), so services never see the split; a
+task's `runningOn` keeps one platform from marking the other's running tasks interrupted. A folder only one platform
+ever opened gets no new file. Everything else (queue, history, activity, prompts, the repo and account lists) is shared;
+with cloud sync signed in, only the active machine runs tasks.
 Use `SLAVES_DATA_DIR=<dir>` to point the server or scripts at a scratch folder when testing, and
 `SLAVES_PORT=<port>` (default 3005) to run that test copy next to the user's running app. Never stop
 a process on 3005 without checking it isn't the user's own app (no `SLAVES_DATA_DIR` = theirs; the

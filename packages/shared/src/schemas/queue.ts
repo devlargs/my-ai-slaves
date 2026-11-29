@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Attachment } from "./attachment";
 import { ProviderId, Timestamp, timestampNow } from "./common";
+import { PlatformKey } from "./platform";
 
 /** `draft`: saved from the composer to finish later; never runs (clicking it loads it back into the composer). */
 /** A model name as a CLI takes it; never starts with "-", so it can't be read as a flag. */
@@ -135,6 +136,11 @@ export const Task = z.object({
   fallbacks: z.int().min(0).default(0),
   /** Set when the app quit for an update mid-run: the run starts again when the app is back. */
   resumeOnStart: z.boolean().default(false),
+  /**
+   * The platform the task's run was started on (one data folder shared by a Mac and a PC): only that
+   * platform's app marks it interrupted when it starts again. Missing = the folder's own platform.
+   */
+  runningOn: PlatformKey.optional(),
   /** Set when the task was queued from a GitHub issue; null = queued by you. */
   source: TaskSource.nullable().default(null),
   createdAt: timestampNow(),

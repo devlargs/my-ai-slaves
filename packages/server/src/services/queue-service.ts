@@ -218,8 +218,11 @@ export class QueueService {
     await this.migrateLegacyWorktrees();
     const interrupted: Task[] = [];
     const resumed: Task[] = [];
+    const { here, root } = this.stores.platform;
     await this.stores.queue.update((q) => {
       for (const task of q.tasks) {
+        // A data folder shared with another platform: its running tasks are its own, left alone here.
+        if ((task.runningOn ?? root) !== here) continue;
         if (task.resumeOnStart && (task.status === "running" || task.status === "interrupted")) {
           task.resumeOnStart = false;
           task.status = "pending";
@@ -1157,6 +1160,7 @@ export class QueueService {
       await this.updateTask(task.id, (t) => {
         t.status = "running";
         t.currentAccount = account.id;
+        t.runningOn = this.stores.platform.here;
       });
       // Where the checkout is (read only, never switched): the diff shows what changed since the first run.
       const where = await this.deps.git.where(repo).catch(() => null);

@@ -49,7 +49,8 @@ export class AccountService {
     if (isAbsolute(account.configDir)) return account.configDir;
     // Relative: inside this data folder's cli-config/, wherever the data folder lives. Older entries
     // were written relative to the project (".data/cli-config/<label>"); they resolve the same way.
-    return join(this.stores.paths.cliConfigDir, basename(account.configDir));
+    // Split on both separators: an account added on a PC (`cli-config\work`) in a folder shared with a Mac.
+    return join(this.stores.paths.cliConfigDir, account.configDir.split(/[\\/]/).pop() || basename(account.configDir));
   }
 
   context(account: Account): AccountContext {

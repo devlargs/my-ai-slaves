@@ -10,7 +10,12 @@ export function resolveDataDir(): string {
   return override ? resolve(override) : join(PROJECT_ROOT, ".data");
 }
 
-export function dataPaths(dataDir: string) {
+/**
+ * `ownDir`: `.data/<platform>/` when this computer's platform isn't the data folder's own (one folder
+ * shared by a Mac and a PC): its cloud sync files and CLI logins live there instead (platform-layout.ts).
+ */
+export function dataPaths(dataDir: string, ownDir: string | null = null) {
+  const own = ownDir ?? dataDir;
   return {
     root: dataDir,
     settings: join(dataDir, "settings.json"),
@@ -21,12 +26,16 @@ export function dataPaths(dataDir: string) {
     /** Issues already queued per repo + the last issue list's ETag. */
     githubIssues: join(dataDir, "github-issues.json"),
     /** Cloud sync: this machine's id, the Firebase config and what was last synced. */
-    cloud: join(dataDir, "cloud.json"),
+    cloud: join(own, "cloud.json"),
     /** Firebase's saved login (refresh token): never read into logs or responses. */
-    cloudSession: join(dataDir, "cloud-session.json"),
+    cloudSession: join(own, "cloud-session.json"),
+    /** Which platform the folder is (written once a second platform opens it). */
+    platforms: join(dataDir, "platforms.json"),
+    /** This platform's own part of a shared folder, or null when the folder is this platform's. */
+    ownDir,
     knowledgeDir: join(dataDir, "knowledge"),
     activityDir: join(dataDir, "activity"),
-    cliConfigDir: join(dataDir, "cli-config"),
+    cliConfigDir: join(own, "cli-config"),
     attachmentsDir: join(dataDir, "attachments"),
   };
 }

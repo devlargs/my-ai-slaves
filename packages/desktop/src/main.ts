@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DesktopInfo, DesktopUpdateState } from "@my-ai-slaves/shared";
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, Notification, shell } from "electron";
-import { changeDataFolder, ensureDataFolder, ensureOwnFolder } from "./data-folder";
+import { changeDataFolder, ensureDataFolder } from "./data-folder";
 import { createTokenSource } from "./github-token";
 import { type ServerHandle, startServer } from "./server-process";
 import { serverBaseEnv } from "./shell-env";
@@ -43,10 +43,7 @@ async function main() {
   await app.whenReady();
   setMenu();
 
-  // SLAVES_DATA_DIR (a scratch copy next to your own app) is used as is; a saved folder must not be
-  // another computer's (one data folder on a synced drive, opened on two computers).
-  const saved = process.env.SLAVES_DATA_DIR ? null : await ensureDataFolder();
-  const chosen = process.env.SLAVES_DATA_DIR ? path.resolve(process.env.SLAVES_DATA_DIR) : saved && (await ensureOwnFolder(saved));
+  const chosen = process.env.SLAVES_DATA_DIR ? path.resolve(process.env.SLAVES_DATA_DIR) : await ensureDataFolder();
   if (!chosen) {
     app.quit();
     return;
