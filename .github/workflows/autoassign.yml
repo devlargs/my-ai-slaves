@@ -1,21 +1,41 @@
 name: Auto-assign
 
-# Every newly opened issue is assigned to the maintainer. Uses the gh CLI that ships on the
-# runner (no third-party action), with the workflow's own token scoped to issues only.
+# Every newly opened (or reopened) issue is assigned to the maintainer. Uses the gh CLI that ships
+# on the runner (no third-party action), with the workflow's own token scoped to issues only.
+#
+# Issues opened with a workflow's GITHUB_TOKEN never trigger this (GitHub doesn't start workflows
+# from those events), so ci-failure-issues.yml assigns its own issues when it creates them.
+# Run it by hand (`gh workflow run autoassign.yml`) to assign every open issue that has nobody.
 on:
   issues:
-    types: [opened]
+    types: [opened, reopened]
+  workflow_dispatch:
 
 permissions:
   issues: write
+
+env:
+  ASSIGNEE: devlargs
 
 jobs:
   assign:
     runs-on: ubuntu-24.04
     steps:
       - name: Assign the issue to devlargs
+        if: github.event_name == 'issues'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           ISSUE: ${{ github.event.issue.number }}
-        run: gh issue edit "$ISSUE" --add-assignee devlargs
+        run: gh issue edit "$ISSUE" --add-assignee "$ASSIGNEE"
+
+      - name: Assign every open unassigned issue to devlargs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh issue list --state open --search "no:assignee" --limit 1000 --json number --jq '.[].number' |
+            while read -r issue; do
+              gh issue edit "$issue" --add-assignee "$ASSIGNEE"
+            done

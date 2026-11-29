@@ -232,6 +232,8 @@ jobs:
               const body = truncate(`${marker}\n\n${report}`, MAX_BODY);
               const created = await github.rest.issues.create({
                 owner, repo, title: `CI failing: ${run.name} on ${branch}`, body, labels: [LABEL],
+                // An issue opened with GITHUB_TOKEN doesn't trigger autoassign.yml, so assign it here.
+                assignees: ['devlargs'],
               });
               core.info(`Opened issue #${created.data.number}`);
             }
