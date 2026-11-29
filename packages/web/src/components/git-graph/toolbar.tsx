@@ -114,7 +114,7 @@ export function GitToolbar({
           busy={acting === "pull"}
           disabled={off}
           onClick={() => onAction("pull")}
-          className="min-w-9 rounded-r-none pr-0.5 lg:min-w-11 lg:pr-0.5"
+          className="min-w-9 rounded-r-none lg:min-w-11"
         />
         <Popover open={menu} onOpenChange={setMenu}>
           <PopoverTrigger asChild>
@@ -122,7 +122,7 @@ export function GitToolbar({
               type="button"
               title="Choose what Pull does"
               disabled={off}
-              className="flex cursor-pointer items-start rounded-r-md px-0.5 pt-[5px] text-ink-2 hover:bg-paper-2 hover:text-ink disabled:cursor-default disabled:opacity-40"
+              className="flex w-4 cursor-pointer items-center justify-center rounded-r-md text-ink-2 hover:bg-paper-2 hover:text-ink disabled:cursor-default disabled:opacity-40"
             >
               <ChevronDownIcon className="size-3.5" />
             </button>
