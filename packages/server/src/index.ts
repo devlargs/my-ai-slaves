@@ -10,7 +10,6 @@ import { registerCsp } from "./security/csp";
 import { createRequestGuard } from "./security/request-guard";
 import { AccountService } from "./services/account-service";
 import { CloudSync } from "./services/cloud/cloud-sync";
-import { firebaseCloudStore } from "./services/cloud/firebase-store";
 import { GITHUB_POLL_CHECK_MS, GithubIssueWatcher } from "./services/github-issues";
 import { PromptAssembler } from "./services/prompt-assembler";
 import { PromptLibrary } from "./services/prompt-library";
@@ -82,7 +81,8 @@ const cloud = new CloudSync({
   accounts,
   repos,
   prompts,
-  storeFactory: firebaseCloudStore,
+  // Firebase is loaded only when signing in or restoring a saved login, so a signed-out start never loads it.
+  storeFactory: async (config, session) => (await import("./services/cloud/firebase-store")).firebaseCloudStore(config, session),
   busyRepoIds: () => queue.busyRepoIds(),
   onStatus: (status) => hub.cloudStatus(status),
   onApplied: () => {
@@ -92,6 +92,7 @@ const cloud = new CloudSync({
   },
 });
 queue.onRunEnded(() => cloud.runEnded());
+hub.onWindowActive((active) => cloud.setWindowActive(active));
 hub.setSources({
   cloudStatus: () => cloud.status(),
   listQueue: () => queue.list(),

@@ -67,8 +67,11 @@ export class AccountService {
     return { ...account, status, secondsUntilAvailable: seconds, email: info?.email ?? null, plan: info?.plan ?? null };
   }
 
+  /** accounts.json's accounts, each with `blocked` filled in from cloud.json (where sync keeps it). */
   async listRaw(): Promise<Account[]> {
-    return (await this.stores.accounts.read()).accounts;
+    const [{ accounts }, { blockedAccounts }] = await Promise.all([this.stores.accounts.read(), this.stores.cloud.read()]);
+    for (const a of accounts) a.blocked = blockedAccounts[a.id] ?? a.blocked ?? null;
+    return accounts;
   }
 
   /** What the app shows: every account except the hidden ones (Settings → Security). */
@@ -141,7 +144,6 @@ export class AccountService {
       lastLimitReason: null,
       mcpConfigPath: null,
       hidden: false,
-      blocked: null,
       createdAt: stamp,
       updatedAt: stamp,
     };
@@ -210,18 +212,26 @@ export class AccountService {
   private async drop(id: string): Promise<void> {
     this.authInfo.delete(id);
     let unblocked: string | null = null;
+    const before = await this.listRaw();
+    const gone = before.find((a) => a.id === id);
     await this.stores.accounts.update((file) => {
-      const gone = file.accounts.find((a) => a.id === id);
       file.accounts = file.accounts.filter((a) => a.id !== id);
-      // The Cursor login here is free again: a synced Cursor account waiting for it can use it.
-      if (gone && !gone.host && gone.provider === "cursor-agent" && !gone.blocked) {
-        const waiting = file.accounts.find((a) => !a.host && a.provider === "cursor-agent" && a.blocked);
-        if (waiting) {
-          waiting.blocked = null;
-          unblocked = waiting.id;
-        }
-      }
+      // A legacy (v0.1.61) block in this file goes the same way as one in cloud.json below.
+      for (const a of file.accounts) if (a.blocked !== undefined) delete a.blocked;
     });
+    // The Cursor login here is free again: a synced Cursor account waiting for it can use it.
+    if (gone && !gone.host && gone.provider === "cursor-agent" && !gone.blocked) {
+      unblocked = before.find((a) => a.id !== id && !a.host && a.provider === "cursor-agent" && a.blocked)?.id ?? null;
+    }
+    const blocked = Object.fromEntries(
+      before.filter((a) => a.id !== id && a.id !== unblocked && a.blocked).map((a) => [a.id, a.blocked as string]),
+    );
+    const cloud = await this.stores.cloud.read();
+    if (JSON.stringify(cloud.blockedAccounts) !== JSON.stringify(blocked)) {
+      await this.stores.cloud.update((c) => {
+        c.blockedAccounts = blocked;
+      });
+    }
     await this.stores.repos.update((file) => {
       for (const repo of file.repos) repo.accountChain = repo.accountChain.filter((a) => a !== id);
     });
@@ -256,13 +266,14 @@ export class AccountService {
     const existing = accounts.find((a) => a.id === incoming.id);
     const stamp = formatLocalIso(this.now());
     let created: Account | null = null;
+    let otherCursor: Account | undefined;
     if (!existing) {
       let configDir = "";
       if (!incoming.host) {
         await mkdir(join(this.stores.paths.cliConfigDir, incoming.id), { recursive: true });
         configDir = join("cli-config", incoming.id);
       }
-      const otherCursor =
+      otherCursor =
         !incoming.host && incoming.provider === "cursor-agent"
           ? accounts.find((a) => !a.host && a.provider === "cursor-agent" && !a.blocked)
           : undefined;
@@ -278,12 +289,17 @@ export class AccountService {
         lastLimitReason: null,
         mcpConfigPath: null,
         hidden: incoming.hidden,
-        blocked: otherCursor
-          ? `Only one Cursor account can log in on ${THIS_MACHINE}: Cursor keeps its login in one place, and "${otherCursor.id}" already uses it. Delete that one here to use this one.`
-          : null,
         createdAt: incoming.createdAt ?? stamp,
         updatedAt: stamp,
       };
+    }
+    const blocked = otherCursor
+      ? `Only one Cursor account can log in on ${THIS_MACHINE}: Cursor keeps its login in one place, and "${otherCursor.id}" already uses it. Delete that one here to use this one.`
+      : null;
+    if (created && blocked) {
+      await this.stores.cloud.update((c) => {
+        c.blockedAccounts[incoming.id] = blocked;
+      });
     }
     await this.stores.accounts.update((file) => {
       let account = file.accounts.find((a) => a.id === incoming.id);
@@ -300,7 +316,7 @@ export class AccountService {
       }
     });
     await this.publish();
-    if (created && !created.blocked) void this.checkAuth(created.id).catch(() => undefined);
+    if (created && !blocked) void this.checkAuth(created.id).catch(() => undefined);
   }
 
   /**

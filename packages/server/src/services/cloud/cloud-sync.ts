@@ -59,6 +59,9 @@ import {
 
 /** How long after a local save the upload waits (several saves in a row go up together). */
 export const PUSH_DEBOUNCE_MS = 1500;
+/** Reconnecting after an error while signed in: 30 s, doubling each time, at most 15 min. */
+export const RETRY_BASE_MS = 30_000;
+export const RETRY_MAX_MS = 15 * 60_000;
 
 export interface CloudSyncDeps {
   stores: DataStores;
@@ -76,6 +79,7 @@ export interface CloudSyncDeps {
   platform?: NodeJS.Platform;
   now?: () => Date;
   debounceMs?: number;
+  retryBaseMs?: number;
 }
 
 type Mode = "normal" | CloudChoice;
@@ -113,6 +117,14 @@ export class CloudSync {
   private readonly now: () => Date;
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: NodeJS.Platform;
+  /** Signed in (or a saved login being restored): only then does anything retry after an error. */
+  private wanted = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAttempt = 0;
+  /** A retry that waits for a window to be the active one again. */
+  private retryPending = false;
+  /** Whether a window of the app is the active one (told by the page over the WebSocket). */
+  private windowActive = false;
 
   constructor(private readonly deps: CloudSyncDeps) {
     this.now = deps.now ?? (() => new Date());
@@ -120,25 +132,38 @@ export class CloudSync {
     this.platform = deps.platform ?? process.platform;
     deps.stores.onSyncedChange(() => this.localChanged());
     deps.repos.onChange(() => void this.publish());
+    // Signed out, no repo is path-missing: the app is the one you had before sync.
+    deps.repos.setCloudActive(() => this.user !== null);
   }
 
   // ── lifecycle ───────────────────────────────────────────────────────────
 
-  /** Makes this machine's id once, then signs in again with the saved login, if there is one. */
+  /**
+   * Signs in again with the saved login, if there is one. With no Firebase config or no saved login
+   * nothing happens: no file is written, the Firebase SDK isn't loaded, nothing connects or waits.
+   */
   async init(): Promise<void> {
-    await this.deps.stores.cloud.update((c) => {
-      c.machineId ??= randomUUID();
-      if (!c.machineName) c.machineName = localMachineName(this.platform);
-    });
     const config = await this.config();
     const hasSession = Object.keys((await this.deps.stores.cloudSession.read()).entries).length > 0;
     if (!config || !hasSession) return this.publish();
+    this.wanted = true;
+    await this.reconnect(config);
+  }
+
+  /** Opens the store and restores the saved login; a failure is shown and retried (with backoff). */
+  private async reconnect(config: FirebaseConfig): Promise<void> {
+    await this.closeStore();
+    this.error = null;
     this.setState("connecting");
     try {
-      const store = this.open(config);
+      const store = await this.open(config);
       const user = await store.restore();
+      if (!this.wanted || this.store !== store) return; // signed out meanwhile
       if (!user) {
+        // The saved login is gone or expired: signed out, local data as it is.
+        this.wanted = false;
         await this.closeStore();
+        this.user = null;
         return this.setState("signed-out");
       }
       await this.connect(user);
@@ -147,7 +172,57 @@ export class CloudSync {
     }
   }
 
+  /** The page's window became the active one, or stopped being it. Retries only run while one is. */
+  setWindowActive(active: boolean): void {
+    this.windowActive = active;
+    if (active && this.retryPending) this.scheduleRetry();
+  }
+
+  private scheduleRetry(): void {
+    if (!this.wanted || this.retryTimer) return;
+    if (!this.windowActive) {
+      this.retryPending = true;
+      return;
+    }
+    this.retryPending = false;
+    const base = this.deps.retryBaseMs ?? RETRY_BASE_MS;
+    const delay = Math.min(base * 2 ** this.retryAttempt, RETRY_MAX_MS);
+    this.retryAttempt++;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (!this.wanted || this.state !== "error") return;
+      void this.config().then((config) => {
+        if (!config) {
+          this.wanted = false;
+          this.user = null;
+          return this.setState("signed-out");
+        }
+        return this.reconnect(config);
+      });
+    }, delay);
+    this.retryTimer.unref?.();
+  }
+
+  private stopRetrying(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryPending = false;
+    this.retryAttempt = 0;
+  }
+
+  /** This machine's id in the cloud, made the first time you sign in (not before: signed out, nothing is written). */
+  private async ensureMachine(): Promise<void> {
+    const cloud = await this.deps.stores.cloud.read();
+    if (cloud.machineId && cloud.machineName) return;
+    await this.deps.stores.cloud.update((c) => {
+      c.machineId ??= randomUUID();
+      if (!c.machineName) c.machineName = localMachineName(this.platform);
+    });
+  }
+
   async shutdown(): Promise<void> {
+    this.wanted = false;
+    this.stopRetrying();
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = null;
     await this.running?.catch(() => undefined);
@@ -181,7 +256,7 @@ export class CloudSync {
       config,
       configFromEnv: this.envConfig() !== null,
       machines,
-      pathMissing: await this.pathMissing(),
+      pathMissing: this.user ? await this.pathMissing() : { count: 0, firstRepoId: null },
       revision: this.revision,
     };
   }
@@ -190,6 +265,7 @@ export class CloudSync {
     if (this.envConfig()) throw conflict("The Firebase config comes from the SLAVES_FIREBASE_* environment variables.");
     if (this.user) throw conflict("Sign out before changing the Firebase config.");
     const config = FirebaseConfig.parse(input);
+    await this.ensureMachine();
     await this.deps.stores.cloud.update((c) => {
       c.firebase = config;
     });
@@ -201,15 +277,20 @@ export class CloudSync {
     const config = await this.config();
     if (!config) throw badRequest("Fill in the Firebase config first.");
     if (this.user) throw conflict("Already signed in. Sign out first.");
+    this.stopRetrying();
+    this.wanted = false;
     this.error = null;
     this.setState("connecting");
     try {
       await this.closeStore();
-      const user = await this.open(config).signIn(credentials);
+      const user = await (await this.open(config)).signIn(credentials);
+      this.wanted = true;
       await this.connect(user);
     } catch (error) {
+      this.wanted = false;
       await this.store?.signOut();
       await this.closeStore();
+      await this.deps.stores.cloudSession.remove();
       this.user = null;
       this.state = "signed-out";
       this.error = error instanceof CloudError ? error.message : `Sign-in failed: ${(error as Error).message}`;
@@ -219,7 +300,14 @@ export class CloudSync {
     return this.status();
   }
 
+  /**
+   * Stops the listener, deletes cloud-session.json and leaves every local file as it is: the app is
+   * the signed-out one again straight away (no restart).
+   */
   async signOut(): Promise<CloudStatus> {
+    const wasSignedIn = this.wanted || this.user !== null || this.store !== null;
+    this.wanted = false;
+    this.stopRetrying();
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = null;
     await this.running?.catch(() => undefined);
@@ -227,10 +315,9 @@ export class CloudSync {
     if (this.state === "synced" || this.state === "syncing") await this.sync("normal").catch(() => undefined);
     await this.store?.signOut();
     await this.closeStore();
-    // Firebase's own sign-out clears its saved login; make sure nothing of it is left.
-    await this.deps.stores.cloudSession.update((s) => {
-      s.entries = {};
-    });
+    // Firebase's own sign-out clears its saved login; the file goes too, so nothing of it is left.
+    await this.deps.stores.cloudSession.remove();
+    if (wasSignedIn) this.revision++; // the pages reload: no repo is path-missing any more
     this.user = null;
     this.remote.clear();
     this.error = null;
@@ -253,20 +340,9 @@ export class CloudSync {
       // The listener stops on an error (e.g. rules not deployed yet): connect again from scratch.
       const config = await this.config();
       if (!config) throw badRequest("Fill in the Firebase config first.");
-      await this.closeStore();
-      this.error = null;
-      this.setState("connecting");
-      try {
-        const user = await this.open(config).restore();
-        if (!user) {
-          this.user = null;
-          this.setState("signed-out");
-          return this.status();
-        }
-        await this.connect(user);
-      } catch (error) {
-        this.fail(error);
-      }
+      this.stopRetrying();
+      this.wanted = true;
+      await this.reconnect(config);
       return this.status();
     }
     await this.sync("normal", true);
@@ -280,9 +356,10 @@ export class CloudSync {
 
   // ── connecting ──────────────────────────────────────────────────────────
 
-  private open(config: FirebaseConfig): CloudStore {
+  /** The Firebase SDK is only loaded here (the real factory imports it on first use). */
+  private async open(config: FirebaseConfig): Promise<CloudStore> {
     const session = this.deps.stores.cloudSession;
-    this.store = this.deps.storeFactory(config, {
+    const store = await this.deps.storeFactory(config, {
       get: async (key) => (await session.read()).entries[key] ?? null,
       set: async (key, value) => {
         await session.update((s) => {
@@ -295,7 +372,8 @@ export class CloudSync {
         });
       },
     });
-    return this.store;
+    this.store = store;
+    return store;
   }
 
   private async closeStore(): Promise<void> {
@@ -309,6 +387,8 @@ export class CloudSync {
   private async connect(user: CloudUser): Promise<void> {
     const store = this.store;
     if (!store) return;
+    await this.ensureMachine();
+    if (this.user?.uid !== user.uid) this.revision++; // the pages reload: repos may need their path here
     this.user = user;
     const cloud = await this.deps.stores.cloud.read();
     // Another Firebase user than last time here: what was synced before says nothing about this one.
@@ -332,6 +412,7 @@ export class CloudSync {
     this.listener = listener;
     const docs = await listener.ready;
     if (this.listener !== listener) return; // signed out meanwhile
+    this.retryAttempt = 0;
     this.remote = new Map(docs.map((d) => [d.path, d.data]));
     await this.seen();
 
@@ -647,9 +728,11 @@ export class CloudSync {
 
   private async localData(): Promise<LocalData> {
     const { stores } = this.deps;
-    const [settings, { accounts }, { repos, labelColors }, { prompts }] = await Promise.all([
+    // Through the services, so `needsPath` / `blocked` (kept in cloud.json) are filled in.
+    const [settings, accounts, repos, { labelColors }, { prompts }] = await Promise.all([
       stores.settings.read(),
-      stores.accounts.read(),
+      this.deps.accounts.listRaw(),
+      this.deps.repos.list(),
       stores.repos.read(),
       stores.prompts.read(),
     ]);
@@ -676,10 +759,12 @@ export class CloudSync {
     return { count: missing.length, firstRepoId: missing[0]?.id ?? null };
   }
 
+  /** Shown in the Cloud sync card (and the sidebar's sync state); the app goes on locally. Retried while signed in. */
   private fail(error: unknown): void {
     this.error = error instanceof Error ? error.message : String(error);
     console.warn(`[cloud] ${this.error}`);
     this.setState("error");
+    this.scheduleRetry();
   }
 
   private setState(state: CloudSyncState): void {

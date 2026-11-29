@@ -107,7 +107,8 @@ a display name and `labels` for filtering, renaming never touches the folder), `
 older `NNNN_activity.json` files are still read) + `activity/activity-index.json` (summaries + usage cache, so startup
 doesn't parse every file; rebuilt when it doesn't match), `attachments/<id>/`,
 `cli-config/<account>/` (CLI logins: never read, log or serve), `cloud.json` (cloud sync: this install's
-`machineId` + name, the Firebase config, the last agreed hash per synced document, unpushed edits) and
+`machineId` + name, the Firebase config, the last agreed hash per synced document, unpushed edits, the repos
+that `needsPath` here and the `blockedAccounts`; only written once you use sync) and
 `cloud-session.json` (Firebase Auth's saved login / refresh token: treat like `cli-config/`, never read into
 logs or responses). It can contain the user's API tokens.
 Use `SLAVES_DATA_DIR=<dir>` to point the server or scripts at a scratch folder when testing, and
@@ -197,10 +198,11 @@ desktop app also uses 3005 and refuses to start if it's taken).
   maps keyed by `machineId` and written with merge (**never overwrite another machine's key**).
   **Logins never sync** (no cli-config, Keychain or token is read or uploaded; accounts carry metadata only, a pulled
   one is created locally like `AccountService.create` and shows logged out; a second local Cursor account is kept
-  with `blocked` set; a pulled deletion uses `AccountService.forget`, which never logs anything out). **Paths are per
-  machine**: `repos.json` keeps this machine's `path`; a repo pulled without one has `needsPath` and, like a local
-  repo whose folder is gone or isn't git, is `path-missing` (tasks wait, not pickable in the composer, the Repos
-  page's overlay "Set the path on this Mac/PC" → `POST /api/repos/:id/path`); SSH repos keep one shared `path`.
+  `blocked` (in `cloud.json`); a pulled deletion uses `AccountService.forget`, which never logs anything out). **Paths are per
+  machine**: `repos.json` keeps this machine's `path`; a repo pulled without one `needsPath` (in `cloud.json`) and,
+  while signed in, is `path-missing` (tasks wait, not pickable in the composer, the Repos page's overlay "Set the
+  path on this Mac/PC" → `POST /api/repos/:id/path`); a local folder that is gone is `unreachable`, as before sync.
+  SSH repos keep one shared `path`.
   **Never synced**: Desktop app settings (`desktop.json`), queue, history, activity, attachments (files; prompts keep
   references and show "Screenshot not on this computer"), `cli-config/`, Data recoveries, `github-issues.json` and
   `githubIssues.since`, account status/limits/configDir. Pulled data goes through the zod schemas and the same
@@ -209,6 +211,25 @@ desktop app also uses 3005 and refuses to start if it's taken).
   Hidden repos/accounts sync as hidden and never appear in a cloud response. Only `JsonStore` writes `.data`
   (`stores.onSyncedChange` → debounced upload; a Firestore `onSnapshot` listener while signed in; no polling).
   The first sign-in with data on both sides asks cloud / upload / merge after `stores.backupForSync()`.
+- **Cloud sync is optional** (`test/cloud-optional.test.ts`). With no Firebase config, or nobody signed in, the app is
+  exactly the pre-sync one: **no Firebase code runs** (the SDK is loaded only by the `import()` in index.ts's
+  `storeFactory`, when signing in or restoring a saved login; nothing imports `firebase-store.ts` or `@firebase/*`
+  statically), no network traffic, no timer, no new repo state (`path-missing` exists only while signed in), no new
+  prompt, dialog, alert or badge (only the signed-out Cloud sync card; the sidebar's sync state is hidden). **A data
+  folder from before sync loads with no migration and no rewritten file**: new fields in existing files
+  (`repos.json`, `accounts.json`, `settings.json`, `prompts.json`, `knowledge/*.json`) must be optional with **no
+  zod default** (a default is written into every file on its next load), and sync state goes in sync's own files
+  (`cloud.json`, `cloud-session.json`: `JsonStore` `optional`, never created on load, `remove()` deletes them).
+  **Downgrades lose nothing**: the existing files keep the previous release's shape, so an older build that
+  rewrites them drops nothing sync needs (`test/fixtures/pre-sync-schemas/` = v0.1.60's schemas; a synced folder
+  must parse with them field for field), and an edit made while sync was off counts as newer than the cloud on the
+  next sync. **Sign out** stops the listener, deletes `cloud-session.json`, keeps every local file and is the
+  signed-out app at once. A bad / missing config, an expired login, Firebase down or offline never block startup,
+  the queue or a run: the error shows only in the Cloud sync card (and the sidebar's sync state when signed in);
+  retries back off (30 s doubling to 15 min) only while signed in and only while a window is the active one (the
+  page's `window` WS message). A corrupt cloud file is backed up like any other and the app starts signed out.
+  `/api/cloud/*` answers signed out with `state: "signed-out"` or a 4xx, never a 500; new response fields are
+  optional and additive.
 - Cursor supports **one** account on this Mac (its login lives in the macOS Keychain under a fixed name).
 - **Remote repos (SSH, like VS Code Remote Explorer):** a repo or account can have a `host` (an alias from
   `~/.ssh/config`). For those, git and the CLI run **on that server** via `ssh` (`src/remote/machine.ts`):

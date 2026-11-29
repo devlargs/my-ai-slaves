@@ -84,8 +84,9 @@ export async function openDataStores(
   const queue = new JsonStore({ file: paths.queue, schema: QueueFile, ...common });
   const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...synced });
   const githubIssues = new JsonStore({ file: paths.githubIssues, schema: GithubIssuesFile, ...common });
-  const cloud = new JsonStore({ file: paths.cloud, schema: CloudFile, ...common });
-  const cloudSession = new JsonStore({ file: paths.cloudSession, schema: CloudSessionFile, ...common });
+  // Cloud sync's own files: only written once you use sync, so a data folder that never did stays as it is.
+  const cloud = new JsonStore({ file: paths.cloud, schema: CloudFile, optional: true, ...common });
+  const cloudSession = new JsonStore({ file: paths.cloudSession, schema: CloudSessionFile, optional: true, ...common });
 
   const knowledgeStores = new Map<string, JsonStore<KnowledgeFile>>();
   const knowledge = (repoSlug: string) => {

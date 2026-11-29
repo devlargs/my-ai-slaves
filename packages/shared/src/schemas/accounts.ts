@@ -34,9 +34,11 @@ export const Account = z.object({
   hidden: z.boolean().default(false),
   /**
    * Why this account can't log in on this machine (cloud sync brought a second Cursor account here,
-   * and Cursor keeps one login per machine). It stays logged out. Never synced.
+   * and Cursor keeps one login per machine). It stays logged out. Never synced. Kept in `cloud.json`
+   * (`blockedAccounts`), so accounts.json keeps its pre-sync shape: AccountService fills it in.
+   * A value in this file is legacy (v0.1.61) and still honoured; no default, so nothing adds it.
    */
-  blocked: z.string().max(500).nullable().default(null),
+  blocked: z.string().max(500).nullable().optional(),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),
 });

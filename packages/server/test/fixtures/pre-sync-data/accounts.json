@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "accounts": [
+    {
+      "id": "work",
+      "label": "work",
+      "provider": "claude-code",
+      "host": null,
+      "configDir": "cli-config/work",
+      "binary": null,
+      "status": "logged-out",
+      "limitedUntil": null,
+      "lastLimitReason": null,
+      "mcpConfigPath": null,
+      "hidden": false,
+      "createdAt": "2026-11-20T09:00:00+08:00",
+      "updatedAt": "2026-11-20T09:00:00+08:00"
+    },
+    {
+      "id": "cursor",
+      "label": "cursor",
+      "provider": "cursor-agent",
+      "host": null,
+      "configDir": "cli-config/cursor",
+      "binary": null,
+      "status": "logged-out",
+      "limitedUntil": null,
+      "lastLimitReason": null,
+      "mcpConfigPath": null,
+      "hidden": true,
+      "createdAt": "2026-11-20T09:00:00+08:00",
+      "updatedAt": "2026-11-20T09:00:00+08:00"
+    }
+  ]
+}

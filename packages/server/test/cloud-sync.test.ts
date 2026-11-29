@@ -449,7 +449,7 @@ describe("cloud sync", () => {
     );
     expect((await mac.sync.status()).state).toBe("signed-out");
     expect((await mac.stores.cloudSession.read()).entries).toEqual({});
-    expect(existsSync(mac.stores.paths.cloudSession)).toBe(true);
+    expect(existsSync(mac.stores.paths.cloudSession)).toBe(false);
   });
 });
 

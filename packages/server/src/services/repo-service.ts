@@ -29,14 +29,53 @@ export class RepoService {
   private readonly availability = new Map<string, RepoAvailability>();
   private readonly checking = new Map<string, Promise<RepoAvailability>>();
   private readonly availabilityListeners: (() => void)[] = [];
+  /** Whether you're signed in to cloud sync (set by CloudSync). Signed out, no repo is `path-missing`. */
+  private cloudActive: () => boolean = () => false;
 
   constructor(
     private readonly stores: DataStores,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  setCloudActive(active: () => boolean): void {
+    this.cloudActive = active;
+  }
+
+  /**
+   * repos.json's repos, each with `needsPath` filled in from cloud.json (where sync keeps it, so
+   * repos.json keeps its pre-sync shape) or a legacy v0.1.61 value in repos.json.
+   */
   async list(): Promise<Repo[]> {
-    return (await this.stores.repos.read()).repos;
+    const [{ repos }, { needsPath }] = await Promise.all([this.stores.repos.read(), this.stores.cloud.read()]);
+    const missing = new Set(needsPath);
+    for (const r of repos) r.needsPath = !r.host && (missing.has(r.id) || r.needsPath === true);
+    return repos;
+  }
+
+  /** Sets or clears a repo's "needs its path here" (cloud.json), clearing a legacy flag in repos.json too. */
+  private async setNeedsPath(ids: { add?: string[]; remove?: string[] }): Promise<void> {
+    const add = ids.add ?? [];
+    const remove = new Set(ids.remove ?? []);
+    const { needsPath } = await this.stores.cloud.read();
+    const next = [...new Set([...needsPath.filter((id) => !remove.has(id)), ...add])];
+    if (next.length !== needsPath.length || next.some((id, i) => id !== needsPath[i])) {
+      await this.stores.cloud.update((c) => {
+        c.needsPath = next;
+      });
+    }
+    if (remove.size > 0 && (await this.stores.repos.read()).repos.some((r) => remove.has(r.id) && r.needsPath !== undefined)) {
+      await this.stores.repos.update((file) => {
+        for (const r of file.repos) if (remove.has(r.id)) delete r.needsPath;
+      });
+    }
+  }
+
+  /**
+   * `path-missing` only exists while signed in to cloud sync: signed out, a repo sync brought without
+   * a path here shows unreachable, like any repo whose folder can't be used.
+   */
+  private shown(availability: RepoAvailability): RepoAvailability {
+    return availability.state === "path-missing" && !this.cloudActive() ? { ...availability, state: "unreachable" } : availability;
   }
 
   async get(id: string): Promise<Repo> {
@@ -97,11 +136,14 @@ export class RepoService {
 
   toView(repo: Repo, hiddenAccounts: ReadonlySet<string> = new Set()): RepoView {
     const accountChain = hiddenAccounts.size > 0 ? repo.accountChain.filter((a) => !hiddenAccounts.has(a)) : repo.accountChain;
-    return { ...repo, accountChain, availability: this.availability.get(repo.id) ?? { state: "checking", message: null, checkedAt: null } };
+    const known = this.availability.get(repo.id);
+    const availability = known ? this.shown(known) : { state: "checking" as const, message: null, checkedAt: null };
+    return { ...repo, needsPath: repo.needsPath === true && this.cloudActive(), accountChain, availability };
   }
 
   availabilityOf(id: string): RepoAvailability | null {
-    return this.availability.get(id) ?? null;
+    const known = this.availability.get(id);
+    return known ? this.shown(known) : null;
   }
 
   /** Called whenever a repo's availability changes state (to wake the queue, update the path alert). */
@@ -117,9 +159,9 @@ export class RepoService {
       const before = this.availability.get(repo.id)?.state;
       let result: RepoAvailability;
       const at = () => formatLocalIso(this.now());
-      const problem = repo.host ? null : repo.needsPath ? `Not set on ${THIS_MACHINE} yet.` : localPathProblem(repo.path);
-      if (problem) {
-        result = { state: "path-missing", message: problem, checkedAt: at() };
+      // Only a repo cloud sync brought without a folder here is path-missing (see shown()).
+      if (!repo.host && repo.needsPath) {
+        result = { state: "path-missing", message: `Not set on ${THIS_MACHINE} yet.`, checkedAt: at() };
       } else {
         try {
           // Local checkouts: seeing their .git is enough, and costs no process every minute per repo.
@@ -128,18 +170,12 @@ export class RepoService {
           if (!quick) await runOn(repo.host, "git", ["rev-parse", "--git-dir"], repo.path, { timeoutMs: 20_000 });
           result = { state: "ok", message: null, checkedAt: at() };
         } catch (error) {
-          // A folder on this machine that is gone or no longer a git repo: set its path again.
-          if (!repo.host) {
-            const gone = !(await stat(repo.path).then((s) => s.isDirectory(), () => false));
-            result = { state: "path-missing", message: gone ? `Folder not found: ${repo.path}` : `Not a git repository: ${repo.path}`, checkedAt: at() };
-          } else {
-            result = { state: "unreachable", message: failureReason(error), checkedAt: at() };
-          }
+          result = { state: "unreachable", message: failureReason(error), checkedAt: at() };
         }
       }
       this.availability.set(repo.id, result);
       if (before !== result.state && before !== undefined) for (const listener of this.availabilityListeners) listener();
-      return result;
+      return this.shown(result);
     })().finally(() => this.checking.delete(repo.id));
     this.checking.set(repo.id, check);
     return check;
@@ -171,7 +207,6 @@ export class RepoService {
       name,
       host,
       path: top,
-      needsPath: false,
       defaultBranch: await this.detectDefaultBranch(host, top),
       // Pre-fill with the accounts that run on the same machine as the repo.
       accountChain: (await this.stores.accounts.read()).accounts.filter((a) => (a.host ?? null) === host).map((a) => a.id),
@@ -184,6 +219,7 @@ export class RepoService {
       createdAt: stamp,
       updatedAt: stamp,
     };
+    await this.setNeedsPath({ remove: [id] }); // a deleted repo's id left in cloud.json (none, normally)
     await this.stores.repos.update((file) => {
       file.repos.push(repo);
     });
@@ -339,9 +375,10 @@ export class RepoService {
       saved = file.repos.find((r) => r.id === id);
       if (!saved) throw notFound(`No repo "${id}".`);
       saved.path = top;
-      saved.needsPath = false;
       saved.updatedAt = formatLocalIso(this.now());
     });
+    await this.setNeedsPath({ remove: [id] });
+    (saved as Repo).needsPath = false;
     const before = this.availability.get(id)?.state;
     this.availability.set(id, { state: "ok", message: null, checkedAt: formatLocalIso(this.now()) });
     if (before !== "ok") for (const listener of this.availabilityListeners) listener();
@@ -357,16 +394,20 @@ export class RepoService {
   async applySynced(incoming: SyncedRepoFields, path: string | null, hint: string | null): Promise<void> {
     const stamp = formatLocalIso(this.now());
     let changedPath = false;
+    // A path for this machine that can't be one here (a Windows path on a Mac…) counts as none.
+    const mine = path && !localPathProblem(path) ? path : null;
+    const wasMissing = (await this.list()).find((r) => r.id === incoming.id)?.needsPath === true;
+    let needsPath = wasMissing;
     await this.stores.repos.update((file) => {
       let repo = file.repos.find((r) => r.id === incoming.id);
       if (!repo) {
-        const usable = incoming.host ? incoming.path : path;
+        const usable = incoming.host ? incoming.path : mine;
+        needsPath = !usable;
         repo = {
           id: incoming.id,
           name: incoming.name,
           host: incoming.host,
           path: usable || hint || incoming.path || incoming.id,
-          needsPath: !usable,
           defaultBranch: incoming.defaultBranch,
           accountChain: [],
           committerId: null,
@@ -381,12 +422,13 @@ export class RepoService {
         file.repos.push(repo);
         changedPath = true;
       } else {
-        const next = incoming.host ? incoming.path : path;
-        if (next && (next !== repo.path || repo.needsPath)) {
+        const next = incoming.host ? incoming.path : mine;
+        if (next && (next !== repo.path || wasMissing)) {
           repo.path = next;
-          repo.needsPath = false;
+          needsPath = false;
           changedPath = true;
         }
+        if (incoming.host) needsPath = false;
       }
       repo.name = incoming.name || repo.name;
       repo.host = incoming.host;
@@ -402,6 +444,9 @@ export class RepoService {
       repo.githubIssues = next;
       repo.updatedAt = stamp;
     });
+    if (needsPath !== wasMissing || needsPath) {
+      await this.setNeedsPath(needsPath ? { add: [incoming.id] } : { remove: [incoming.id] });
+    }
     await this.stores.knowledge(incoming.id).load(); // its prompts file exists, blank until they arrive
     if (changedPath) {
       this.availability.delete(incoming.id);
@@ -474,6 +519,7 @@ export class RepoService {
       file.repos = file.repos.filter((r) => r.id !== id);
     });
     this.availability.delete(id);
+    await this.setNeedsPath({ remove: [id] });
     await rm(join(this.stores.paths.knowledgeDir, `${id}.json`), { force: true });
   }
 

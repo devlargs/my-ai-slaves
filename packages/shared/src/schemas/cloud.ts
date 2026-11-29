@@ -42,6 +42,14 @@ export const CloudFile = z.object({
   synced: z.record(z.string(), CloudSyncedDoc).default({}),
   /** Documents changed here and not uploaded yet, with when they were changed (newest wins). */
   dirty: z.record(z.string(), Timestamp).default({}),
+  /**
+   * Repos cloud sync brought here without a folder on this machine (their `path` in repos.json is
+   * another machine's, only a hint). Kept here, not in repos.json, so that file keeps the shape older
+   * releases read and rewrite.
+   */
+  needsPath: z.array(z.string()).default([]),
+  /** Accounts that can't log in on this machine (a second Cursor account), with why. Same reason. */
+  blockedAccounts: z.record(z.string(), z.string().max(500)).default({}),
 });
 export type CloudFile = z.infer<typeof CloudFile>;
 

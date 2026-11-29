@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "basePrompt": "Be careful with migrations.",
+  "maxParallelTasks": 3,
+  "limitCooldownMinutes": 60,
+  "committers": [
+    {
+      "id": "work",
+      "name": "Pre Sync",
+      "email": "pre-sync@example.com",
+      "label": null
+    }
+  ],
+  "defaultCommitterId": "work",
+  "commitAvatars": false,
+  "githubIssuePolling": false,
+  "githubIssuePollMinutes": 2,
+  "providers": {
+    "claude-code": {
+      "binary": "claude",
+      "model": null,
+      "permissionMode": "auto"
+    },
+    "cursor-agent": {
+      "binary": "agent",
+      "model": null,
+      "permissionMode": "auto-review",
+      "limitPatterns": []
+    }
+  },
+  "updatedAt": "2026-11-20T09:00:00+08:00"
+}

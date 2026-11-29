@@ -71,10 +71,11 @@ export const Repo = z.object({
   /** Absolute path to the repo on that machine. */
   path: z.string().min(1),
   /**
-   * Cloud sync brought this repo here without a folder on this machine (`path` is then another
-   * machine's, only as a hint). Its tasks wait until "Set the path on this Mac/PC". Never synced.
+   * Legacy, read only: v0.1.61 kept "cloud sync brought this repo without a folder here" in this file.
+   * It now lives in `cloud.json` (`needsPath`), so repos.json keeps its pre-sync shape; no default, so
+   * nothing adds it to a file. RepoService.list() fills it in from both.
    */
-  needsPath: z.boolean().default(false),
+  needsPath: z.boolean().optional(),
   defaultBranch: z.string().min(1),
   /** Ordered account ids; first available one runs the task. */
   accountChain: z.array(z.string()).default([]),

@@ -321,6 +321,9 @@ class WsClient {
     this.persistent.set("queue", { type: "subscribe", topic: "queue" });
     this.persistent.set("accounts", { type: "subscribe", topic: "accounts" });
     this.persistent.set("cloud", { type: "subscribe", topic: "cloud" });
+    // The server only retries cloud sync after an error while a window is the active one.
+    this.persistent.set("window", { type: "window", active: isWindowActive() });
+    onWindowActive((active) => this.persist("window", { type: "window", active }));
     this.connect();
   }
 

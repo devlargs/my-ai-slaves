@@ -26,6 +26,8 @@ interface Client {
   rawTasks: Set<string>;
   /** Repos whose Scripts panel this client is showing. */
   scriptRepos: Set<string>;
+  /** Whether its window is the active one (it says so; false until it does). */
+  active: boolean;
 }
 
 export interface HubSources {
@@ -42,6 +44,20 @@ export interface HubSources {
 export class WsHub implements Broadcaster, ScriptListener {
   private readonly clients = new Set<Client>();
   private sources: HubSources | null = null;
+  private readonly windowListeners: ((active: boolean) => void)[] = [];
+  private anyActive = false;
+
+  /** Called when "some window of the app is the active one" changes. */
+  onWindowActive(listener: (active: boolean) => void): void {
+    this.windowListeners.push(listener);
+  }
+
+  private updateActive(): void {
+    const active = [...this.clients].some((c) => c.active);
+    if (active === this.anyActive) return;
+    this.anyActive = active;
+    for (const listener of this.windowListeners) listener(active);
+  }
 
   setSources(sources: HubSources): void {
     this.sources = sources;
@@ -62,7 +78,7 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
 
   handle(socket: WebSocket): void {
-    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set() };
+    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), active: false };
     this.clients.add(client);
     socket.on("message", (data) => {
       let msg: ClientMessage;
@@ -73,10 +89,18 @@ export class WsHub implements Broadcaster, ScriptListener {
       }
       void this.onMessage(client, msg).catch((error) => console.error(`[ws] ${(error as Error).message}`));
     });
-    socket.on("close", () => this.clients.delete(client));
+    socket.on("close", () => {
+      this.clients.delete(client);
+      this.updateActive();
+    });
   }
 
   private async onMessage(client: Client, msg: ClientMessage): Promise<void> {
+    if (msg.type === "window") {
+      client.active = msg.active === true;
+      this.updateActive();
+      return;
+    }
     const sources = this.sources;
     if (!sources) return;
     if (msg.type === "unsubscribe" && msg.topic === "repo-scripts") {

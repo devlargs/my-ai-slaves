@@ -19,7 +19,12 @@ export type ClientMessage =
   | { type: "unsubscribe"; topic: "task-raw"; taskId: string }
   /** The script runs of a repo (output included), only while its Scripts panel is open. */
   | { type: "subscribe"; topic: "repo-scripts"; repoId: string }
-  | { type: "unsubscribe"; topic: "repo-scripts"; repoId: string };
+  | { type: "unsubscribe"; topic: "repo-scripts"; repoId: string }
+  /**
+   * Whether this tab's window is the active one (visible and focused), sent on connect and on every
+   * change. Cloud sync only retries after an error while some window is.
+   */
+  | { type: "window"; active: boolean };
 
 export type ServerMessage =
   | { type: "queue.updated"; tasks: TaskView[] }

@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { type DataFileRecovery, formatLocalIso } from "@my-ai-slaves/shared";
 import type { z } from "zod";
 import {
@@ -15,8 +15,9 @@ import { enqueueFileJob } from "./write-queue";
 /**
  * What `load()` found: an existing file, nothing (created fresh), a file with some invalid list items
  * (backed up, those items dropped, the rest kept), or a file that couldn't be saved at all (backed up, fresh).
+ * `absent`: an `optional` store's file isn't there (nothing was written).
  */
-export type LoadOutcome = "loaded" | "created" | "salvaged" | "recovered";
+export type LoadOutcome = "loaded" | "created" | "absent" | "salvaged" | "recovered";
 
 /**
  * Written as `schemaVersion` at the top of every data file. Bump it when a release changes a file in a
@@ -51,6 +52,12 @@ export interface JsonStoreOptions<T> {
   onRecovery?: (recovery: DataFileRecovery) => void;
   /** Called after every `update()` saved the file (cloud sync uploads changes from here). */
   onUpdate?: () => void;
+  /**
+   * A file that only exists once something was saved to it (cloud sync's files): missing = the
+   * defaults, in memory only. Nothing is created on load, a corrupt one is backed up without writing a
+   * fresh copy, and `remove()` deletes it for good.
+   */
+  optional?: boolean;
 }
 
 type ParseResult<T> =
@@ -75,6 +82,7 @@ export class JsonStore<T> {
   private readonly now: () => Date;
   private readonly onRecovery: (recovery: DataFileRecovery) => void;
   private readonly onUpdate: () => void;
+  private readonly optional: boolean;
   private value: T | null = null;
   /** mtime+size of the file as of our last read/write; a mismatch means someone edited it. */
   private diskStamp: string | null = null;
@@ -87,6 +95,7 @@ export class JsonStore<T> {
     this.now = options.now ?? (() => new Date());
     this.onRecovery = options.onRecovery ?? (() => {});
     this.onUpdate = options.onUpdate ?? (() => {});
+    this.optional = options.optional ?? false;
   }
 
   /**
@@ -123,6 +132,20 @@ export class JsonStore<T> {
     });
   }
 
+  /** `optional` stores only: deletes the file; reads give the defaults again until the next update(). */
+  remove(): Promise<void> {
+    return enqueueFileJob(this.file, async () => {
+      await rm(this.file, { force: true });
+      this.forgetDisk();
+    });
+  }
+
+  /** Defaults in memory, no file (an `optional` store that is missing, or was removed). */
+  private forgetDisk(): void {
+    this.value = this.schema.parse(this.defaults());
+    this.diskStamp = null;
+  }
+
   private async loadFromDisk(): Promise<LoadOutcome> {
     await removeStaleTmp(this.file);
     let raw: string;
@@ -130,6 +153,10 @@ export class JsonStore<T> {
       raw = await readFile(this.file, "utf8");
     } catch (error) {
       if (!isNotFound(error)) throw error;
+      if (this.optional) {
+        this.forgetDisk();
+        return "absent";
+      }
       await this.writeNow(this.schema.parse(this.defaults()));
       return "created";
     }
@@ -141,7 +168,8 @@ export class JsonStore<T> {
       this.logger.warn(
         `${this.file} was unreadable (${parsed.reason}). Backed it up to ${backup} and started fresh.`,
       );
-      await this.writeNow(this.schema.parse(this.defaults()));
+      if (this.optional) this.forgetDisk();
+      else await this.writeNow(this.schema.parse(this.defaults()));
       this.report({ outcome: "recovered", backup, reason: parsed.reason, dropped: [] });
       return "recovered";
     }
@@ -177,6 +205,7 @@ export class JsonStore<T> {
     if (stamp === this.diskStamp) return;
 
     if (stamp === null) {
+      if (this.optional) return this.forgetDisk(); // deleted by hand: as if never saved
       this.logger.warn(`${this.file} was deleted while the server was running. Restored the last known version.`);
       await this.writeNow(this.value);
       return;

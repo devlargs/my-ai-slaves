@@ -49,7 +49,8 @@ export interface CloudStore {
   close(): Promise<void>;
 }
 
-export type CloudStoreFactory = (config: FirebaseConfig, session: SessionStorage) => CloudStore;
+/** Makes a store. The real one loads the Firebase SDK on first call (a dynamic import), never at startup. */
+export type CloudStoreFactory = (config: FirebaseConfig, session: SessionStorage) => CloudStore | Promise<CloudStore>;
 
 /** A sign-in or Firestore failure the page can show as is. */
 export class CloudError extends Error {

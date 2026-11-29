@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "repos": [
+    {
+      "id": "app",
+      "name": "My App",
+      "host": null,
+      "path": "/pre-sync/folder/that/is/gone/app",
+      "defaultBranch": "main",
+      "accountChain": [
+        "work"
+      ],
+      "committerId": "work",
+      "committerName": null,
+      "committerEmail": null,
+      "labels": [
+        "company",
+        "web"
+      ],
+      "hidden": false,
+      "githubIssues": {
+        "mode": "off",
+        "label": null,
+        "template": "#{number} {title}\n\n{body}\n\n{url}\n\nWhen you commit this, end the commit message with \"fixes #{number}\".\n\nIf this issue is already fixed in the code and you're 90–100% confident, just comment on the issue and close it.",
+        "closeOnFinish": false,
+        "since": null
+      },
+      "createdAt": "2026-11-20T09:00:00+08:00",
+      "updatedAt": "2026-11-20T09:00:00+08:00"
+    }
+  ],
+  "labelColors": {
+    "company": "blue"
+  }
+}
