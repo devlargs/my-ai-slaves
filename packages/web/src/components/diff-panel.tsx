@@ -101,7 +101,6 @@ export function DiffPanel({ task, onDone }: { task: TaskView; onDone: () => void
   }, [data?.patch]);
   const stats = useMemo(() => new Map((files ?? []).map((f) => [fileKey(f), fileStats(f)])), [files]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const visible = files?.filter((f) => !selected || filePath(f) === selected) ?? [];
 
@@ -124,33 +123,7 @@ export function DiffPanel({ task, onDone }: { task: TaskView; onDone: () => void
         <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading}>
           <RefreshCwIcon className={cn(loading && "animate-spin")} /> Refresh
         </Button>
-        <Button
-          size="sm"
-          variant="signal"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            const ok = await attempt(api.finishTask(task.id));
-            setBusy(false);
-            if (ok) onDone();
-          }}
-        >
-          <CheckCheckIcon /> Mark as finished
-        </Button>
-        <ConfirmButton
-          size="sm"
-          variant="ghost"
-          className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
-          title="Discard this task?"
-          description="Removes it from the queue. Nothing in the repo is touched: its changes stay where the agent left them."
-          confirmLabel="Discard"
-          disabled={busy}
-          onConfirm={async () => {
-            if (await attempt(api.discardTask(task.id))) onDone();
-          }}
-        >
-          <Trash2Icon /> Discard
-        </ConfirmButton>
+        <ReviewActions task={task} onDone={onDone} />
       </div>
 
       {loading && !data ? (
@@ -205,5 +178,41 @@ export function DiffPanel({ task, onDone }: { task: TaskView; onDone: () => void
         </div>
       )}
     </div>
+  );
+}
+
+/** Mark as finished + Discard: in the Diff tab, or on their own for Ask/Plan tasks (they change nothing, so no diff). */
+export function ReviewActions({ task, onDone }: { task: TaskView; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+    <Button
+      size="sm"
+      variant="signal"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        const ok = await attempt(api.finishTask(task.id));
+        setBusy(false);
+        if (ok) onDone();
+      }}
+    >
+      <CheckCheckIcon /> Mark as finished
+    </Button>
+    <ConfirmButton
+      size="sm"
+      variant="ghost"
+      className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
+      title="Discard this task?"
+      description="Removes it from the queue. Nothing in the repo is touched: its changes stay where the agent left them."
+      confirmLabel="Discard"
+      disabled={busy}
+      onConfirm={async () => {
+        if (await attempt(api.discardTask(task.id))) onDone();
+      }}
+    >
+      <Trash2Icon /> Discard
+    </ConfirmButton>
+    </>
   );
 }

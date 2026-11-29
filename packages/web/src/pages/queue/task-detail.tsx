@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityTimeline } from "@/components/activity-timeline";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { AttachButton, AttachmentList, AttachmentTray, DropZone, useAttachments } from "@/components/attachments";
-import { DiffPanel } from "@/components/diff-panel";
+import { DiffPanel, ReviewActions } from "@/components/diff-panel";
 import { GitGraphDialog } from "@/components/git-graph";
 import { LiveOutput } from "@/components/live-output";
 import {
@@ -39,13 +39,19 @@ import { MessageInput } from "./message-input";
 export function TaskDetail({ task }: { task: TaskView }) {
   const repoName = useRepoName();
   useTaskSubscription(task.id);
-  const reviewable = Boolean(task.checkout || task.branch) && (task.status === "needs-review" || task.status === "interrupted");
-  const [tab, setTab] = useState(task.status === "needs-review" ? "diff" : "live");
+  const awaitingReview = task.status === "needs-review" || task.status === "interrupted";
+  // Ask and Plan runs are read-only: whatever changed in the checkout meanwhile isn't theirs, so no Diff tab.
+  const readOnly = task.mode === "ask" || task.mode === "plan";
+  const reviewable = Boolean(task.checkout || task.branch) && awaitingReview && !readOnly;
+  // A finished run stays on Live; the Diff tab is there when you want it.
+  const [tab, setTab] = useState("live");
 
   useEffect(() => {
-    if (task.status === "needs-review") setTab("diff");
     if (task.status === "running") setTab("live");
   }, [task.status]);
+  useEffect(() => {
+    if (readOnly && tab === "diff") setTab("live");
+  }, [readOnly, tab]);
 
   return (
     // Narrow windows: the pane scrolls as one page (the queue page's wrapper), so the title block can
@@ -83,9 +89,11 @@ export function TaskDetail({ task }: { task: TaskView }) {
             <TabsTrigger value="live">
               <ActivityIcon /> Live
             </TabsTrigger>
-            <TabsTrigger value="diff" disabled={!reviewable}>
-              <FileDiffIcon /> Diff
-            </TabsTrigger>
+            {!readOnly && (
+              <TabsTrigger value="diff" disabled={!reviewable}>
+                <FileDiffIcon /> Diff
+              </TabsTrigger>
+            )}
             <TabsTrigger value="history">
               <HistoryIcon /> History
             </TabsTrigger>
@@ -97,14 +105,21 @@ export function TaskDetail({ task }: { task: TaskView }) {
           <TabsTrigger value="live">
             <ActivityIcon /> Live
           </TabsTrigger>
-          <TabsTrigger value="diff" disabled={!reviewable}>
-            <FileDiffIcon /> Diff
-          </TabsTrigger>
+          {!readOnly && (
+            <TabsTrigger value="diff" disabled={!reviewable}>
+              <FileDiffIcon /> Diff
+            </TabsTrigger>
+          )}
           <TabsTrigger value="history">
             <HistoryIcon /> History
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="live" className="flex min-h-0 flex-col">
+        <TabsContent value="live" className="flex min-h-0 flex-col gap-3">
+          {readOnly && awaitingReview && (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <ReviewActions task={task} onDone={() => setTab("history")} />
+            </div>
+          )}
           <LiveOutput taskId={task.id} />
         </TabsContent>
         <TabsContent value="diff" className="flex min-h-0 flex-col">
