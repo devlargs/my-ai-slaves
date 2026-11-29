@@ -101,6 +101,7 @@ describe("JsonStore", () => {
       "accountOverride",
       "model",
       "effort",
+      "mode",
       "currentAccount",
       "checkout",
       "branch",

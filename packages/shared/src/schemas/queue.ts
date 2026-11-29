@@ -9,6 +9,14 @@ export const TaskModel = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:@/[\]=,-]{0,
 export const TASK_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const TaskEffort = z.enum(TASK_EFFORTS);
 export type TaskEffort = z.infer<typeof TaskEffort>;
+/**
+ * How a task's runs may act: `ask` answers without changing anything (read-only, like the Ask page),
+ * `plan` researches and proposes a plan without editing (Claude `--permission-mode plan`, Cursor `--mode plan`),
+ * `auto` works with the provider's Settings permission mode (the default).
+ */
+export const TASK_MODES = ["ask", "plan", "auto"] as const;
+export const TaskMode = z.enum(TASK_MODES);
+export type TaskMode = z.infer<typeof TaskMode>;
 /** Claude Code's model aliases (each means the latest model of that name). */
 export const CLAUDE_MODEL_ALIASES = ["fable", "opus", "sonnet", "haiku"] as const;
 
@@ -95,6 +103,8 @@ export const Task = z.object({
   model: TaskModel.nullable().default(null),
   /** Effort picked for this task (Claude Code's `--effort`). null = the CLI's own. */
   effort: TaskEffort.nullable().default(null),
+  /** Ask / Plan / Auto for every run of this task (replies too). */
+  mode: TaskMode.default("auto"),
   currentAccount: z.string().nullable().default(null),
   /** Where the checkout was when the task's first run started. */
   checkout: TaskCheckout.nullable().default(null),

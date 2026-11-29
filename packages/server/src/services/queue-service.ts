@@ -424,6 +424,7 @@ export class QueueService {
         accountOverride: override,
         model: req.model ?? null,
         effort: req.effort ?? null,
+        mode: req.mode ?? "auto",
         currentAccount: null,
         checkout: null,
         branch: null,
@@ -459,7 +460,7 @@ export class QueueService {
       account: override,
       event: "queued",
       detail: `Queued: ${created.title}`,
-      data: { title: created.title, message, accountOverride: override, model: created.model, effort: created.effort, attachments, promptIds, repoPromptIds, extraRepos },
+      data: { title: created.title, message, accountOverride: override, model: created.model, effort: created.effort, mode: created.mode, attachments, promptIds, repoPromptIds, extraRepos },
     });
     await this.publish();
     void this.tick();
@@ -945,6 +946,8 @@ export class QueueService {
           gitIdentity: identityOf(repo, settings),
           model: task.model,
           effort: task.effort,
+          readOnly: task.mode === "ask",
+          plan: task.mode === "plan",
         },
         settings,
       );

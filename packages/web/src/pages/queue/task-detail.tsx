@@ -67,6 +67,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
           {task.accountOverride && <Meta label="override" value={task.accountOverride} />}
           {task.model && <Meta label="model" value={task.model} />}
           {task.effort && <Meta label="effort" value={task.effort} />}
+          {task.mode !== "auto" && <Meta label="mode" value={task.mode} />}
           {task.checkout && <Meta label="started on" value={`${task.checkout.ref}@${task.checkout.commit.slice(0, 7)}`} />}
           {!task.checkout && task.branch && <Meta label="old branch" value={task.branch.name} />}
           <Meta label="id" value={task.id} />

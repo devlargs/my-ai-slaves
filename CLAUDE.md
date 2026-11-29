@@ -139,6 +139,9 @@ desktop app also uses 3005 and refuses to start if it's taken).
 - **Model and effort per task:** the composer's Model and Effort pickers (beside the account picker) are stored on
   the task (`model`, `effort`) and sent to Claude Code as `--model` / `--effort` on every run of it (replies too);
   no pick = the Settings model and the CLI's own effort. Cursor ignores both and keeps its Settings model.
+- **Mode per task:** the composer's Mode picker (Ask / Plan / Auto, default Auto, not remembered) is stored on the
+  task (`mode`) and applies to every run of it: Ask = read-only like the Ask page (`RunInput.readOnly`), Plan =
+  `RunInput.plan` (Claude `--permission-mode plan`, Cursor `--mode plan`), Auto = the provider's Settings permission mode.
 - **Cross-repo tasks:** a task can tick several repos (`extraRepos`, same machine as the main `repo`).
   The CLI runs in the main repo and gets the others via `--add-dir` + the "Other repositories:" list.
   Their ticked repo prompts (sent after the main repo's) say how to handle changes in them. A repo is in

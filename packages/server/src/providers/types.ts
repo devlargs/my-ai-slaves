@@ -60,6 +60,11 @@ export interface RunInput extends AccountContext {
    * its edit tools; Cursor: `--mode ask`), whatever the provider's permission setting.
    */
   readOnly?: boolean;
+  /**
+   * Plan mode (a task's "Plan"): the CLI researches and proposes a plan without editing (Claude
+   * `--permission-mode plan`, Cursor `--mode plan`). readOnly wins when both are set.
+   */
+  plan?: boolean;
   /** The task's own model, instead of the Settings one (Claude Code only). */
   model?: string | null;
   /** The task's effort level (Claude Code's `--effort`). */

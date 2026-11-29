@@ -326,6 +326,7 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
         accountOverride: null,
         model: null,
         effort: null,
+        mode: "auto",
         currentAccount: null,
         branch: null,
         session: null,
@@ -408,6 +409,40 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     const plainArgs = (await received()).at(-1)!.args;
     expect(plainArgs).not.toContain("--model");
     expect(plainArgs).not.toContain("--effort");
+  });
+
+  it("a task's mode sets the CLI's mode: Auto keeps Settings, Plan plans, Ask is read-only (Claude and Cursor)", async () => {
+    const { queue, repo, received } = await setup(["work_1-claude"]);
+    const modeOf = (args: string[]) => args[args.indexOf("--permission-mode") + 1];
+    for (const [mode, expected] of [
+      ["auto", "settings"],
+      ["plan", "plan"],
+      ["ask", "plan"],
+    ] as const) {
+      const t = await queue.create({ repo: repo.id, message: `in ${mode}`, mode });
+      expect(t.mode).toBe(mode);
+      await waitFor(taskWith(queue, t.id, "needs-review"));
+      const args = (await received()).at(-1)!.args;
+      if (mode === "auto") expect(modeOf(args)).not.toBe("plan");
+      else expect(modeOf(args)).toBe(expected);
+      expect(args.includes("Edit")).toBe(mode === "ask");
+      await queue.markFinished(t.id);
+    }
+    expect((await queue.create({ repo: repo.id, message: "default", draft: true })).mode).toBe("auto");
+
+    const cursor = await setup(["work_2-cursor"]);
+    for (const [mode, flag] of [
+      ["plan", "plan"],
+      ["ask", "ask"],
+    ] as const) {
+      const t = await cursor.queue.create({ repo: cursor.repo.id, message: `in ${mode}`, mode });
+      await waitFor(taskWith(cursor.queue, t.id, "needs-review"));
+      const args = (await cursor.received()).at(-1)!.args;
+      expect(args[args.indexOf("--mode") + 1]).toBe(flag);
+      expect(args).not.toContain("--force");
+      await cursor.queue.markFinished(t.id);
+    }
+    expect(CreateTaskRequest.safeParse({ repo: "r", message: "x", mode: "yolo" }).success).toBe(false);
   });
 
   it("refuses a model that could be read as a flag", () => {
@@ -896,6 +931,7 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
         accountOverride: null,
         model: null,
         effort: null,
+        mode: "auto",
         currentAccount: "work_1-claude",
         branch: null,
         worktree: { path: wtPath, branch: "ai/task_0042_old", baseBranch: "main", baseCommit: base },

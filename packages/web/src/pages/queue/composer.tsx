@@ -1,4 +1,4 @@
-import { CLAUDE_MODEL_ALIASES, type PromptPreviewResponse, type RepoView, TASK_EFFORTS, type TaskEffort, type TaskView } from "@my-ai-slaves/shared";
+import { CLAUDE_MODEL_ALIASES, type PromptPreviewResponse, type RepoView, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import { AlertTriangleIcon, CheckIcon, FilePenLineIcon, SaveIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AttachButton, AttachmentTray, DropZone, useAttachments } from "@/components/attachments";
@@ -38,6 +38,12 @@ import { MessageInput } from "./message-input";
 
 const EFFORT_LABELS: Record<TaskEffort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const MODE_OPTIONS: { value: TaskMode; label: string }[] = [
+  { value: "ask", label: "Ask" },
+  { value: "plan", label: "Plan" },
+  { value: "auto", label: "Auto" },
+];
+
 const storedEffort = () => {
   const saved = storageGet(EFFORT_KEY);
   return TASK_EFFORTS.some((e) => e === saved) ? (saved as TaskEffort) : DEFAULT_PICK;
@@ -68,6 +74,8 @@ export function Composer({
   // Claude Code's --model / --effort for this task; the pick is remembered for the next one.
   const [model, setModel] = useState<string>(() => storageGet(MODEL_KEY) || DEFAULT_PICK);
   const [effort, setEffort] = useState<string>(storedEffort);
+  // Ask (read-only) / Plan (no edits) / Auto. Not remembered: every new task starts on Auto.
+  const [mode, setMode] = useState<TaskMode>("auto");
   const pickModel = (value: string) => {
     setModel(value);
     if (value === DEFAULT_PICK) storageRemove(MODEL_KEY);
@@ -147,6 +155,7 @@ export function Composer({
     setAccount(t.accountOverride && accounts.some((a) => a.id === t.accountOverride) ? t.accountOverride : CHAIN);
     setModel(t.model ?? DEFAULT_PICK);
     setEffort(t.effort ?? DEFAULT_PICK);
+    setMode(t.mode);
     setMessage(t.message);
     files.reset(t.attachments);
     bound.setIds(t.promptIds);
@@ -168,6 +177,7 @@ export function Composer({
         accountOverride: account === CHAIN ? null : account,
         model: cursorOnly || model === DEFAULT_PICK ? null : model,
         effort: cursorOnly || effort === DEFAULT_PICK ? null : (effort as TaskEffort),
+        mode,
         attachmentIds: files.ids,
         promptIds: bound.ids,
         repoPromptIds: repoSets.tickedFor(repo),
@@ -184,6 +194,7 @@ export function Composer({
       files.clear();
       bound.setIds([]);
       repoSets.resetToDefaults();
+      setMode("auto");
     }
   };
 
@@ -242,6 +253,18 @@ export function Composer({
                   { value: DEFAULT_PICK, label: "Default effort" },
                   ...TASK_EFFORTS.map((e) => ({ value: e as string, label: EFFORT_LABELS[e] })),
                 ]}
+              />
+            </span>
+            <span
+              className="flex max-w-full min-w-0"
+              title="Ask: answers without changing anything. Plan: researches and proposes a plan, no edits. Auto: works with the permission mode from Settings."
+            >
+              <Select
+                aria-label="Mode"
+                value={mode}
+                onValueChange={(v) => setMode(v as TaskMode)}
+                className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
+                options={MODE_OPTIONS}
               />
             </span>
           </div>

@@ -34,6 +34,10 @@ async function findTranscript(configDir: string, sessionId: string): Promise<str
   return null;
 }
 
+/** Ask and Plan runs use Claude's plan mode; Auto runs the Settings permission mode. */
+const permissionModeOf = (input: Pick<RunInput, "readOnly" | "plan">, settingsMode: string): string =>
+  input.readOnly || input.plan ? "plan" : settingsMode;
+
 /**
  * Claude Code headless mode (`claude -p`), verified against the official docs (v2.1.327):
  * stream-json needs --verbose; prompt goes in on stdin; CLAUDE_CONFIG_DIR isolates the login.
@@ -42,7 +46,7 @@ async function findTranscript(configDir: string, sessionId: string): Promise<str
 export class ClaudeCodeAdapter implements ProviderAdapter {
   readonly provider = "claude-code" as const;
 
-  buildArgs(input: Pick<RunInput, "resume" | "addDirs" | "readOnly" | "model" | "effort">, settings: SettingsFile, resumeTarget: string | null): string[] {
+  buildArgs(input: Pick<RunInput, "resume" | "addDirs" | "readOnly" | "plan" | "model" | "effort">, settings: SettingsFile, resumeTarget: string | null): string[] {
     const s = settings.providers["claude-code"];
     const args = [
       "-p",
@@ -51,8 +55,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       "--verbose",
       "--include-partial-messages",
       "--permission-mode",
-      // Ask mode: plan mode researches without editing (documented: "does not edit your source").
-      input.readOnly ? "plan" : s.permissionMode,
+      // Ask and Plan: plan mode researches without editing (documented: "does not edit your source").
+      permissionModeOf(input, s.permissionMode),
       "--permission-prompts",
       "none",
       // autoContinueAtUsageLimit: default true would wait out a limit instead of falling back to the next account.
@@ -76,7 +80,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
 
   run(input: RunInput, settings: SettingsFile): RunHandle {
     const s = settings.providers["claude-code"];
-    const parser = new ClaudeStreamParser(input.readOnly ? "plan" : s.permissionMode);
+    const parser = new ClaudeStreamParser(permissionModeOf(input, s.permissionMode));
 
     // Resuming a session from another local Claude account needs the transcript's absolute path.
     const from = input.resume?.fromConfigDir ?? null;
