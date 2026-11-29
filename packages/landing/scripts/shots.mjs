@@ -407,10 +407,7 @@ await queueAndWait("mobile-app", "Fix the crash on Android when the cart is empt
 await queueAndWait("storefront", "Write Playwright tests for the checkout flow: address, payment and the confirmation page.", null);
 await queueAndWait("payments-api", "Add rate limiting to the public endpoints (100 req/min per key).", null);
 await api("/api/tasks", { repo: "storefront", message: "Redesign the product page gallery: swipe on mobile, thumbnails on desktop.", draft: true });
-await api("/api/ask", { message: "Where is the session refresh handled, and what happens to requests that fail while it runs?", repo: "storefront" }).catch((e) =>
-  console.warn(`ask: ${e.message}`),
-);
-await sleep(4000); // let the long run stream a few steps and the Ask chat answer
+await sleep(4000); // let the long run stream a few steps
 
 // ── chrome ─────────────────────────────────────────────────────────────────
 const browser = await openBrowser({ profileDir: join(work, "chrome"), debugPort: DEBUG_PORT });
@@ -469,10 +466,6 @@ for (const theme of ["light", "dark"]) {
   await go("history");
   await click("Crash report breadcrumbs");
   await shot(`history-${theme}`);
-
-  await go("ask");
-  await click("Where is the session refresh");
-  await shot(`ask-${theme}`);
 
   await go("prompts");
   await shot(`prompts-${theme}`);

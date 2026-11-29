@@ -23,7 +23,7 @@ const NO_RAW: LiveState["raw"] = [];
 const ITEM_WINDOW = 150;
 const RAW_WINDOW = 1000;
 
-/** What your messages are labelled in the output (a task's first message and replies, or a chat's questions). */
+/** What your messages are labelled in the output (a task's first message and replies). */
 export interface UserLabels {
   first: string;
   reply: string;

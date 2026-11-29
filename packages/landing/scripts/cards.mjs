@@ -19,7 +19,7 @@ const PORT = Number(process.env.CARDS_PORT) || 5186;
 mkdirSync(OUT, { recursive: true });
 
 // Kept in step with CARDS in src/cards.tsx.
-const SCREEN_IDS = ["queue-running", "queue-review", "queue-fallback", "repos-graph", "ask", "stats", "history"];
+const SCREEN_IDS = ["queue-running", "queue-review", "queue-fallback", "repos-graph", "stats", "history"];
 const CARDS = {
   og: [1200, 630],
   fallback: [1080, 1080],

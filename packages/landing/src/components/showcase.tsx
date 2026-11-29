@@ -6,7 +6,6 @@ import {
   GitGraphIcon,
   HistoryIcon,
   type LucideIcon,
-  MessageCircleQuestionIcon,
   RadioIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -45,14 +44,6 @@ export const SCREENS: { id: string; tab: string; icon: LucideIcon; title: string
     title: "A commit graph for every repo",
     body: "Branches, merges, stashes and work in progress, with the git actions you reach for daily: pull, push, branch, stash, cherry-pick, rebase.",
     points: ["Undo and redo from the reflog", "Stage and commit from the WIP panel", "Only changes the repo when you click"],
-  },
-  {
-    id: "ask",
-    tab: "Ask",
-    icon: MessageCircleQuestionIcon,
-    title: "Ask questions without touching code",
-    body: "Ask mode runs read-only, right away, outside the queue. Perfect for “where is this handled?” and “why does this break?”.",
-    points: ["Only your message is sent", "Claude plan mode, Cursor ask mode", "Follow-ups continue the session"],
   },
   {
     id: "stats",

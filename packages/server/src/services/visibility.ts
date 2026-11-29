@@ -1,9 +1,9 @@
-import type { AskChat, HistoryItem, Task, UsageRecord, Visibility } from "@my-ai-slaves/shared";
+import type { HistoryItem, Task, UsageRecord, Visibility } from "@my-ai-slaves/shared";
 import type { DataStores } from "../storage/data-stores";
 
 /**
  * What Settings → Security hides. A hidden repo or subscription is left out of everything the app
- * shows (lists, pickers, tasks, chats, history, usage); only the Security pane lists them.
+ * shows (lists, pickers, tasks, history, usage); only the Security pane lists them.
  * Hidden subscriptions are also skipped by every account chain, and a hidden repo's queued tasks wait.
  * Nothing is logged out or deleted.
  */
@@ -45,12 +45,6 @@ export function shownTask<T extends Pick<Task, "currentAccount" | "accountOverri
     accountOverride: gone(task.accountOverride) ? null : task.accountOverride,
     session: task.session && gone(task.session.account) ? { ...task.session, account: "" } : task.session,
   };
-}
-
-/** A chat is hidden with its repo, and with the subscription it is pinned to or was answered by. */
-export function chatHidden(chat: Pick<AskChat, "repo" | "accountOverride" | "currentAccount" | "session">, hidden: Hidden): boolean {
-  if (chat.repo && hidden.repos.has(chat.repo)) return true;
-  return [chat.accountOverride, chat.currentAccount, chat.session?.account].some((id) => !!id && hidden.accounts.has(id));
 }
 
 export function shownHistory(items: HistoryItem[], hidden: Hidden): HistoryItem[] {

@@ -9,7 +9,6 @@ import { createAdapters } from "./providers";
 import { registerCsp } from "./security/csp";
 import { createRequestGuard } from "./security/request-guard";
 import { AccountService } from "./services/account-service";
-import { AskService } from "./services/ask-service";
 import { GITHUB_POLL_CHECK_MS, GithubIssueWatcher } from "./services/github-issues";
 import { PromptAssembler } from "./services/prompt-assembler";
 import { PromptLibrary } from "./services/prompt-library";
@@ -65,9 +64,8 @@ const queue = new QueueService({ stores, accounts, repos, git, assembler, adapte
 const issues = new GithubIssueWatcher({ stores, repos, queue });
 // Mark finished on a task from an issue can comment on and close that issue (the repo's setting).
 queue.onTaskFinished((task) => issues.closeIssueOnFinish(task));
-const ask = new AskService({ stores, accounts, repos, adapters, broadcaster: hub });
-// Deleting an account is refused while a task or a chat runs on it.
-accounts.useTaskLock((accountId) => queue.taskUsingAccount(accountId) ?? ask.chatUsingAccount(accountId));
+// Deleting an account is refused while a task runs on it.
+accounts.useTaskLock((accountId) => queue.taskUsingAccount(accountId));
 const actions = new RepoActions((repoId) => queue.busyRepoIds().has(repoId));
 // Tasks wait for a graph action (pull, rebase…) in their repo, and start once it's done.
 queue.useRepoActionLock((repoId) => actions.inFlight(repoId));
@@ -79,7 +77,7 @@ const logins = new LoginService(stores, accounts, adapters, {
 hub.setSources({
   listQueue: () => queue.list(),
   listAccounts: () => accounts.list(),
-  replay: (taskId) => (AskService.isChatId(taskId) ? ask.replay(taskId) : queue.replay(taskId)),
+  replay: (taskId) => queue.replay(taskId),
   scriptRuns: (repoId) => scripts.replay(repoId),
 });
 
@@ -91,7 +89,7 @@ await app.register(fastifyWebsocket);
 app.register(async (scope) => {
   scope.get("/ws", { websocket: true }, (socket) => hub.handle(socket));
 });
-registerRoutes(app, { stores, accounts, repos, queue, ask, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues });
+registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues });
 
 let closeVite: (() => Promise<void>) | null = null;
 if (isProduction) {
@@ -132,8 +130,6 @@ try {
   throw error;
 }
 
-await ask.init();
-await ask.loadBuffers();
 await queue.init();
 // Reachability of every repo (SSH hosts can come and go): now, then every minute.
 void repos.checkAll();
@@ -162,7 +158,6 @@ async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
   logins.closeAll();
   clearInterval(issuesTimer);
   clearInterval(availabilityTimer);
-  await ask.shutdown().catch(() => {});
   await queue.shutdown(opts).catch(() => {});
   await scripts.stopAll().catch(() => {});
   await closeVite?.().catch(() => {});

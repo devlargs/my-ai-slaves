@@ -18,11 +18,8 @@ export function dataPaths(dataDir: string) {
     repos: join(dataDir, "repos.json"),
     queue: join(dataDir, "queue.json"),
     prompts: join(dataDir, "prompts.json"),
-    ask: join(dataDir, "ask.json"),
     /** Issues already queued per repo + the last issue list's ETag. */
     githubIssues: join(dataDir, "github-issues.json"),
-    /** Where Ask-mode chats without a repo run (a scratch folder: nothing in it matters). */
-    askDir: join(dataDir, "ask"),
     knowledgeDir: join(dataDir, "knowledge"),
     activityDir: join(dataDir, "activity"),
     cliConfigDir: join(dataDir, "cli-config"),

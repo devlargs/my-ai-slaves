@@ -2,7 +2,6 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AccountsFile,
-  AskFile,
   type DataFileRecovery,
   GithubIssuesFile,
   KnowledgeFile,
@@ -25,8 +24,6 @@ export interface DataStores {
   queue: JsonStore<QueueFile>;
   /** `.data/prompts.json`: the saved prompt library. */
   prompts: JsonStore<PromptsFile>;
-  /** `.data/ask.json`: the Ask page's chats. */
-  ask: JsonStore<AskFile>;
   /** `.data/github-issues.json`: issues already queued per repo, and the last list's ETag. */
   githubIssues: JsonStore<GithubIssuesFile>;
   activity: ActivityLog;
@@ -62,7 +59,6 @@ export async function openDataStores(
   const repos = new JsonStore({ file: paths.repos, schema: ReposFile, ...common });
   const queue = new JsonStore({ file: paths.queue, schema: QueueFile, ...common });
   const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...common });
-  const ask = new JsonStore({ file: paths.ask, schema: AskFile, ...common });
   const githubIssues = new JsonStore({ file: paths.githubIssues, schema: GithubIssuesFile, ...common });
 
   const knowledgeStores = new Map<string, JsonStore<KnowledgeFile>>();
@@ -82,7 +78,7 @@ export async function openDataStores(
   };
 
   const report: Record<string, LoadOutcome> = {};
-  for (const store of [settings, accounts, repos, queue, prompts, ask, githubIssues]) report[store.file] = await store.load();
+  for (const store of [settings, accounts, repos, queue, prompts, githubIssues]) report[store.file] = await store.load();
 
   for (const name of await readdir(paths.knowledgeDir)) {
     const slug = name.endsWith(".json") ? name.slice(0, -".json".length) : null;
@@ -100,7 +96,7 @@ export async function openDataStores(
   await activity.init();
 
   return {
-    stores: { paths, settings, accounts, repos, queue, prompts, ask, githubIssues, activity, knowledge, recoveries },
+    stores: { paths, settings, accounts, repos, queue, prompts, githubIssues, activity, knowledge, recoveries },
     report,
   };
 }

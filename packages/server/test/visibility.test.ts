@@ -1,6 +1,6 @@
 import type { HistoryItem, UsageRecord } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
-import { chatHidden, type Hidden, hiddenRepoOf, mergeChain, reorderWithin, shownHistory, shownTask, shownUsage } from "../src/services/visibility";
+import { type Hidden, hiddenRepoOf, mergeChain, reorderWithin, shownHistory, shownTask, shownUsage } from "../src/services/visibility";
 
 const hidden: Hidden = { repos: new Set(["personal"]), accounts: new Set(["me-claude"]) };
 const none: Hidden = { repos: new Set(), accounts: new Set() };
@@ -17,14 +17,6 @@ describe("visibility", () => {
     const task = { currentAccount: "me-claude", accountOverride: "work-claude", session: { provider: "claude-code" as const, account: "me-claude", sessionId: "s" } };
     expect(shownTask(task, hidden)).toEqual({ currentAccount: null, accountOverride: "work-claude", session: { provider: "claude-code", account: "", sessionId: "s" } });
     expect(shownTask(task, none)).toBe(task);
-  });
-
-  it("hides a chat with its repo or its subscription", () => {
-    const chat = { repo: null, accountOverride: null, currentAccount: null, session: null };
-    expect(chatHidden(chat, hidden)).toBe(false);
-    expect(chatHidden({ ...chat, repo: "personal" }, hidden)).toBe(true);
-    expect(chatHidden({ ...chat, accountOverride: "me-claude" }, hidden)).toBe(true);
-    expect(chatHidden({ ...chat, session: { provider: "claude-code", account: "me-claude", sessionId: "s" } }, hidden)).toBe(true);
   });
 
   it("filters history and usage", () => {

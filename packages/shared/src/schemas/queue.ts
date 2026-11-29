@@ -10,7 +10,7 @@ export const TASK_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const TaskEffort = z.enum(TASK_EFFORTS);
 export type TaskEffort = z.infer<typeof TaskEffort>;
 /**
- * How a task's runs may act: `ask` answers without changing anything (read-only, like the Ask page),
+ * How a task's runs may act: `ask` answers without changing anything (read-only),
  * `plan` researches and proposes a plan without editing (Claude `--permission-mode plan`, Cursor `--mode plan`),
  * `auto` works with the provider's Settings permission mode (the default).
  */

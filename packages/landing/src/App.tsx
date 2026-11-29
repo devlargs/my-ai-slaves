@@ -384,7 +384,7 @@ function Features() {
               <h3>
                 <MessageCircleQuestionIcon /> Ask mode
               </h3>
-              <p>Read-only questions that run at once, outside the queue. Only your message is sent.</p>
+              <p>Pick Ask on a task and it runs read-only: questions answered, nothing in the repo changed.</p>
             </div>
             <div className="viz">
               <MiniChat />
