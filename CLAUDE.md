@@ -75,7 +75,9 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   (QueueService.restore) puts the same task back with the status it had before it ended (statusBeforeEnd:
                   needs-review / interrupted, pending only if it never ran), so it doesn't run again
 packages/desktop  Electron 45 shell (main.ts, preload.ts): picks the data folder (remembered in
-                  <userData>/desktop.json), forks the bundled server on Electron's Node
+                  <userData>/desktop.json, with this install's `installId`; one computer per folder: the
+                  folder's `machine.json` names the install using it, and a folder another computer uses,
+                  e.g. one folder on a synced drive opened on a Mac and a PC, asks first: folder-owner.ts), forks the bundled server on Electron's Node
                   (ELECTRON_RUN_AS_NODE, SLAVES_DATA_DIR/SLAVES_PORT/SLAVES_WEB_DIR), loads the same UI,
                   pulls the login shell's PATH on macOS (shell-env.ts), and src/updater/ (in-app updates
                   from GitHub Releases, sha256-verified; no token unless GitHub rate-limits, then GH_TOKEN/GITHUB_TOKEN
