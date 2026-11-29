@@ -203,6 +203,7 @@ describe("GithubIssueWatcher", () => {
       "#4: Issue 4\nBody of 4\nhttps://github.com/o/n/issues/4",
     ]);
     expect(tasks[0]?.source).toEqual({ kind: "github-issue", repo: "o/n", number: 2, url: "https://github.com/o/n/issues/2" });
+    expect(tasks.map((t) => t.model)).toEqual(["opus", "opus"]);
     expect((await stores.githubIssues.read()).repos[repo.id]).toMatchObject({ imported: [2, 4], etag: 'W/"one"', slug: "o/n" });
     expect(issues.status(repo.id)).toMatchObject({ slug: "o/n", error: null, lastPollAt: expect.any(String) });
 

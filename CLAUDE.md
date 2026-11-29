@@ -185,7 +185,7 @@ desktop app also uses 3005 and refuses to start if it's taken).
   with ETags (an unchanged list is a 304). Each repo picks a mode on the Repos page (Off / Opened by me / Assigned to
   me / With label / Any open issue); turning it on sets `since`, and issues opened before it are never imported.
   The task message is the repo's template (`{number} {title} {body} {url}` filled in), visible and editable by
-  you, so it is the task message, not hidden text. `closeOnFinish` comments on and closes the issue only when you
+  you, so it is the task message, not hidden text. Issue tasks always run on Opus (`model: "opus"`, `ISSUE_TASK_MODEL`). `closeOnFinish` comments on and closes the issue only when you
   click Mark finished. Hidden repos are skipped.
 - **Cloud sync** (`services/cloud/`, Settings → Cloud sync, docs/cloud-sync.md, `firestore.rules`): Firebase Auth
   (email + password; `CloudCredentials` leaves room for Google later) + Firestore only (free Spark plan: no

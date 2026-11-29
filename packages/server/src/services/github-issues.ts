@@ -87,6 +87,9 @@ class GhError extends Error {}
  * Turns new GitHub issues into queued tasks, only while the app runs and Settings' issue polling is on.
  * Uses the gh CLI's own login (no token stored) and ETags, so an unchanged list costs no rate limit.
  */
+/** The Claude Code model every task queued from a GitHub issue runs on. */
+export const ISSUE_TASK_MODEL = "opus";
+
 export class GithubIssueWatcher {
   /** Another machine is the active one (cloud sync): no issue is polled or queued here meanwhile. */
   private paused: () => boolean = () => false;
@@ -191,7 +194,11 @@ export class GithubIssueWatcher {
 
     for (const issue of fresh) {
       const source: TaskSource = { kind: "github-issue", repo: slug, number: issue.number, url: issue.html_url };
-      await this.deps.queue.create({ repo: repo.id, message: issueMessage(rule.template, issue) }, { source });
+      // Issue tasks always run on Opus, whatever the Settings model is.
+      await this.deps.queue.create(
+        { repo: repo.id, message: issueMessage(rule.template, issue), model: ISSUE_TASK_MODEL },
+        { source },
+      );
       // Saved right away, so a failure on the next one never queues this one twice.
       await this.deps.stores.githubIssues.update((file) => {
         const entry = entryOf(file, repo.id, slug);
