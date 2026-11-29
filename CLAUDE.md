@@ -63,7 +63,9 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   the server from the task's activity log, and its diff uses the checkout recorded on its first run.
                   Its reply box puts the task back on the queue (QueueService.replyFromHistory, rebuilt from the
                   activity log) and resumes the session logged when it ended (`data.session` on finished / cancelled /
-                  marked-finished / discarded); with none recorded, the reply runs as the task's message in a new session
+                  marked-finished / discarded); with none recorded, the reply runs as the task's message in a new session. Its "Back to queue" button
+                  (QueueService.restore) puts the same task back with the status it had before it ended (statusBeforeEnd:
+                  needs-review / interrupted, pending only if it never ran), so it doesn't run again
 packages/desktop  Electron 45 shell (main.ts, preload.ts): picks the data folder (remembered in
                   <userData>/desktop.json), forks the bundled server on Electron's Node
                   (ELECTRON_RUN_AS_NODE, SLAVES_DATA_DIR/SLAVES_PORT/SLAVES_WEB_DIR), loads the same UI,

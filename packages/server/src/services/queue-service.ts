@@ -6,6 +6,7 @@ import {
   formatLocalIso,
   type HistoryItem,
   type HistoryPage,
+  QueuedTaskStatus,
   type RawLine,
   type Repo,
   type SettingsFile,
@@ -648,6 +649,81 @@ export class QueueService {
     promptIds: string[],
     mode: TaskMode | undefined,
   ): Promise<void> {
+    const { task, entries, repo, session, override } = await this.rebuildFromHistory(id);
+    if (mode) task.mode = mode;
+    const stamp = task.updatedAt;
+    if (session) {
+      // Resumes the session with only the reply, like a reply in the queue.
+      task.session = session;
+      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode } : {}) }];
+      task.pendingReply = message;
+    } else {
+      // Nothing to resume: a first run of the reply, with its own files and saved prompts.
+      task.message = message;
+      task.attachments = attachments;
+      task.promptIds = promptIds;
+    }
+    if (!override && repo.accountChain.length === 0) {
+      throw badRequest(`"${repo.id}" has no accounts in its chain. Add some on the Repos page.`);
+    }
+    await this.stores.queue.update((q) => {
+      if (q.tasks.some((t) => t.id === id)) throw conflict("This task is already back in the queue.");
+      q.tasks.push(task);
+    });
+    // The view keeps the earlier runs' output above the reply's.
+    if (session) this.buffers.set(id, { ...newBuffer(), events: eventsFromActivity(entries) });
+    this.log({
+      taskId: id,
+      repo: repo.id,
+      account: null,
+      event: session ? "reply" : "queued",
+      detail: session ? preview(message, 200) : `Reply from History, in a new session: ${preview(message, 200)}`,
+      data: { message, attachments, promptIds, mode: task.mode, fromHistory: true },
+    });
+    await this.publish();
+    void this.tick();
+  }
+
+  /**
+   * "Back to queue" on an ended task (History): the same task goes back on the queue, rebuilt from its
+   * activity log, with the status it had before it ended. It only runs again when it had never run
+   * (it was still waiting when it was cancelled or discarded); otherwise it waits for you as it did.
+   */
+  async restore(id: string): Promise<void> {
+    const { task, entries, repo, session, override } = await this.rebuildFromHistory(id);
+    const status = statusBeforeEnd(entries);
+    task.status = status;
+    if (session) task.session = session;
+    if (status === "pending") {
+      // A first run: its files, if they're still around.
+      const queuedAttachments = Task.shape.attachments.safeParse(entries.find((e) => e.event === "queued")?.data?.attachments);
+      const ids = queuedAttachments.success ? queuedAttachments.data.map((a) => a.id) : [];
+      task.attachments = await this.deps.attachments.resolve(ids).catch(() => []);
+      task.session = null;
+      if (!override && repo.accountChain.length === 0) {
+        throw badRequest(`"${repo.id}" has no accounts in its chain. Add some on the Repos page.`);
+      }
+    }
+    await this.stores.queue.update((q) => {
+      if (q.tasks.some((t) => t.id === id)) throw conflict("This task is already back in the queue.");
+      q.tasks.push(task);
+    });
+    this.buffers.set(id, { ...newBuffer(), events: eventsFromActivity(entries) });
+    const what = { pending: "waiting to run", "needs-review": "waiting for review", interrupted: "interrupted" }[status];
+    this.log({
+      taskId: id,
+      repo: repo.id,
+      account: null,
+      event: "restored",
+      detail: `Back to queue from History, ${what}.`,
+      data: { status, fromHistory: true },
+    });
+    await this.publish();
+    if (status === "pending") void this.tick();
+  }
+
+  /** An ended task rebuilt from its activity log, ready to go back on the queue (not yet saved). */
+  private async rebuildFromHistory(id: string) {
     const entries = await this.stores.activity.forTask(id);
     const summary = this.stores.activity.taskSummaries().find((s) => s.taskId === id);
     if (entries.length === 0 || !summary?.terminal) throw notFound(`Task "${id}" is not in the queue or History.`);
@@ -682,39 +758,10 @@ export class QueueService {
       accountOverride: override,
       model: field(Task.shape.model, queuedData.model, null),
       effort: field(Task.shape.effort, queuedData.effort, null),
-      mode: mode ?? field(Task.shape.mode, queuedData.mode, "auto"),
+      mode: field(Task.shape.mode, queuedData.mode, "auto"),
       checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
     };
-    if (session) {
-      // Resumes the session with only the reply, like a reply in the queue.
-      task.session = session;
-      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode } : {}) }];
-      task.pendingReply = message;
-    } else {
-      // Nothing to resume: a first run of the reply, with its own files and saved prompts.
-      task.message = message;
-      task.attachments = attachments;
-      task.promptIds = promptIds;
-    }
-    if (!override && repo.accountChain.length === 0) {
-      throw badRequest(`"${repo.id}" has no accounts in its chain. Add some on the Repos page.`);
-    }
-    await this.stores.queue.update((q) => {
-      if (q.tasks.some((t) => t.id === id)) throw conflict("This task is already back in the queue.");
-      q.tasks.push(task);
-    });
-    // The view keeps the earlier runs' output above the reply's.
-    if (session) this.buffers.set(id, { ...newBuffer(), events: eventsFromActivity(entries) });
-    this.log({
-      taskId: id,
-      repo: repo.id,
-      account: null,
-      event: session ? "reply" : "queued",
-      detail: session ? preview(message, 200) : `Reply from History, in a new session: ${preview(message, 200)}`,
-      data: { message, attachments, promptIds, mode: task.mode, fromHistory: true },
-    });
-    await this.publish();
-    void this.tick();
+    return { task, entries, repo, session, override };
   }
 
   // ── review actions ───────────────────────────────────────────────────────
@@ -1361,3 +1408,40 @@ function sessionData(account: Account, sessionId: string | null): { session?: No
 }
 
 /** Files in first-seen order, each once (two prompts may share a screenshot). */
+
+/**
+ * The queue status an ended task had before it left the queue, from its activity log (read back from
+ * the entry before its ending): waiting for review after a finished run, interrupted after a stopped
+ * or failed one, pending while it was still waiting to run.
+ */
+export function statusBeforeEnd(entries: readonly ActivityEntry[]): "pending" | "needs-review" | "interrupted" {
+  const end = entries.at(-1);
+  if (end?.event === "failed") return "interrupted";
+  for (let i = entries.length - 2; i >= 0; i--) {
+    const e = entries[i] as ActivityEntry;
+    switch (e.event) {
+      case "finished":
+      case "kept":
+      case "pushed":
+      case "reply": // a reply still waiting: the task was waiting for review before it
+        return "needs-review";
+      case "interrupted":
+      case "started": // still running when it was discarded
+        return "interrupted";
+      case "cancelled":
+        // A stopped run has an account; a cancelled queued reply went back to review.
+        return e.account ? "interrupted" : "needs-review";
+      case "warning":
+        if (e.detail.startsWith("Reply run failed")) return "needs-review";
+        break;
+      case "queued":
+        return "pending";
+      case "restored": {
+        const status = QueuedTaskStatus.safeParse(e.data?.status);
+        if (status.success && (status.data === "pending" || status.data === "needs-review" || status.data === "interrupted")) return status.data;
+        break;
+      }
+    }
+  }
+  return "pending";
+}

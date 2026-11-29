@@ -3,14 +3,14 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type Attachment, CreateTaskRequest } from "@my-ai-slaves/shared";
+import { type ActivityEntry, type Attachment, CreateTaskRequest } from "@my-ai-slaves/shared";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { RepoGit } from "../src/services/repo-git";
 import { nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
-import { eventsFromActivity, QueueService } from "../src/services/queue-service";
+import { eventsFromActivity, QueueService, statusBeforeEnd } from "../src/services/queue-service";
 import { RepoService } from "../src/services/repo-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
@@ -715,6 +715,35 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect((await received()).at(-1)?.args).not.toContain("--resume");
   });
 
+  it("Back to queue puts a finished task back waiting for review, without running it", async () => {
+    const { queue, repo, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "first" });
+    const first = await waitFor(taskWith(queue, created.id, "needs-review"));
+    await queue.markFinished(created.id);
+    await queue.restore(created.id);
+    const back = (await queue.list()).find((t) => t.id === created.id);
+    expect(back?.status).toBe("needs-review");
+    expect(back?.session?.sessionId).toBe(first.session?.sessionId);
+    expect(back?.checkout).toEqual(first.checkout);
+    expect((await queue.history()).map((h) => h.taskId)).not.toContain(created.id);
+    await queue.tick();
+    expect(await received()).toHaveLength(1);
+    await expect(queue.restore(created.id)).rejects.toThrow(/already back in the queue/);
+    // It can be marked finished again, and goes back the same way a second time.
+    await queue.markFinished(created.id);
+    await queue.restore(created.id);
+    expect((await queue.list()).find((t) => t.id === created.id)?.status).toBe("needs-review");
+  });
+
+  it("Back to queue brings a failed task back interrupted, so it can be retried", async () => {
+    const { queue, repo, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "FAIL first" });
+    await waitFor(async () => (await queue.history()).find((h) => h.taskId === created.id && h.outcome === "failed"));
+    await queue.restore(created.id);
+    expect((await queue.list()).find((t) => t.id === created.id)?.status).toBe("interrupted");
+    expect(await received()).toHaveLength(1);
+  });
+
   it("a reply to a task that is neither queued nor in History is refused", async () => {
     const { queue } = await setup();
     await expect(queue.reply("task_9999_nope", "hello")).rejects.toThrow(/not in the queue or History/);
@@ -1121,5 +1150,20 @@ describe("Hidden repos and subscriptions (Settings → Security)", () => {
     await waitFor(taskWith(queue, waiting.id, "needs-review"));
     expect(await received()).toHaveLength(2);
     expect((await queue.history()).map((h) => h.taskId)).toEqual([done.id]);
+  });
+});
+
+describe("statusBeforeEnd", () => {
+  const entry = (event: string, account: string | null = null, detail = "", data?: Record<string, unknown>) =>
+    ({ id: "x", at: "2026-01-01T00:00:00", taskId: "t", repo: "r", account, event, detail, data }) as ActivityEntry;
+  it("reads the status the task had before it ended", () => {
+    expect(statusBeforeEnd([entry("queued"), entry("discarded")])).toBe("pending");
+    expect(statusBeforeEnd([entry("queued"), entry("cancelled")])).toBe("pending");
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("discarded")])).toBe("interrupted");
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("finished", "a"), entry("marked-finished", "a")])).toBe("needs-review");
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("cancelled", "a"), entry("discarded")])).toBe("interrupted");
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("finished", "a"), entry("reply"), entry("discarded")])).toBe("needs-review");
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("failed", "a")])).toBe("interrupted");
+    expect(statusBeforeEnd([entry("queued"), entry("cancelled"), entry("restored", null, "", { status: "pending" }), entry("discarded")])).toBe("pending");
   });
 });

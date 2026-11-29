@@ -20,6 +20,7 @@ const eventVariant: Partial<Record<ActivityEntry["event"], BadgeVariant>> = {
   cancelled: "outline",
   interrupted: "destructive",
   discarded: "outline",
+  restored: "secondary",
 };
 
 /** A long run logs thousands of entries (one per tool call). Past this many, the middle stays folded until asked for. */

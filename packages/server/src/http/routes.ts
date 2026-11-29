@@ -354,6 +354,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     await queue.retry(params(req).id);
     return { ok: true };
   });
+  app.post("/api/tasks/:id/restore", async (req) => {
+    await queue.restore(params(req).id);
+    return { ok: true };
+  });
   app.post("/api/tasks/:id/reply", async (req) => {
     const body = parseBody(ReplyRequest, req.body);
     await queue.reply(params(req).id, body.message, body.attachmentIds, body.promptIds, body.mode);

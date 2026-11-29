@@ -20,6 +20,7 @@ export const ActivityEvent = z.enum([
   "pushed",
   "marked-finished",
   "discarded",
+  "restored",
 ]);
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 

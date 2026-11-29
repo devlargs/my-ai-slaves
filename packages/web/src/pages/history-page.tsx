@@ -1,5 +1,5 @@
 import { type HistoryItem, type HistoryPage as HistoryPageData, TASK_MODES, type TaskMode } from "@my-ai-slaves/shared";
-import { ActivityIcon, FileDiffIcon, GitBranchIcon, HistoryIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
+import { ActivityIcon, FileDiffIcon, GitBranchIcon, HistoryIcon, RefreshCwIcon, Undo2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DiffPanel } from "@/components/diff-panel";
 import { LiveOutput } from "@/components/live-output";
@@ -161,8 +161,18 @@ function HistoryDetail({ item }: { item: HistoryItem }) {
               {item.taskId} · queued {formatTime(item.queuedAt)} · ended {formatTime(item.endedAt)}
             </div>
           </div>
-          <Button size="sm" variant="outline" onClick={() => void attempt(api.createTask({ repo: item.repo, message: item.message }))}>
-            <RotateCcwIcon /> Queue again
+          <Button
+            size="sm"
+            variant="outline"
+            className="whitespace-nowrap"
+            title="Take it out of History and put it back on the queue as it was"
+            onClick={() =>
+              void attempt(api.restoreTask(item.taskId)).then((ok) => {
+                if (ok !== undefined) openTaskInQueue(item.taskId);
+              })
+            }
+          >
+            <Undo2Icon /> Back to queue
           </Button>
         </div>
         <Tabs value={tab} onValueChange={setTab} className="mt-3">
