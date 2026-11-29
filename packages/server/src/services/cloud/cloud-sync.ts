@@ -726,7 +726,11 @@ export class CloudSync {
       updatedBy: cloud.machineId,
     };
     this.remote.set(path, mergeDeep(this.remote.get(path) ?? {}, data));
-    void this.store.write([{ path, data }]).catch((error) => this.fail(error));
+    const store = this.store;
+    // Not awaited: a write still out when you sign out fails ("Not signed in.") and must not show as an error.
+    void store.write([{ path, data }]).catch((error) => {
+      if (this.store === store) this.fail(error);
+    });
   }
 
   private async firstSync(mode: CloudChoice): Promise<void> {
@@ -1071,6 +1075,8 @@ export class CloudSync {
 
   /** Shown in the Cloud sync card (and the sidebar's sync state); the app goes on locally. Retried while signed in. */
   private fail(error: unknown): void {
+    // Signed out meanwhile (a write or sync still out when you signed out): nothing to show or retry.
+    if (!this.wanted) return;
     this.error = error instanceof Error ? error.message : String(error);
     console.warn(`[cloud] ${this.error}`);
     this.setState("error");
