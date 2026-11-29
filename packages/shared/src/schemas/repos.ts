@@ -11,6 +11,17 @@ export const DEFAULT_ISSUE_TEMPLATE = `#{number} {title}
 
 {url}
 
+When you commit this, end the commit message with "fixes #{number}".
+
+If this issue is already fixed in the code and you're 90–100% confident, just comment on the issue and close it.`;
+
+/** The default before the "already fixed" line: repos still on it get the current default. */
+const PREVIOUS_ISSUE_TEMPLATE = `#{number} {title}
+
+{body}
+
+{url}
+
 When you commit this, end the commit message with "fixes #{number}".`;
 
 export const GITHUB_ISSUE_MODES = ["off", "mine", "assigned", "label", "any"] as const;
@@ -22,7 +33,11 @@ export const RepoGithubIssues = z.object({
   /** mine = opened by you, assigned = assigned to you, label = has `label`, any = every open issue. */
   mode: GithubIssueMode.default("off"),
   label: z.string().trim().max(50).nullable().default(null),
-  template: z.string().max(20000).default(DEFAULT_ISSUE_TEMPLATE),
+  template: z
+    .string()
+    .max(20000)
+    .default(DEFAULT_ISSUE_TEMPLATE)
+    .transform((t) => (t === PREVIOUS_ISSUE_TEMPLATE ? DEFAULT_ISSUE_TEMPLATE : t)),
   /** Comment on and close the issue when its task is marked finished. */
   closeOnFinish: z.boolean().default(false),
   /** When import was turned on: issues opened before this are never imported. null while off. */

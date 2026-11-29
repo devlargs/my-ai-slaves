@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ISSUE_TEMPLATE, type Task } from "@my-ai-slaves/shared";
+import { DEFAULT_ISSUE_TEMPLATE, RepoGithubIssues, type Task } from "@my-ai-slaves/shared";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { nullBroadcaster } from "../src/services/common";
@@ -125,9 +125,18 @@ describe("parseGithubSlug", () => {
 });
 
 describe("issueMessage", () => {
+  it("moves repos still on the previous default template to the current one", () => {
+    const previous = '#{number} {title}\n\n{body}\n\n{url}\n\nWhen you commit this, end the commit message with "fixes #{number}".';
+    expect(RepoGithubIssues.parse({ template: previous }).template).toBe(DEFAULT_ISSUE_TEMPLATE);
+    expect(RepoGithubIssues.parse({ template: "custom" }).template).toBe("custom");
+  });
+
   it("fills the template once (values containing placeholders stay as they are)", () => {
     const msg = issueMessage(DEFAULT_ISSUE_TEMPLATE, { number: 7, title: "Fix {url}", body: null, html_url: "U" });
-    expect(msg).toBe('#7 Fix {url}\n\n\n\nU\n\nWhen you commit this, end the commit message with "fixes #7".');
+    expect(msg).toBe(
+      '#7 Fix {url}\n\n\n\nU\n\nWhen you commit this, end the commit message with "fixes #7".\n\n' +
+        "If this issue is already fixed in the code and you're 90–100% confident, just comment on the issue and close it.",
+    );
   });
 });
 
