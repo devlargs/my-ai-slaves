@@ -14,7 +14,7 @@ import {
   type LeaseClaim,
   type SessionStorage,
 } from "../../src/services/cloud/cloud-store";
-import { type CloudDoc, type DocData, mergeDeep } from "../../src/services/cloud/docs";
+import { afterWrite, type CloudDoc, type DocData } from "../../src/services/cloud/docs";
 
 const SESSION_KEY = "firebase:authUser:memory";
 
@@ -65,7 +65,7 @@ export class MemoryCloud {
   write(uid: string, docs: CloudDoc[]): void {
     const store = this.userDocs(uid);
     for (const d of docs) {
-      store.set(d.path, mergeDeep(store.get(d.path) ?? {}, structuredClone(d.data)));
+      store.set(d.path, afterWrite(d.path, store.get(d.path), structuredClone(d.data)));
       this.versions.set(`${uid}/${d.path}`, this.version(uid, d.path) + 1);
       this.writes.push(structuredClone(d));
     }

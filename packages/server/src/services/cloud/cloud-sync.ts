@@ -50,6 +50,7 @@ import {
   LEASE_PATH,
 } from "./cloud-store";
 import {
+  afterWrite,
   binaryFor,
   type CloudDoc,
   COLLECTIONS,
@@ -912,7 +913,7 @@ export class CloudSync {
         throw error;
       }
       for (const d of pushes) {
-        this.remote.set(d.path, mergeDeep(this.remote.get(d.path) ?? {}, d.data));
+        this.remote.set(d.path, afterWrite(d.path, this.remote.get(d.path), d.data));
         synced[d.path] = { hash: isTombstone(d.data) ? null : remoteHash(d.path, this.remote.get(d.path) as DocData, machineId), at: now };
         delete dirty[d.path];
       }

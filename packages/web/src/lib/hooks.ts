@@ -150,7 +150,6 @@ export function useRepoName(): (id: string) => string {
 
 // ── Repo label colours (one per label, shared by every repo; keyed by lowercased label) ──
 let labelColors: LabelColors = {};
-// biome-ignore lint/correctness/noUnusedVariables: read by the ??= below
 let labelColorsLoading: Promise<void> | null = null;
 const labelColorListeners = new Set<() => void>();
 
@@ -164,6 +163,24 @@ export async function saveLabelColor(label: string, color: LabelColor): Promise<
   setLabelColors(await api.setLabelColor(label, color));
 }
 
+/** Refetch the label colours (they can change on another machine through cloud sync). */
+function refreshLabelColors(): Promise<void> {
+  labelColorsLoading = api
+    .getLabelColors()
+    .then(setLabelColors)
+    .catch(() => {
+      labelColorsLoading = null;
+    });
+  return labelColorsLoading;
+}
+
+// Changes from another machine were applied here: the colours and names loaded once may be stale.
+// Only what was already loaded is refetched (nothing is fetched for a view that never asked).
+onCloudPulled(() => {
+  if (labelColorsLoading) void refreshLabelColors();
+  if (repoNamesLoading) void refreshRepoNames();
+});
+
 /** label → its colour ("gray" when it has none). */
 export function useLabelColor(): (label: string) => LabelColor {
   const colors = useSyncExternalStore(
@@ -174,12 +191,7 @@ export function useLabelColor(): (label: string) => LabelColor {
     () => labelColors,
   );
   useEffect(() => {
-    labelColorsLoading ??= api
-      .getLabelColors()
-      .then(setLabelColors)
-      .catch(() => {
-        labelColorsLoading = null;
-      });
+    if (!labelColorsLoading) void refreshLabelColors();
   }, []);
   return (label) => colors[label.trim().replace(/\s+/g, " ").toLowerCase()] ?? "gray";
 }

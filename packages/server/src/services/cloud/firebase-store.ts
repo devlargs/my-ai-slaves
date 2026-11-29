@@ -38,7 +38,7 @@ import {
   type LeaseClaim,
   type SessionStorage,
 } from "./cloud-store";
-import { COLLECTIONS, type CloudDoc, type DocData } from "./docs";
+import { COLLECTIONS, type CloudDoc, type DocData, mergesOnWrite } from "./docs";
 
 /** Firestore Timestamps (the lease's server times) → ISO strings, like every other date the app keeps. */
 function plain(value: unknown): unknown {
@@ -159,7 +159,7 @@ export class FirebaseCloudStore implements CloudStore {
     // A batch holds at most 500 writes.
     for (let i = 0; i < docs.length; i += 450) {
       const batch = writeBatch(db);
-      for (const d of docs.slice(i, i + 450)) batch.set(doc(db, "users", uid, ...d.path.split("/")), d.data, { merge: true });
+      for (const d of docs.slice(i, i + 450)) batch.set(doc(db, "users", uid, ...d.path.split("/")), d.data, { merge: mergesOnWrite(d.path) });
       try {
         await batch.commit();
       } catch (error) {

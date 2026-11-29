@@ -408,6 +408,26 @@ describe("cloud sync", () => {
     expect((await mac3.prompts.list()).map((p) => p.name)).toEqual(["PC prompt"]);
   });
 
+  it("syncs label colours both ways, a label set back to gray too", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    await mac.repos.setLabelColor("Company", "blue");
+    await mac.repos.setLabelColor("client", "green");
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc");
+    await pc.signIn();
+    await settle();
+    expect((await pc.stores.repos.read()).labelColors).toEqual({ company: "blue", client: "green" });
+
+    // Back to gray on the PC: the key is gone from the cloud too, not merged back in.
+    await pc.repos.setLabelColor("company", "gray");
+    await pc.repos.setLabelColor("client", "pink");
+    await settle();
+    expect(cloud.all()["labels/colors"]?.colors).toEqual({ client: "pink" });
+    expect((await mac.stores.repos.read()).labelColors).toEqual({ client: "pink" });
+    expect((await pc.stores.repos.read()).labelColors).toEqual({ client: "pink" });
+  });
+
   it("waits with a pulled change that would break a running task until the run ends", async () => {
     const cloud = new MemoryCloud();
     const mac = await machine(cloud, "mac");

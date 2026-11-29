@@ -197,6 +197,21 @@ export function mergeDeep(base: DocData, patch: DocData): DocData {
   return out;
 }
 
+/**
+ * Whether an upload merges into the cloud's document (Firestore `set(…, { merge: true })`) or replaces it.
+ * Merging keeps other machines' keys (repo `paths`, the providers' `binaries`). The label colours are one
+ * map with no per-machine part: merged, a label set back to gray (its key removed here) would stay
+ * coloured in the cloud and come back on every other machine, so that document is replaced.
+ */
+export function mergesOnWrite(path: string): boolean {
+  return path !== "labels/colors";
+}
+
+/** The cloud's document after this upload, as Firestore will store it. */
+export function afterWrite(path: string, base: DocData | undefined, data: DocData): DocData {
+  return mergesOnWrite(path) ? mergeDeep(base ?? {}, data) : { ...data };
+}
+
 /** The path of a repo on this machine in a cloud repo document (SSH repos: their one shared path). */
 export function repoPathFor(data: DocData, machineId: string): string | null {
   if (data.host) return typeof data.path === "string" && data.path ? data.path : null;

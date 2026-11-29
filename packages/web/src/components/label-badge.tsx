@@ -48,7 +48,7 @@ function ColorSwatches({ label, color }: { label: string; color: LabelColor }) {
           onClick={() => void attempt(saveLabelColor(label, c))}
           {...labelColorAttr(c)}
           className={cn(
-            "label-tint flex size-6 cursor-pointer items-center justify-center rounded-full border border-rule bg-paper-2 text-ink-2 transition-shadow focus-visible:outline-2 focus-visible:outline-(--color-focus)",
+            "label-tint flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-rule bg-paper-2 text-ink-2 transition-shadow focus-visible:outline-2 focus-visible:outline-(--color-focus)",
             c === color ? "ring-2 ring-ink ring-offset-1 ring-offset-popover" : "hover:border-rule-strong",
           )}
         >
@@ -103,7 +103,7 @@ export function LabelColorsButton({ labels, className }: { labels: string[]; cla
       </PopoverTrigger>
       <PopoverContent align="end" className="w-auto p-2">
         <div className="mb-2 px-0.5 text-[11px] text-muted-foreground">Label colours (all repos)</div>
-        <div className="scroll-quiet flex max-h-80 flex-col gap-1.5 overflow-auto">
+        <div className="scroll-quiet -m-1 flex max-h-80 flex-col gap-2 overflow-auto p-1">
           {labels.map((label) => (
             <div key={label.toLowerCase()} className="flex items-center justify-between gap-4">
               <LabelBadge label={label} color={colorOf(label)} className="max-w-36 truncate" />
