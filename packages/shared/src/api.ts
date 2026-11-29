@@ -485,6 +485,7 @@ export interface UsageStatsResponse {
  * POST /api/cloud/sign-out → CloudStatus
  * POST /api/cloud/choice (CloudChoiceRequest) → CloudStatus
  * POST /api/cloud/sync → CloudStatus (sync now)
+ * POST /api/cloud/take-over → CloudStatus (make this machine the active one; 409 when another took it first)
  */
 export type CloudSyncState = "signed-out" | "connecting" | "needs-choice" | "syncing" | "synced" | "offline" | "error";
 
@@ -494,6 +495,38 @@ export interface CloudMachine {
   platform: string;
   lastSeenAt: string | null;
   current: boolean;
+  /** Holds the "active machine" lease (only one machine at a time). */
+  active?: boolean;
+  /** Tasks running on it (shown repos only), as it last wrote. */
+  runningTasks?: number;
+}
+
+/** The machine that holds the lease (`users/{uid}/presence/active`). */
+export interface CloudActiveMachine {
+  machineId: string;
+  /** e.g. "Largs-MacBook-Pro (Mac)". */
+  name: string;
+  /** "Mac" / "PC" / "computer". */
+  kind: string;
+  platform: string;
+  /** When it became active (the server's clock), null until known. */
+  since: string | null;
+  /** Tasks running there, from its machine document. */
+  runningTasks: number;
+}
+
+/**
+ * One active machine at a time. Only while signed in; signed out this is absent and nothing is ever
+ * locked. Locked: the server refuses changes (423) and starts nothing new; running tasks finish.
+ */
+export interface CloudLock {
+  locked: boolean;
+  /** Who is active (null = unknown yet, e.g. offline since before the first read). */
+  active: CloudActiveMachine | null;
+  /** Tasks still running here (hidden repos left out). */
+  running: { id: string; title: string }[];
+  /** Take over here was clicked while Firebase was unreachable: applied once it's back. */
+  takeOverPending: boolean;
 }
 
 export interface CloudStatus {
@@ -515,4 +548,6 @@ export interface CloudStatus {
   pathMissing: { count: number; firstRepoId: string | null };
   /** Bumped each time changes from the cloud were applied here, so open pages reload. */
   revision: number;
+  /** One active machine at a time (absent while signed out). */
+  lock?: CloudLock;
 }

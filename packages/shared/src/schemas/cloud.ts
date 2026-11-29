@@ -50,6 +50,19 @@ export const CloudFile = z.object({
   needsPath: z.array(z.string()).default([]),
   /** Accounts that can't log in on this machine (a second Cursor account), with why. Same reason. */
   blockedAccounts: z.record(z.string(), z.string().max(500)).default({}),
+  /**
+   * The machine that held the "active machine" lease when this one last heard (so a start while
+   * offline knows whether it was locked). Only written while signed in.
+   */
+  activeMachine: z
+    .object({
+      machineId: z.string().max(64),
+      name: z.string().max(200),
+      platform: z.string().max(40),
+      since: z.string().max(40).nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type CloudFile = z.infer<typeof CloudFile>;
 

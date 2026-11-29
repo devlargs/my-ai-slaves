@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DesktopInfo, DesktopUpdateState } from "@my-ai-slaves/shared";
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, Notification, shell } from "electron";
 import { changeDataFolder, ensureDataFolder } from "./data-folder";
 import { createTokenSource } from "./github-token";
 import { type ServerHandle, startServer } from "./server-process";
@@ -65,6 +65,7 @@ async function bootServer(): Promise<boolean> {
   const result = await server.started;
   if (result.ok) {
     server.onExit((code, signal) => void onServerDied(code, signal));
+    server.onNotify(notify);
     return true;
   }
   if (result.reason === "port-in-use") {
@@ -233,6 +234,19 @@ function registerIpc() {
 
 function broadcastUpdateState(state: DesktopUpdateState) {
   mainWindow?.webContents.send("desktop:update-state", state);
+}
+
+/** A system notification, only while the window isn't the one in use (no sound). Clicking it shows the window. */
+function notify(title: string, body: string) {
+  if (mainWindow?.isFocused() || !Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: true });
+  n.on("click", () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+  n.show();
 }
 
 /** A message box on the app's window (or on its own when the window is closed). */

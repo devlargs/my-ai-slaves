@@ -476,6 +476,8 @@ describe("broken config or Firebase down", () => {
       signOut: async () => {},
       write: () => new Promise(() => {}),
       listen: () => ({ ready: new Promise(() => {}), stop: () => {} }),
+      claimLease: () => new Promise(() => {}),
+      setLeaseRunning: () => new Promise(() => {}),
       close: async () => {},
     });
     const s = await runsATask(hanging);

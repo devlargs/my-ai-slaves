@@ -84,7 +84,15 @@ const cloud = new CloudSync({
   // Firebase is loaded only when signing in or restoring a saved login, so a signed-out start never loads it.
   storeFactory: async (config, session) => (await import("./services/cloud/firebase-store")).firebaseCloudStore(config, session),
   busyRepoIds: () => queue.busyRepoIds(),
+  runningTasks: () => queue.runningTasks(),
   onStatus: (status) => hub.cloudStatus(status),
+  // One active machine at a time: locked, nothing new starts here and issues aren't polled.
+  onLockChanged: (locked) => {
+    void queue.tick();
+    if (!locked) void issues.pollAll();
+  },
+  // The desktop app shows it as a system notification, only while its window isn't the one in use.
+  onNotify: (title, body) => process.send?.({ type: "notify", title, body }),
   onApplied: () => {
     void accounts.publish();
     void queue.publish();
@@ -92,6 +100,9 @@ const cloud = new CloudSync({
   },
 });
 queue.onRunEnded(() => cloud.runEnded());
+queue.onRunsChanged(() => cloud.runsChanged());
+queue.useMachineLock(() => cloud.lockedReason());
+issues.pauseWhile(() => cloud.isLocked());
 hub.onWindowActive((active) => cloud.setWindowActive(active));
 hub.setSources({
   cloudStatus: () => cloud.status(),
@@ -150,6 +161,8 @@ try {
   throw error;
 }
 
+// Whether this machine starts locked (another one is active) is known before the queue starts anything.
+await cloud.prepare();
 await queue.init();
 // Reachability of every repo (SSH hosts can come and go): now, then every minute.
 void repos.checkAll();

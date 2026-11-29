@@ -60,6 +60,26 @@ added to `.data`. Signing out deletes `.data/cloud-session.json` and leaves ever
 Firebase can't be reached or the config is wrong, the app keeps working locally, the error shows in the
 Cloud sync card, and it retries now and then while you're signed in and the window is active.
 
+## One active machine at a time
+
+While you're signed in on several computers, only one is **active**. The one you sign in on becomes active;
+the others lock and show "My AI Slaves is active on your PC" with **Take over here** (and Sign out).
+Clicking it makes this computer the active one and locks the other the same way, within a second or two
+(the existing Firestore listener sees it; nothing polls). The lease is one document,
+`users/{uid}/presence/active` (`machineId`, `machineName`, `platform`, `since`, `runningTasks`, `updatedAt`,
+the times from Firestore's server clock), claimed in a transaction so two computers clicking at once can't
+both win. Each computer's `machines/{machineId}` also carries its `runningTasks`, written only when the
+number changes.
+
+On a locked computer the server refuses changes (HTTP 423), starts nothing new (queued tasks, replies,
+fallbacks) and doesn't poll GitHub issues; tasks already running finish, and you can watch them read-only.
+It keeps pulling settings, so it's up to date when you take over. Logins are never touched.
+
+If the active computer is switched off, the lock stays until you click Take over here. Offline, the last
+known state holds: an active computer stays usable, a locked one stays locked, and a Take over here
+clicked meanwhile is sent once Firebase is back. Signed out, nothing ever locks; signing out of a locked
+computer unlocks it at once (local-only again) and leaves the lease to whoever has it.
+
 ## Privacy
 
 The page in your browser never talks to Firebase: the app's local server does all of it. Your password

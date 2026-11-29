@@ -10,6 +10,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
+import { ActiveMachineLock } from "@/components/active-machine-lock";
 import { CloudSyncIndicator, PathMissingAlert } from "@/components/cloud-sync";
 import { UpdateControl } from "@/components/desktop-update";
 import { ResizeHandle, useResizableWidth } from "@/components/resize-handle";
@@ -76,6 +77,8 @@ export function App() {
     <div className="flex h-full flex-col lg:flex-row">
       <Sidebar route={route} />
       <main className="scroll-quiet min-h-0 min-w-0 flex-1 overflow-auto">
+        {/* Another machine is the active one: covers every page (they stay mounted underneath). */}
+        <ActiveMachineLock />
         <PathMissingAlert />
         {page === "queue" && <QueuePage />}
         {page === "repos" && <ReposPage />}

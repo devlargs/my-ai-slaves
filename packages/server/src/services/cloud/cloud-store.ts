@@ -45,9 +45,29 @@ export interface CloudStore {
   /** Writes with merge semantics (nested objects merge key by key, see `mergeDeep`). Resolves once saved. */
   write(docs: CloudDoc[]): Promise<void>;
   listen(handlers: CloudListenHandlers): CloudListener;
+  /**
+   * Takes the "active machine" lease (`presence/active`) in a transaction, with `since` / `updatedAt`
+   * set to the server's time. `expectHolder`: take it only if that machine (or nobody, for null) still
+   * holds it (Take over here: two machines clicking at once can't both win); undefined = take it
+   * whoever holds it (signing in). Resolves to whether this machine got it.
+   */
+  claimLease(lease: LeaseClaim, expectHolder?: string | null): Promise<boolean>;
+  /** Updates the lease's `runningTasks` (and `updatedAt`), only while `machineId` still holds it. */
+  setLeaseRunning(machineId: string, runningTasks: number): Promise<void>;
   /** Stops everything (listeners, connections). The saved login stays. */
   close(): Promise<void>;
 }
+
+/** What a machine writes into the lease when it takes it. */
+export interface LeaseClaim {
+  machineId: string;
+  machineName: string;
+  platform: string;
+  runningTasks: number;
+}
+
+/** The lease document's path under `users/{uid}/`. */
+export const LEASE_PATH = "presence/active";
 
 /** Makes a store. The real one loads the Firebase SDK on first call (a dynamic import), never at startup. */
 export type CloudStoreFactory = (config: FirebaseConfig, session: SessionStorage) => CloudStore | Promise<CloudStore>;

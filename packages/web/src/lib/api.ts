@@ -106,6 +106,7 @@ export const api = {
   cloudSignOut: () => request<CloudStatus>("POST", "/cloud/sign-out"),
   cloudChoose: (choice: CloudChoice) => request<CloudStatus>("POST", "/cloud/choice", { choice }),
   cloudSync: () => request<CloudStatus>("POST", "/cloud/sync"),
+  cloudTakeOver: () => request<CloudStatus>("POST", "/cloud/take-over"),
 
   getVisibility: () => request<Visibility>("GET", "/visibility"),
   setVisibility: (body: SetVisibilityRequest) => request<Visibility>("PUT", "/visibility", body),

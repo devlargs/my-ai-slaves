@@ -9,7 +9,8 @@
  *   repos/{id}            repo settings; a repo on this machine has one path per machine
  *   prompts/library       the Prompts library (text + attachment references, never the files)
  *   repoPrompts/{repoId}  a repo's prompts
- *   machines/{machineId}  the machines that sync (name, platform, last seen)
+ *   machines/{machineId}  the machines that sync (name, platform, last seen, running tasks)
+ *   presence/active       which machine is the active one (the lease; only one at a time)
  *
  * Every document also has `updatedAt` and `updatedBy` (machine id); a deleted item is a tombstone
  * (`deleted: true`) so a machine that was offline learns about it. Last write wins per document,
@@ -35,8 +36,11 @@ export interface CloudDoc {
 }
 
 /** The collections under `users/{uid}/`, in the order changes from the cloud are applied. */
-export const COLLECTIONS = ["settings", "labels", "accounts", "repos", "prompts", "repoPrompts", "machines"] as const;
+export const COLLECTIONS = ["settings", "labels", "accounts", "repos", "prompts", "repoPrompts", "machines", "presence"] as const;
 export type Collection = (typeof COLLECTIONS)[number];
+
+/** Collections that aren't your settings (never reconciled, never "data in the cloud"). */
+export const MACHINE_COLLECTIONS: ReadonlySet<string> = new Set(["machines", "presence"]);
 
 export const META_KEYS = ["updatedAt", "updatedBy", "deleted"] as const;
 

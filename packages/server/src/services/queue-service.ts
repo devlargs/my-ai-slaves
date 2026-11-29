@@ -175,6 +175,9 @@ export class QueueService {
   private readonly heldAccounts = new Map<string, string[]>();
   /** Whether a commit-graph action is queued or running in a repo (set by the app; none in tests). */
   private repoActionInFlight: (repoId: string) => boolean = () => false;
+  /** Why nothing may start here right now (another machine is the active one), or null. */
+  private machineLock: () => string | null = () => null;
+  private readonly runsChangedListeners: (() => void)[] = [];
   private taskFinished: (task: Task) => Promise<void> = async () => {};
   private readonly runEndedListeners: (() => void)[] = [];
   private readonly buffers = new Map<string, OutputBuffer>();
@@ -368,6 +371,30 @@ export class QueueService {
   /** Lets the scheduler wait for a commit-graph action (pull, rebase…) in a repo before starting a task there. */
   useRepoActionLock(inFlight: (repoId: string) => boolean): void {
     this.repoActionInFlight = inFlight;
+  }
+
+  /**
+   * One active machine at a time (cloud sync): while this returns a reason, no queued task, reply or
+   * fallback starts here. Running tasks go on to the end.
+   */
+  useMachineLock(lockedReason: () => string | null): void {
+    this.machineLock = lockedReason;
+  }
+
+  /** Called whenever a task starts or stops running here (the number of running tasks may have changed). */
+  onRunsChanged(cb: () => void): void {
+    this.runsChangedListeners.push(cb);
+  }
+
+  private runsChanged(): void {
+    for (const listener of this.runsChangedListeners) listener();
+  }
+
+  /** The tasks running (or starting) here, as the app shows them: tasks on hidden repos are left out. */
+  async runningTasks(): Promise<{ id: string; title: string }[]> {
+    const ids = new Set([...this.live.keys(), ...this.starting.keys()]);
+    if (ids.size === 0) return [];
+    return (await this.list()).filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title }));
   }
 
   /** Called (not awaited) after a task is marked finished, e.g. to close the GitHub issue it came from. */
@@ -972,8 +999,14 @@ export class QueueService {
     const notes = new Map<string, string>();
     let wakeAt: number | null = null;
 
+    const locked = this.machineLock();
     for (const task of tasks) {
       if (task.status !== "pending") continue;
+      // Another machine is the active one: nothing new starts here (take over to start the queue again).
+      if (locked) {
+        notes.set(task.id, locked);
+        continue;
+      }
       // A hidden repo (Settings → Security): its tasks wait until it is shown again.
       const hiddenRepo = hiddenRepoOf(task, hidden);
       if (hiddenRepo) {
@@ -1041,6 +1074,11 @@ export class QueueService {
         notes.set(task.id, "Waiting for an account being deleted.");
         continue;
       }
+      // Locked while this pass awaited something: stop here (nothing awaits between this and startRun).
+      if (this.machineLock()) {
+        this.tickAgain = true;
+        break;
+      }
       running += 1;
       for (const id of taskRepos) busyRepos.add(id);
       await this.startRun(task, repo, pick.account, isReply, taskRepos, usedAccounts);
@@ -1093,10 +1131,12 @@ export class QueueService {
     // Held before the first await: a graph action clicked (or an account deleted) while the task starts is refused.
     this.starting.set(task.id, taskRepos);
     this.heldAccounts.set(task.id, usedAccounts);
+    this.runsChanged();
     try {
       await this.launch(task, repo, account, isReply);
     } finally {
       this.starting.delete(task.id);
+      if (!this.live.has(task.id)) this.runsChanged(); // never spawned
       // Never spawned: free its accounts (unless a newer run of the task, e.g. a fallback, holds them now).
       if (!this.live.has(task.id) && this.heldAccounts.get(task.id) === usedAccounts) this.heldAccounts.delete(task.id);
     }
@@ -1277,6 +1317,7 @@ export class QueueService {
     this.live.delete(run.taskId);
     this.heldAccounts.delete(run.taskId);
     for (const listener of this.runEndedListeners) listener();
+    this.runsChanged();
     const task = (await this.stores.queue.read()).tasks.find((t) => t.id === run.taskId);
     if (!task) {
       void this.tick(); // discarded while it ran: its repos are free again

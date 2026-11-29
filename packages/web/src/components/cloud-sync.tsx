@@ -259,7 +259,7 @@ function SignedIn({ cloud }: { cloud: CloudStatus }) {
       </div>
       {cloud.machines.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <span className="label-mono text-[11px] text-muted-foreground">Machines seen</span>
+          <span className="label-mono text-[11px] text-muted-foreground">Machines seen (one is active at a time)</span>
           <ul className="flex flex-col gap-1">
             {cloud.machines.map((m) => {
               const Icon = m.platform === "darwin" ? LaptopIcon : MonitorIcon;
@@ -268,6 +268,10 @@ function SignedIn({ cloud }: { cloud: CloudStatus }) {
                   <Icon className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 truncate">{m.name}</span>
                   {m.current && <Badge variant="secondary">this one</Badge>}
+                  {m.active && <Badge variant="success">active</Badge>}
+                  {!!m.runningTasks && (
+                    <span className="shrink-0 text-[11px] whitespace-nowrap text-muted-foreground">{m.runningTasks} running</span>
+                  )}
                   <span className="ml-auto shrink-0 text-[11px] whitespace-nowrap text-muted-foreground">
                     {m.lastSeenAt ? `seen ${formatTime(m.lastSeenAt)}` : ""}
                   </span>

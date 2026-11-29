@@ -20,7 +20,10 @@ import {
   initializeFirestore,
   memoryLocalCache,
   onSnapshot,
+  runTransaction,
+  serverTimestamp,
   terminate,
+  Timestamp,
   writeBatch,
 } from "@firebase/firestore";
 import type { FirebaseConfig } from "@my-ai-slaves/shared";
@@ -31,9 +34,20 @@ import {
   type CloudListener,
   type CloudStore,
   type CloudUser,
+  LEASE_PATH,
+  type LeaseClaim,
   type SessionStorage,
 } from "./cloud-store";
-import { COLLECTIONS, type CloudDoc } from "./docs";
+import { COLLECTIONS, type CloudDoc, type DocData } from "./docs";
+
+/** Firestore Timestamps (the lease's server times) → ISO strings, like every other date the app keeps. */
+function plain(value: unknown): unknown {
+  if (value instanceof Timestamp) return value.toDate().toISOString();
+  if (Array.isArray(value)) return value.map(plain);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
+  return value;
+}
+const readData = (d: { data(options?: { serverTimestamps?: "estimate" }): unknown }) => plain(d.data({ serverTimestamps: "estimate" })) as DocData;
 
 /** Firebase's error codes → what to tell you. Never includes the password. */
 const AUTH_MESSAGES: Record<string, string> = {
@@ -179,7 +193,7 @@ export class FirebaseCloudStore implements CloudStore {
           if (!isReady) {
             // Only the server's copy counts for the first read: an empty cache isn't an empty cloud.
             if (fromCache) return;
-            loaded.set(name, snap.docs.map((d) => ({ path: `${name}/${d.id}`, data: d.data() })));
+            loaded.set(name, snap.docs.map((d) => ({ path: `${name}/${d.id}`, data: readData(d) })));
             if (loaded.size === COLLECTIONS.length) {
               isReady = true;
               resolveReady([...loaded.values()].flat());
@@ -189,7 +203,7 @@ export class FirebaseCloudStore implements CloudStore {
           const changed = snap
             .docChanges()
             .filter((c) => c.type !== "removed")
-            .map((c) => ({ path: `${name}/${c.doc.id}`, data: c.doc.data() }));
+            .map((c) => ({ path: `${name}/${c.doc.id}`, data: readData(c.doc) }));
           if (changed.length > 0) handlers.onChange(changed);
         },
         (error) => {
@@ -207,6 +221,38 @@ export class FirebaseCloudStore implements CloudStore {
         for (const stop of stops) stop();
       },
     };
+  }
+
+  async claimLease(lease: LeaseClaim, expectHolder?: string | null): Promise<boolean> {
+    const { uid } = this.user();
+    const db = this.firestore();
+    const ref = doc(db, "users", uid, ...LEASE_PATH.split("/"));
+    try {
+      return await runTransaction(db, async (tx) => {
+        const current = await tx.get(ref);
+        const holder = current.exists() ? ((current.data().machineId as string | undefined) ?? null) : null;
+        if (expectHolder !== undefined && holder !== expectHolder && holder !== lease.machineId) return false;
+        tx.set(ref, { ...lease, since: serverTimestamp(), updatedAt: serverTimestamp() });
+        return true;
+      });
+    } catch (error) {
+      throw firestoreError(error);
+    }
+  }
+
+  async setLeaseRunning(machineId: string, runningTasks: number): Promise<void> {
+    const { uid } = this.user();
+    const db = this.firestore();
+    const ref = doc(db, "users", uid, ...LEASE_PATH.split("/"));
+    try {
+      await runTransaction(db, async (tx) => {
+        const current = await tx.get(ref);
+        if (!current.exists() || current.data().machineId !== machineId) return;
+        tx.set(ref, { runningTasks, updatedAt: serverTimestamp() }, { merge: true });
+      });
+    } catch (error) {
+      throw firestoreError(error);
+    }
   }
 
   async close(): Promise<void> {

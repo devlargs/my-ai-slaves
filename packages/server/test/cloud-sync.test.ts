@@ -276,8 +276,10 @@ describe("cloud sync", () => {
     await settle();
 
     const collections = new Set(Object.keys(cloud.all()).map((p) => p.split("/")[0]));
-    expect([...collections].sort()).toEqual(["accounts", "labels", "machines", "prompts", "repoPrompts", "repos", "settings"]);
-    const uploaded = JSON.stringify(cloud.writes);
+    expect([...collections].sort()).toEqual(["accounts", "labels", "machines", "presence", "prompts", "repoPrompts", "repos", "settings"]);
+    // The lease (one active machine) has a `since` of its own: only these fields.
+    expect(Object.keys(cloud.all()["presence/active"] ?? {}).sort()).toEqual(["machineId", "machineName", "platform", "runningTasks", "since", "updatedAt"]);
+    const uploaded = JSON.stringify(cloud.writes.filter((w) => w.path !== "presence/active"));
     for (const local of ["QUEUED-TASK-MESSAGE", "ACTIVITY-LINE", "ETAG-VALUE", "4242", "since", "desktop", "cloud-session"]) {
       expect(uploaded).not.toContain(local);
     }
@@ -298,7 +300,8 @@ describe("cloud sync", () => {
       await m.stores.settings.update(() => current);
     };
 
-    // The PC edits while offline (10:00); the Mac edits later (10:05) and uploads.
+    // The PC (the active one: it signed in last) edits while offline (10:00); meanwhile the Mac takes
+    // over, edits later (10:05) and uploads.
     pc.store().goOffline();
     pc.at("2026-11-30T10:00:00Z");
     await save(pc, (s) => {
@@ -306,6 +309,7 @@ describe("cloud sync", () => {
       s.committers = [{ id: "c1", name: "PC Person", email: "pc@example.com", label: null }];
     });
     await settle();
+    await mac.sync.takeOver();
     mac.at("2026-11-30T10:05:00Z");
     await save(mac, (s) => {
       s.basePrompt = "from the Mac";
@@ -321,13 +325,15 @@ describe("cloud sync", () => {
     expect(cloud.all()["settings/committers"]?.committers).toEqual([expect.objectContaining({ id: "c1" })]);
     expect((await mac.stores.settings.read()).committers.map((c) => c.id)).toEqual(["c1"]);
 
-    // The other way round: a newer edit on the PC (10:10) beats an older one waiting on the Mac (10:06).
+    // The other way round: a newer edit on the PC (10:10, after taking over) beats an older one
+    // waiting on the Mac (10:06, made offline while it was the active one).
     mac.store().goOffline();
     mac.at("2026-11-30T10:06:00Z");
     await save(mac, (s) => {
       s.maxParallelTasks = 3;
     });
     await settle();
+    await pc.sync.takeOver();
     pc.at("2026-11-30T10:10:00Z");
     await save(pc, (s) => {
       s.maxParallelTasks = 5;
@@ -414,6 +420,7 @@ describe("cloud sync", () => {
     await settle();
 
     pc.busy.add(repo.id); // a task runs there on the PC
+    await mac.sync.takeOver(); // the PC's task goes on to the end
     await mac.repos.update(repo.id, { name: "Renamed" });
     await settle();
     expect((await pc.repos.get(repo.id)).name).toBe("app");

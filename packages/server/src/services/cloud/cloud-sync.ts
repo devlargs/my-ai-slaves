@@ -13,7 +13,10 @@
  * a Firestore listener while the app is open. Nothing polls. Signed out, none of this runs.
  */
 import { randomUUID } from "node:crypto";
+import { hostname as osHostname } from "node:os";
 import {
+  type CloudActiveMachine,
+  type CloudFile,
   ClaudeCodeSettings,
   type CloudChoice,
   type CloudMachine,
@@ -37,7 +40,15 @@ import { badRequest, conflict } from "../common";
 import type { PromptLibrary } from "../prompt-library";
 import type { RepoService, SyncedRepoFields } from "../repo-service";
 import { saveSettings } from "../settings";
-import { type CloudCredentials, CloudError, type CloudListener, type CloudStore, type CloudStoreFactory, type CloudUser } from "./cloud-store";
+import {
+  type CloudCredentials,
+  CloudError,
+  type CloudListener,
+  type CloudStore,
+  type CloudStoreFactory,
+  type CloudUser,
+  LEASE_PATH,
+} from "./cloud-store";
 import {
   binaryFor,
   type CloudDoc,
@@ -51,6 +62,7 @@ import {
   type LocalData,
   localDocs,
   localStamp,
+  MACHINE_COLLECTIONS,
   mergeDeep,
   otherPathOf,
   remoteHash,
@@ -75,6 +87,14 @@ export interface CloudSyncDeps {
   onStatus: (status: CloudStatus) => void;
   /** After pulled changes were applied (the queue re-checks what can run, lists are re-sent). */
   onApplied?: () => void;
+  /** Tasks running here, as the app shows them (hidden repos left out): the lock overlay and `runningTasks`. */
+  runningTasks?: () => Promise<{ id: string; title: string }[]>;
+  /** Another machine became the active one (true), or this one is again (false). */
+  onLockChanged?: (locked: boolean) => void;
+  /** A system notification, for when this machine gets locked (the desktop app shows it only in the background). */
+  onNotify?: (title: string, body: string) => void;
+  /** This machine's own name (default: the OS hostname). */
+  hostname?: () => string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   now?: () => Date;
@@ -126,6 +146,26 @@ export class CloudSync {
   /** Whether a window of the app is the active one (told by the page over the WebSocket). */
   private windowActive = false;
 
+  // ── one active machine at a time (the lease, `presence/active`) ──
+  private prepared = false;
+  private machineId: string | null = null;
+  /** The lease was read from the server since connecting (until then, the last known holder counts). */
+  private leaseKnown = false;
+  /** The last known holder, kept in cloud.json so a start while offline knows whether it was locked. */
+  private lastActive: CloudFile["activeMachine"] = null;
+  /** Signing in here makes this machine the active one: never locked while that claim waits. */
+  private forceClaim = false;
+  /** Take over here, clicked: the holder seen then (it must still hold it). Waits while Firebase is unreachable. */
+  private pendingTakeOver: { expect: string | null } | null = null;
+  private takeOverLost: string | null = null;
+  private claiming: Promise<void> | null = null;
+  private wasLocked = false;
+  /** When this machine got locked (local clock, only compared with this machine's own `dirty` stamps). */
+  private lockedAt: string | null = null;
+  /** The `runningTasks` last written to this machine's document (null = not written since connecting). */
+  private runningWritten: number | null = null;
+  private runningChain: Promise<void> = Promise.resolve();
+
   constructor(private readonly deps: CloudSyncDeps) {
     this.now = deps.now ?? (() => new Date());
     this.env = deps.env ?? process.env;
@@ -143,11 +183,30 @@ export class CloudSync {
    * nothing happens: no file is written, the Firebase SDK isn't loaded, nothing connects or waits.
    */
   async init(): Promise<void> {
+    await this.prepare();
+    const config = await this.config();
+    if (!config || !this.wanted) return this.publish();
+    await this.reconnect(config);
+  }
+
+  /**
+   * Reads what is needed to know, before anything runs, whether this machine starts locked (a saved
+   * login and another machine last known as the active one). Reads only; writes nothing. The server
+   * awaits it before the queue starts.
+   */
+  async prepare(): Promise<void> {
+    if (this.prepared) return;
+    this.prepared = true;
     const config = await this.config();
     const hasSession = Object.keys((await this.deps.stores.cloudSession.read()).entries).length > 0;
-    if (!config || !hasSession) return this.publish();
+    if (!config || !hasSession) return;
+    const cloud = await this.deps.stores.cloud.read();
+    this.machineId = cloud.machineId;
+    this.lastActive = cloud.activeMachine ?? null;
     this.wanted = true;
-    await this.reconnect(config);
+    // Locked from the start, quietly (no notification for how the app was left).
+    this.wasLocked = this.isLocked();
+    this.lockedAt = this.wasLocked ? formatLocalIso(this.now()) : null;
   }
 
   /** Opens the store and restores the saved login; a failure is shown and retried (with backoff). */
@@ -213,11 +272,22 @@ export class CloudSync {
   /** This machine's id in the cloud, made the first time you sign in (not before: signed out, nothing is written). */
   private async ensureMachine(): Promise<void> {
     const cloud = await this.deps.stores.cloud.read();
-    if (cloud.machineId && cloud.machineName) return;
-    await this.deps.stores.cloud.update((c) => {
+    if (cloud.machineId && cloud.machineName) {
+      this.machineId = cloud.machineId;
+      return;
+    }
+    const saved = await this.deps.stores.cloud.update((c) => {
       c.machineId ??= randomUUID();
       if (!c.machineName) c.machineName = localMachineName(this.platform);
     });
+    this.machineId = saved.machineId;
+  }
+
+  /** "Largs-MacBook-Pro (Mac)": the kind of machine plus its own name, so two Macs can be told apart. */
+  private displayName(): string {
+    const kind = localMachineName(this.platform);
+    const host = (this.deps.hostname ?? osHostname)().split(".")[0]?.trim() ?? "";
+    return host ? `${host} (${kind})` : kind;
   }
 
   async shutdown(): Promise<void> {
@@ -243,6 +313,8 @@ export class CloudSync {
         platform: typeof data.platform === "string" ? data.platform : "",
         lastSeenAt: typeof data.lastSeenAt === "string" ? data.lastSeenAt : null,
         current: idOf(path) === cloud.machineId,
+        active: idOf(path) === this.holderId(),
+        runningTasks: typeof data.runningTasks === "number" ? data.runningTasks : 0,
       });
     }
     machines.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name));
@@ -258,7 +330,202 @@ export class CloudSync {
       machines,
       pathMissing: this.user ? await this.pathMissing() : { count: 0, firstRepoId: null },
       revision: this.revision,
+      ...(this.signedIn() ? { lock: await this.lockStatus() } : {}),
     };
+  }
+
+  // ── one active machine ──────────────────────────────────────────────────
+
+  private signedIn(): boolean {
+    return this.wanted || this.user !== null;
+  }
+
+  /** The machine holding the lease: the server's copy once read, else the last one known here. */
+  private holderId(): string | null {
+    if (!this.signedIn()) return null;
+    if (this.leaseKnown) {
+      const id = this.remote.get(LEASE_PATH)?.machineId;
+      return typeof id === "string" ? id : null;
+    }
+    return this.lastActive?.machineId ?? null;
+  }
+
+  /**
+   * Another machine is the active one. Signed out: never. While unsure (offline), the last known state
+   * holds: an active machine stays usable, a locked one stays locked.
+   */
+  isLocked(): boolean {
+    if (!this.signedIn() || this.forceClaim || !this.machineId) return false;
+    const holder = this.holderId();
+    return holder !== null && holder !== this.machineId;
+  }
+
+  /** Why nothing may start or change here (the queue's note and the 423 message), or null. */
+  lockedReason(): string | null {
+    if (!this.isLocked()) return null;
+    return `My AI Slaves is active on ${this.activeMachine()?.name ?? "another computer"}. Take over here to use this one.`;
+  }
+
+  private activeMachine(): CloudActiveMachine | null {
+    const id = this.holderId();
+    if (!id) return null;
+    const lease = this.leaseKnown ? this.remote.get(LEASE_PATH) : undefined;
+    const known = lease
+      ? {
+          name: typeof lease.machineName === "string" ? lease.machineName : "",
+          platform: typeof lease.platform === "string" ? lease.platform : "",
+          since: typeof lease.since === "string" ? lease.since : null,
+        }
+      : (this.lastActive ?? { name: "", platform: "", since: null });
+    const machine = this.remote.get(`machines/${id}`);
+    const running = typeof machine?.runningTasks === "number" ? machine.runningTasks : typeof lease?.runningTasks === "number" ? lease.runningTasks : 0;
+    const kind = localMachineName(known.platform);
+    return { machineId: id, name: known.name || (typeof machine?.name === "string" ? machine.name : kind), kind, platform: known.platform, since: known.since, runningTasks: running };
+  }
+
+  private async lockStatus(): Promise<NonNullable<CloudStatus["lock"]>> {
+    const locked = this.isLocked();
+    return {
+      locked,
+      active: this.activeMachine(),
+      running: locked ? ((await this.deps.runningTasks?.().catch(() => [])) ?? []) : [],
+      takeOverPending: locked && this.pendingTakeOver !== null,
+    };
+  }
+
+  /**
+   * Take over here: makes this machine the active one (a Firestore transaction, so of two machines
+   * clicking at once exactly one wins). With Firebase unreachable it waits and is applied once it's back.
+   */
+  async takeOver(): Promise<CloudStatus> {
+    if (!this.signedIn()) throw conflict("Sign in first.");
+    if (!this.isLocked()) return this.status();
+    this.pendingTakeOver = { expect: this.holderId() };
+    this.takeOverLost = null;
+    await this.publish();
+    await this.flushClaim();
+    const lost = this.takeOverLost;
+    this.takeOverLost = null;
+    if (lost) throw conflict(lost);
+    return this.status();
+  }
+
+  /** Sends the waiting claim (sign-in or Take over here) once connected and online. */
+  private flushClaim(): Promise<void> {
+    if (this.claiming) return this.claiming.then(() => (this.forceClaim || this.pendingTakeOver ? this.flushClaim() : undefined));
+    const run = (async () => {
+      const store = this.store;
+      const machineId = this.machineId;
+      if (!store || !this.user || !machineId || !this.online || !this.leaseKnown) return;
+      const force = this.forceClaim;
+      const pending = this.pendingTakeOver;
+      if (!force && !pending) return;
+      const running = (await this.deps.runningTasks?.().catch(() => [])) ?? [];
+      const claim = { machineId, machineName: this.displayName(), platform: this.platform, runningTasks: running.length };
+      let won: boolean;
+      try {
+        won = await store.claimLease(claim, force ? undefined : pending?.expect);
+      } catch (error) {
+        if (this.store !== store) return;
+        const code = error instanceof CloudError ? error.code : "";
+        // Unreachable: it stays waiting and is sent again once Firebase is back.
+        if (["unavailable", "deadline-exceeded", "failed-precondition", "cancelled"].includes(code) || !this.online) return;
+        if (force) this.forceClaim = false;
+        if (this.pendingTakeOver === pending) this.pendingTakeOver = null;
+        if (pending) this.takeOverLost = `Couldn't take over: ${(error as Error).message}`;
+        console.warn(`[cloud] claiming the active machine: ${(error as Error).message}`);
+        await this.leaseUpdated();
+        return;
+      }
+      if (this.store !== store) return;
+      if (force) this.forceClaim = false;
+      if (this.pendingTakeOver === pending) this.pendingTakeOver = null;
+      if (won) {
+        // As Firestore will have it (the echo brings the server's times).
+        const before = this.remote.get(LEASE_PATH);
+        this.remote.set(LEASE_PATH, { ...claim, since: before?.machineId === machineId ? before.since : null });
+      } else if (pending) {
+        this.takeOverLost = `${this.activeMachine()?.name ?? "Another computer"} took over first. Take over again to use this one.`;
+      }
+      await this.leaseUpdated();
+    })().finally(() => {
+      this.claiming = null;
+    });
+    this.claiming = run;
+    return run;
+  }
+
+  /** The lease changed (read, pushed, claimed): remember the holder, lock or unlock. */
+  private async leaseUpdated(): Promise<void> {
+    if (this.leaseKnown && this.user) {
+      const lease = this.remote.get(LEASE_PATH);
+      const next =
+        lease && typeof lease.machineId === "string"
+          ? {
+              machineId: lease.machineId,
+              name: typeof lease.machineName === "string" ? lease.machineName : "",
+              platform: typeof lease.platform === "string" ? lease.platform : "",
+              since: typeof lease.since === "string" ? lease.since : null,
+            }
+          : null;
+      if (JSON.stringify(next) !== JSON.stringify(this.lastActive ?? null)) {
+        this.lastActive = next;
+        await this.deps.stores.cloud
+          .update((c) => {
+            c.activeMachine = next;
+          })
+          .catch(() => undefined);
+      }
+    }
+    await this.publish();
+  }
+
+  /** Locks or unlocks when the state changed (called on every status publish). */
+  private checkLock(): void {
+    const locked = this.isLocked();
+    if (locked === this.wasLocked) return;
+    this.wasLocked = locked;
+    this.lockedAt = locked ? formatLocalIso(this.now()) : null;
+    if (locked) {
+      // Running tasks finish; one notification if the window isn't the one in use (no sound, no repeat).
+      if (!this.windowActive) this.deps.onNotify?.(`My AI Slaves is now active on ${this.otherName()}`, "Changes made there sync here.");
+    } else if (this.isLinked()) {
+      this.schedule(0); // anything held back while locked goes up now
+    }
+    this.deps.onLockChanged?.(locked);
+  }
+
+  /** "your PC" (or the full name when it's the same kind of machine as this one). */
+  private otherName(): string {
+    const active = this.activeMachine();
+    if (!active) return "another computer";
+    return active.kind !== localMachineName(this.platform) && active.kind !== "computer" ? `your ${active.kind}` : active.name;
+  }
+
+  /** A task started or stopped here: `runningTasks` is written only when the number changed. */
+  runsChanged(): void {
+    if (!this.user || !this.store) return;
+    this.runningChain = this.runningChain.then(() => this.writeRunning()).catch(() => undefined);
+  }
+
+  private async writeRunning(): Promise<void> {
+    const store = this.store;
+    const machineId = this.machineId;
+    if (!store || !this.user || !machineId) return;
+    const count = ((await this.deps.runningTasks?.().catch(() => [])) ?? []).length;
+    if (count !== this.runningWritten) {
+      this.runningWritten = count;
+      const path = `machines/${machineId}`;
+      const data = { runningTasks: count, updatedAt: formatLocalIso(this.now()), updatedBy: machineId };
+      this.remote.set(path, mergeDeep(this.remote.get(path) ?? {}, data));
+      try {
+        await store.write([{ path, data }]);
+        if (this.leaseKnown && this.holderId() === machineId) await store.setLeaseRunning(machineId, count);
+      } catch {
+        this.runningWritten = null; // written again with the next change
+      }
+    }
+    await this.publish();
   }
 
   async setConfig(input: unknown): Promise<CloudStatus> {
@@ -285,9 +552,12 @@ export class CloudSync {
       await this.closeStore();
       const user = await (await this.open(config)).signIn(credentials);
       this.wanted = true;
+      // The machine you sign in on becomes the active one (the others lock).
+      this.forceClaim = true;
       await this.connect(user);
     } catch (error) {
       this.wanted = false;
+      this.forceClaim = false;
       await this.store?.signOut();
       await this.closeStore();
       await this.deps.stores.cloudSession.remove();
@@ -320,6 +590,11 @@ export class CloudSync {
     if (wasSignedIn) this.revision++; // the pages reload: no repo is path-missing any more
     this.user = null;
     this.remote.clear();
+    // Signed out, nothing is ever locked. The lease stays as it is: the next sign-in or take over claims it.
+    this.forceClaim = false;
+    this.pendingTakeOver = null;
+    this.runningWritten = null;
+    this.lastActive = null;
     this.error = null;
     this.setState("signed-out");
     return this.status();
@@ -377,6 +652,7 @@ export class CloudSync {
   }
 
   private async closeStore(): Promise<void> {
+    this.leaseKnown = false;
     this.listener?.stop();
     this.listener = null;
     const store = this.store;
@@ -407,6 +683,8 @@ export class CloudSync {
         this.online = s.online;
         if (this.state === "offline" && s.online) this.setState("synced");
         else if (!s.online && (this.state === "synced" || this.state === "syncing")) this.setState("offline");
+        // Back online: a Take over here clicked meanwhile is sent now.
+        if (s.online) void this.flushClaim();
       },
     });
     this.listener = listener;
@@ -414,10 +692,15 @@ export class CloudSync {
     if (this.listener !== listener) return; // signed out meanwhile
     this.retryAttempt = 0;
     this.remote = new Map(docs.map((d) => [d.path, d.data]));
+    this.leaseKnown = true;
+    // Nobody holds the lease yet (the first machine, or ones from before it existed): take it if still free.
+    if (!this.remote.has(LEASE_PATH) && !this.forceClaim && !this.pendingTakeOver) this.pendingTakeOver = { expect: null };
+    await this.leaseUpdated();
     await this.seen();
+    await this.flushClaim();
 
     if (cloud.linkedUid === user.uid) return this.sync("normal");
-    const cloudEmpty = ![...this.remote.keys()].some((p) => collectionOf(p) !== "machines");
+    const cloudEmpty = ![...this.remote.keys()].some((p) => !MACHINE_COLLECTIONS.has(collectionOf(p)));
     if (cloudEmpty) return this.firstSync("upload");
     if (isBlankLocal(await this.localData())) {
       await this.deps.stores.backupForSync();
@@ -431,9 +714,12 @@ export class CloudSync {
     const cloud = await this.deps.stores.cloud.read();
     if (!cloud.machineId || !this.store) return;
     const path = `machines/${cloud.machineId}`;
+    const running = ((await this.deps.runningTasks?.().catch(() => [])) ?? []).length;
+    this.runningWritten = running;
     const data = {
-      name: cloud.machineName || localMachineName(this.platform),
+      name: this.displayName(),
       platform: this.platform,
+      runningTasks: running,
       lastSeenAt: formatLocalIso(this.now()),
       updatedAt: formatLocalIso(this.now()),
       updatedBy: cloud.machineId,
@@ -464,6 +750,8 @@ export class CloudSync {
 
   private remoteChanged(docs: CloudDoc[]): void {
     for (const d of docs) this.remote.set(d.path, d.data);
+    // Another machine signed in or took over (or this one's claim came back): lock or unlock now.
+    if (docs.some((d) => d.path === LEASE_PATH)) void this.leaseUpdated();
     if (this.isLinked()) this.schedule(0);
     else void this.publish(); // e.g. a machine signing in shows up in the list
   }
@@ -529,8 +817,9 @@ export class CloudSync {
     const paths = new Set([...mine.keys(), ...this.remote.keys(), ...Object.keys(synced)]);
     const pushes: CloudDoc[] = [];
     const applies: string[] = [];
+    const fresh = new Set<string>();
     for (const path of paths) {
-      if (collectionOf(path) === "machines") continue;
+      if (MACHINE_COLLECTIONS.has(collectionOf(path))) continue;
       const L = mine.get(path) ?? null;
       const Lh = L ? hashDoc(L) : null;
       const R = this.remote.get(path);
@@ -538,8 +827,10 @@ export class CloudSync {
       const agreed = synced[path];
       if (Rh === undefined) {
         // The cloud never had it: a new item here (or one deleted here before it was ever uploaded).
-        if (Lh !== null) pushes.push(this.doc(path, L as DocData, machineId, now));
-        else delete synced[path];
+        if (Lh !== null) {
+          pushes.push(this.doc(path, L as DocData, machineId, now));
+          fresh.add(path);
+        } else delete synced[path];
         continue;
       }
       if (Lh === Rh) {
@@ -565,6 +856,13 @@ export class CloudSync {
       else applies.push(path);
     }
 
+    // Locked (another machine is the active one): pulls go on, nothing is pushed, except edits made
+    // here before the lock (e.g. offline while this one was active): those sync newest-wins as usual.
+    if (this.isLocked()) {
+      const lockedAt = this.lockedAt ? new Date(this.lockedAt).getTime() : 0;
+      const held = pushes.filter((d) => !fresh.has(d.path) && !(dirty[d.path] && new Date(dirty[d.path] as string).getTime() <= lockedAt));
+      for (const d of held) pushes.splice(pushes.indexOf(d), 1);
+    }
     if (pushes.length > 0 || applies.length > 0) this.setState(this.online ? "syncing" : "offline");
     // The cloud's changes, through the same services the pages use.
     let applied = 0;
@@ -601,7 +899,18 @@ export class CloudSync {
     // This machine's changes. The local copy of the cloud is updated at once (as Firestore merges),
     // so a sync before the echo arrives doesn't mistake the old copy for a change from elsewhere.
     if (pushes.length > 0) {
-      await store.write(pushes);
+      try {
+        await store.write(pushes);
+      } catch (error) {
+        // Keep when the edits were made (offline, say): the newest-wins check needs it later.
+        await this.deps.stores.cloud
+          .update((c) => {
+            c.synced = synced;
+            c.dirty = dirty;
+          })
+          .catch(() => undefined);
+        throw error;
+      }
       for (const d of pushes) {
         this.remote.set(d.path, mergeDeep(this.remote.get(d.path) ?? {}, d.data));
         synced[d.path] = { hash: isTombstone(d.data) ? null : remoteHash(d.path, this.remote.get(d.path) as DocData, machineId), at: now };
@@ -774,6 +1083,7 @@ export class CloudSync {
 
   /** Sends the status to the page when anything in it changed. Never throws. */
   async publish(): Promise<void> {
+    this.checkLock();
     let status: CloudStatus;
     try {
       status = await this.status();
@@ -787,8 +1097,8 @@ export class CloudSync {
   }
 
   /** For tests: the machine id and what is known about the cloud. */
-  get debug(): { remote: Map<string, DocData>; state: CloudSyncState } {
-    return { remote: this.remote, state: this.state };
+  get debug(): { remote: Map<string, DocData>; state: CloudSyncState; timers: number } {
+    return { remote: this.remote, state: this.state, timers: Number(this.pushTimer !== null) + Number(this.retryTimer !== null) };
   }
 }
 

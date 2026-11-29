@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **One active machine at a time** ("Take over here"): signed in on more than one computer, only one is
+  active. The one you sign in on takes over and the others lock behind a full-screen "My AI Slaves is
+  active on your PC" overlay with **Take over here**. The lock is enforced by the server: changes get
+  423 Locked, no queued task, reply or fallback starts, GitHub issue polling stops, and running tasks
+  finish (watch them read-only). Machines are named by kind and hostname ("Largs-MacBook-Pro (Mac)"); the
+  Cloud sync card shows which one is active, and the desktop app shows one silent notification when it
+  gets locked in the background. One lease document (`presence/active`) taken in a Firestore transaction,
+  watched through the existing listener: no heartbeat, no polling. Signed out, nothing ever locks.
+
 - **Cloud sync is optional, for real**: signed out (or with no Firebase config) the app is exactly the one
   you had before sync. The Firebase SDK is only loaded when you sign in or a saved login is restored; a
   data folder from an earlier release starts without any file being rewritten or added (no `cloud.json`

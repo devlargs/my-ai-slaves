@@ -10,6 +10,8 @@ import {
   type CloudListener,
   type CloudStore,
   type CloudUser,
+  LEASE_PATH,
+  type LeaseClaim,
   type SessionStorage,
 } from "../../src/services/cloud/cloud-store";
 import { type CloudDoc, type DocData, mergeDeep } from "../../src/services/cloud/docs";
@@ -23,6 +25,21 @@ export class MemoryCloud {
   readonly stores = new Set<MemoryCloudStore>();
   /** Every write, in order (what was uploaded, for "never uploaded" checks). */
   readonly writes: CloudDoc[] = [];
+  /** Per uid + path: bumped on every write (what a transaction checks before it commits). */
+  private readonly versions = new Map<string, number>();
+  /** Transactions run (each read of the lease is one). */
+  transactions = 0;
+  /** The "server's clock" (serverTimestamp()): its own, never a machine's. */
+  private serverTick = Date.parse("2026-11-30T01:00:00Z");
+
+  serverTime(): string {
+    this.serverTick += 1000;
+    return new Date(this.serverTick).toISOString();
+  }
+
+  version(uid: string, path: string): number {
+    return this.versions.get(`${uid}/${path}`) ?? 0;
+  }
 
   factory = (_config: FirebaseConfig, session: SessionStorage): MemoryCloudStore => {
     const store = new MemoryCloudStore(this, session);
@@ -49,6 +66,7 @@ export class MemoryCloud {
     const store = this.userDocs(uid);
     for (const d of docs) {
       store.set(d.path, mergeDeep(store.get(d.path) ?? {}, structuredClone(d.data)));
+      this.versions.set(`${uid}/${d.path}`, this.version(uid, d.path) + 1);
       this.writes.push(structuredClone(d));
     }
     const changed = docs.map((d) => ({ path: d.path, data: structuredClone(store.get(d.path) as DocData) }));
@@ -104,6 +122,45 @@ export class MemoryCloudStore implements CloudStore {
     if (!this.uid) throw new CloudError("Not signed in.");
     if (this.offline) throw new CloudError("Offline.", "unavailable");
     this.cloud.write(this.uid, docs);
+  }
+
+  /**
+   * Like Firestore's runTransaction: read, (yield, so another machine can run its own meanwhile), and
+   * commit only if nothing was written in between; otherwise run again with the new copy.
+   */
+  private async transaction(path: string, body: (current: DocData | undefined) => DocData | null): Promise<void> {
+    if (!this.uid) throw new CloudError("Not signed in.");
+    const uid = this.uid;
+    for (;;) {
+      if (this.offline) throw new CloudError("Offline.", "unavailable");
+      this.cloud.transactions++;
+      const version = this.cloud.version(uid, path);
+      const current = structuredClone(this.cloud.userDocs(uid).get(path));
+      await new Promise((r) => setTimeout(r, 0));
+      if (this.offline) throw new CloudError("Offline.", "unavailable");
+      if (this.cloud.version(uid, path) !== version) continue;
+      const next = body(current);
+      if (next) this.cloud.write(uid, [{ path, data: next }]);
+      return;
+    }
+  }
+
+  async claimLease(lease: LeaseClaim, expectHolder?: string | null): Promise<boolean> {
+    let won = false;
+    await this.transaction(LEASE_PATH, (current) => {
+      const holder = typeof current?.machineId === "string" ? current.machineId : null;
+      won = expectHolder === undefined || holder === expectHolder || holder === lease.machineId;
+      if (!won) return null;
+      const at = this.cloud.serverTime();
+      return { ...lease, since: at, updatedAt: at };
+    });
+    return won;
+  }
+
+  async setLeaseRunning(machineId: string, runningTasks: number): Promise<void> {
+    await this.transaction(LEASE_PATH, (current) =>
+      current?.machineId === machineId ? { runningTasks, updatedAt: this.cloud.serverTime() } : null,
+    );
   }
 
   listen(handlers: CloudListenHandlers): CloudListener {

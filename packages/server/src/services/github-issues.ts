@@ -88,6 +88,9 @@ class GhError extends Error {}
  * Uses the gh CLI's own login (no token stored) and ETags, so an unchanged list costs no rate limit.
  */
 export class GithubIssueWatcher {
+  /** Another machine is the active one (cloud sync): no issue is polled or queued here meanwhile. */
+  private paused: () => boolean = () => false;
+
   private readonly gh: { command: string; args: string[] };
   private readonly now: () => Date;
   private readonly statuses = new Map<string, IssueStatus>();
@@ -104,8 +107,13 @@ export class GithubIssueWatcher {
     return this.statuses.get(repoId) ?? { slug: null, lastPollAt: null, error: null };
   }
 
+  pauseWhile(paused: () => boolean): void {
+    this.paused = paused;
+  }
+
   /** Polls when Settings' interval (githubIssuePollMinutes) has passed since the last poll. */
   async pollIfDue(): Promise<void> {
+    if (this.paused()) return;
     const { githubIssuePolling, githubIssuePollMinutes } = await this.deps.stores.settings.read();
     if (!githubIssuePolling) return;
     const due = this.lastPollAllAt === null || this.now().getTime() - this.lastPollAllAt >= githubIssuePollMinutes * 60_000;
@@ -113,6 +121,7 @@ export class GithubIssueWatcher {
   }
 
   async pollAll(): Promise<void> {
+    if (this.paused()) return;
     if (!(await this.deps.stores.settings.read()).githubIssuePolling) return;
     this.lastPollAllAt = this.now().getTime();
     const repos = (await this.deps.repos.list()).filter((r) => !r.hidden && r.githubIssues.mode !== "off" && !this.inFlight.has(r.id));

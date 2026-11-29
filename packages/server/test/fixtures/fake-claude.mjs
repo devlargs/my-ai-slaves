@@ -3,6 +3,7 @@
 //   LIMIT:<label>  → that account hits a usage limit
 //   FAIL           → run fails
 //   SLOW           → waits 30s (for cancel tests)
+//   HOLD           → runs until the file FAKE_HOLD_FILE exists (checked before anything else)
 //   otherwise      → writes out-<label>.txt in cwd and succeeds
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -54,6 +55,9 @@ process.stdin.on("end", async () => {
   const resumeIdx = args.indexOf("--resume");
   const session = resumeIdx >= 0 ? args[resumeIdx + 1] : `sess-${label}-${Date.now()}`;
   out({ type: "system", subtype: "init", session_id: session, model: "fake-model", permissionMode: mode });
+  if (prompt.includes("HOLD") && process.env.FAKE_HOLD_FILE) {
+    while (!existsSync(process.env.FAKE_HOLD_FILE)) await new Promise((r) => setTimeout(r, 30));
+  }
 
   if (prompt.includes(`LIMIT:${label}`)) {
     out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 4102444800 }, session_id: session });

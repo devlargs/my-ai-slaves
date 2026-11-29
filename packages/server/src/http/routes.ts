@@ -51,6 +51,7 @@ import { readHidden, readVisibility, shownUsage } from "../services/visibility";
 import { AttachmentError, type AttachmentStore } from "../storage/attachment-store";
 import type { DataStores } from "../storage/data-stores";
 import type { LoginService } from "../login/login-service";
+import { changesAnything } from "./lock-guard";
 
 export interface RouteDeps {
   stores: DataStores;
@@ -102,6 +103,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return reply.code(500).send({ error: (error as Error).message || "Internal error" });
   });
 
+  // Another machine is the active one (cloud sync): nothing changes here until you take over.
+  // Signed out, `lockedReason` is always null: no lease is read and nothing is refused.
+  app.addHook("onRequest", async (req, reply) => {
+    if (!changesAnything(req.method, req.url)) return;
+    const reason = cloud.lockedReason();
+    if (reason) return reply.code(423).send({ error: reason, locked: true });
+  });
+
   app.get("/api/session", async () => ({ ok: true, dataDir: stores.paths.root }));
 
   app.get("/api/data/recoveries", () => stores.recoveries);
@@ -130,6 +139,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/cloud/sign-out", () => cloud.signOut());
   app.post("/api/cloud/choice", async (req) => cloud.choose(parseBody(CloudChoiceRequest, req.body).choice));
   app.post("/api/cloud/sync", () => cloud.syncNow());
+  app.post("/api/cloud/take-over", () => cloud.takeOver());
 
   // ── visibility (Settings → Security) ──────────────────────────────────────
   // The one place hidden repos and subscriptions are listed. Hiding changes nothing on disk but the

@@ -25,7 +25,7 @@ import {
   TimerResetIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CloudSyncCard } from "@/components/cloud-sync";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { InstallButton, RosettaNotice } from "@/components/desktop-update";
@@ -749,6 +749,13 @@ function CommitterRow({
 
 // ── General settings ────────────────────────────────────────────────────────
 
+/** Unsaved edits in the General card. Committers are saved by their own card, so they don't count here. */
+function generalDirty(data: Settings, draft: UpdateSettingsRequest): boolean {
+  const { updatedAt: _u, committers: _c, defaultCommitterId: _d, ...saved } = data;
+  const { committers: _dc, defaultCommitterId: _dd, ...draftRest } = draft;
+  return JSON.stringify(saved) !== JSON.stringify(draftRest);
+}
+
 function GeneralSettingsCard() {
   const { data, setData } = useApi<Settings>(() => api.getSettings(), [], "settings");
   const [draft, setDraft] = useState<UpdateSettingsRequest | null>(null);
@@ -759,10 +766,15 @@ function GeneralSettingsCard() {
   const hasClaude = accounts.some((a) => a.provider === "claude-code");
   const hasCursorAccount = accounts.some((a) => a.provider === "cursor-agent");
 
+  // Settings pulled from another machine (cloud sync) show at once, unless you have unsaved edits
+  // here: those stay (e.g. made before this machine got locked, still there after Take over here).
+  const shown = useRef<Settings | null>(null);
   useEffect(() => {
     if (!data) return;
     const { updatedAt: _ignored, ...rest } = data;
-    setDraft(rest);
+    const before = shown.current;
+    shown.current = data;
+    setDraft((current) => (current && before && generalDirty(before, current) ? current : rest));
   }, [data]);
 
   if (!draft || !data) {
@@ -775,10 +787,7 @@ function GeneralSettingsCard() {
 
   const claude = draft.providers["claude-code"];
   const cursor = draft.providers["cursor-agent"];
-  // Committers are saved by their own card, so they don't count here.
-  const { updatedAt: _u, committers: _c, defaultCommitterId: _d, ...saved } = data;
-  const { committers: _dc, defaultCommitterId: _dd, ...draftRest } = draft;
-  const dirty = JSON.stringify(saved) !== JSON.stringify(draftRest);
+  const dirty = generalDirty(data, draft);
 
   const set = (patch: Partial<UpdateSettingsRequest>) => setDraft({ ...draft, ...patch });
   const setClaude = (patch: Partial<typeof claude>) =>

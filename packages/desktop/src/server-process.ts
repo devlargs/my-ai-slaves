@@ -37,6 +37,8 @@ export interface ServerHandle {
    */
   stop(opts?: { timeoutMs?: number; resumeRunning?: boolean }): Promise<void>;
   onExit(callback: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  /** A system notification the server asks for (e.g. another machine became the active one). */
+  onNotify(callback: (title: string, body: string) => void): void;
 }
 
 export const DEFAULT_MAX_LOG_BYTES = 5 * 1024 * 1024;
@@ -122,6 +124,12 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   return {
     started,
     onExit: (cb) => exitCallbacks.push(cb),
+    onNotify: (cb) => {
+      child.on("message", (message: unknown) => {
+        const m = message as { type?: string; title?: unknown; body?: unknown } | null;
+        if (m?.type === "notify" && typeof m.title === "string") cb(m.title.slice(0, 200), typeof m.body === "string" ? m.body.slice(0, 500) : "");
+      });
+    },
     async stop({ timeoutMs = 8000, resumeRunning = false } = {}) {
       if (exited) return;
       if (child.connected) child.send({ type: "shutdown", resumeRunning });

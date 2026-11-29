@@ -230,6 +230,20 @@ desktop app also uses 3005 and refuses to start if it's taken).
   page's `window` WS message). A corrupt cloud file is backed up like any other and the app starts signed out.
   `/api/cloud/*` answers signed out with `state: "signed-out"` or a 4xx, never a 500; new response fields are
   optional and additive.
+- **One active machine** (`services/cloud/cloud-sync.ts`, `http/lock-guard.ts`, web
+  `components/active-machine-lock.tsx`): signed in on several machines, only the one holding the lease
+  `users/{uid}/presence/active` is active. Signing in takes it; **Take over here** claims it in a Firestore
+  transaction (`CloudStore.claimLease`, expecting the holder seen: of two clicks exactly one wins); `since` /
+  `updatedAt` are `serverTimestamp()`. It is watched through the same listener (no heartbeat, no polling) and
+  written only on sign-in, take over and when `runningTasks` changes (also on `machines/{machineId}`). The lock
+  is **server-enforced**: every non-GET `/api/*` except `/api/cloud/*` and the prompt preview gets **423**
+  (one `onRequest` hook, not per endpoint); **running tasks finish**; **nothing new starts** (the scheduler's
+  `useMachineLock`: queued tasks, replies, fallbacks) and issue polling pauses; the locked machine keeps
+  pulling but pushes nothing except edits made before it got locked. Offline keeps the last known state
+  (`cloud.json` `activeMachine`; `prepare()` reads it before the queue starts) and a take over waits for
+  Firebase. **Signed out never locks** (no lease read, no 423); signing out doesn't release the lease. The
+  overlay sits over the mounted pages (unsaved form edits survive), names hidden repos' tasks nowhere, and
+  the desktop app shows one silent notification when locked in the background (server → `notify` IPC).
 - Cursor supports **one** account on this Mac (its login lives in the macOS Keychain under a fixed name).
 - **Remote repos (SSH, like VS Code Remote Explorer):** a repo or account can have a `host` (an alias from
   `~/.ssh/config`). For those, git and the CLI run **on that server** via `ssh` (`src/remote/machine.ts`):
