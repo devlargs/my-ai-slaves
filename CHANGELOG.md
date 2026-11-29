@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **CI failure issues** (`.github/workflows/ci-failure-issues.yml`): a failed or timed-out Checks or Release
+  run on `main` opens a `ci-failure` issue with the run, commit, failed jobs and steps and the last 80 log
+  lines of each; later failures comment on it, and the next passing run closes it. See docs/ci.md.
+
 - **One active machine at a time** ("Take over here"): signed in on more than one computer, only one is
   active. The one you sign in on takes over and the others lock behind a full-screen "My AI Slaves is
   active on your PC" overlay with **Take over here**. The lock is enforced by the server: changes get
