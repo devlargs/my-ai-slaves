@@ -1,8 +1,10 @@
-import type { TaskView } from "@my-ai-slaves/shared";
+import { matchesSearch, type TaskView } from "@my-ai-slaves/shared";
 import { InboxIcon, MousePointerClickIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BackBar, PanelHeader } from "@/components/page-header";
+import { SearchField } from "@/components/search-field";
 import { ResizeHandle, useResizableWidth } from "@/components/resize-handle";
+import { useRepoName } from "@/lib/hooks";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Composer } from "./queue/composer";
@@ -51,6 +53,26 @@ export function QueuePage() {
     if (running) setSelectedId(running.id);
   }, [tasks, selectedId]);
 
+  const repoName = useRepoName();
+  const [search, setSearch] = useState("");
+  const shownTasks = useMemo(
+    () =>
+      search.trim()
+        ? tasks.filter((t) =>
+            matchesSearch(search, [
+              t.title,
+              t.message,
+              t.id,
+              t.status,
+              t.currentAccount,
+              t.pendingReply,
+              ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
+            ]),
+          )
+        : tasks,
+    [tasks, search, repoName],
+  );
+
   const listWidth = useResizableWidth({ key: "slaves.queueWidth", initial: 420, min: 300, max: 900, reserve: 640 });
 
   return (
@@ -66,6 +88,11 @@ export function QueuePage() {
             {tasks.length}
           </span>
         </PanelHeader>
+        {tasks.length > 0 && (
+          <div className="border-b border-rule px-3 py-2">
+            <SearchField value={search} onChange={setSearch} placeholder="Search the queue" />
+          </div>
+        )}
         <div className="scroll-quiet min-h-0 flex-1 overflow-auto px-3 py-3">
           {!tasksLoaded ? (
             <p className="px-1 text-[13px] text-muted-foreground">Connecting…</p>
@@ -77,9 +104,12 @@ export function QueuePage() {
                 Write a task below. It runs on the first free account in the repo&apos;s chain.
               </p>
             </div>
+          ) : shownTasks.length === 0 ? (
+            <p className="px-1 text-[13px] text-muted-foreground">No task matches your search.</p>
           ) : (
             <QueueList
-              tasks={tasks}
+              tasks={shownTasks}
+              reorderable={!search.trim()}
               selectedId={selectedId}
               editingDraftId={editingDraft?.id ?? null}
               onSelect={(id) => {

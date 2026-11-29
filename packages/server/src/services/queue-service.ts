@@ -6,6 +6,7 @@ import {
   formatLocalIso,
   type HistoryItem,
   type HistoryPage,
+  matchesSearch,
   QueuedTaskStatus,
   type RawLine,
   type Repo,
@@ -916,8 +917,15 @@ export class QueueService {
   }
 
   /** One page of history (newest first), for the History page's lazy loading. */
-  async historyPage(offset: number, limit: number): Promise<HistoryPage> {
-    const all = await this.history();
+  /** A page of History; `search` keeps the items whose title, message, repo (id or name), account, branch or id match it. */
+  async historyPage(offset: number, limit: number, search = ""): Promise<HistoryPage> {
+    let all = await this.history();
+    if (search.trim()) {
+      const names = new Map((await this.deps.repos.list()).map((r) => [r.id, r.name]));
+      all = all.filter((h) =>
+        matchesSearch(search, [h.title, h.message, h.repo, names.get(h.repo), h.lastAccount, h.branch, h.taskId, h.outcome]),
+      );
+    }
     const items = all.slice(offset, offset + limit);
     const next = offset + items.length;
     return { items, total: all.length, nextOffset: items.length > 0 && next < all.length ? next : null };

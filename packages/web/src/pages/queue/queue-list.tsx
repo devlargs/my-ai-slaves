@@ -17,6 +17,7 @@ export function QueueList({
   editingDraftId,
   onSelect,
   onOpenDraft,
+  reorderable = true,
 }: {
   tasks: TaskView[];
   selectedId: string | null;
@@ -24,9 +25,14 @@ export function QueueList({
   onSelect: (id: string) => void;
   /** A draft opens in the composer instead of the detail pane. */
   onOpenDraft: (id: string) => void;
+  /** Off while a search filters the list: an order of only the shown tasks would drop the others. */
+  reorderable?: boolean;
 }) {
   const repoName = useRepoName();
-  const pendingIds = useMemo(() => new Set(tasks.filter((t) => t.status === "pending").map((t) => t.id)), [tasks]);
+  const pendingIds = useMemo(
+    () => new Set(reorderable ? tasks.filter((t) => t.status === "pending").map((t) => t.id) : []),
+    [tasks, reorderable],
+  );
 
   const reorder = async (ids: string[]) => {
     const byId = new Map(getState().tasks.map((t) => [t.id, t]));

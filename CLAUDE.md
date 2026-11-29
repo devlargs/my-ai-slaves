@@ -59,6 +59,9 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   components/git-graph/ (layout.ts, view-state.ts, columns.ts + date-groups.ts (GitKraken's "today / yesterday /
                   last week…" row dividers) are pure; header (resizable columns), rows, toolbar, sidebar, files,
                   details, menu, rebase dialog) and pages/queue/ (list, composer, task detail) are split by part.
+                  Queue and History have a search box (shared `matchesSearch`: every word in title, message, repo id/name,
+                  account, branch, status or id). The queue filters in the browser (drag-reorder is off while searching);
+                  History is paged, so it searches on the server (`GET /api/history?q=`).
                   A History task has the queue's Live / Diff / History tabs, read-only: its Live output is rebuilt by
                   the server from the task's activity log, and its diff uses the checkout recorded on its first run.
                   Its reply box puts the task back on the queue (QueueService.replyFromHistory, rebuilt from the

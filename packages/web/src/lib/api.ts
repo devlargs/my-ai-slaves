@@ -184,7 +184,8 @@ export const api = {
   finishTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/finish`),
   discardTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/discard`, { confirm: true }),
 
-  history: (offset = 0, limit = 50) => request<HistoryPage>("GET", `/history?offset=${offset}&limit=${limit}`),
+  history: (offset = 0, limit = 50, search = "") =>
+    request<HistoryPage>("GET", `/history?offset=${offset}&limit=${limit}${search ? `&q=${enc(search)}` : ""}`),
   usageStats: () => request<UsageStatsResponse>("GET", "/stats/usage"),
 };
 

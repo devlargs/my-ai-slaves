@@ -935,6 +935,12 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(first).toEqual({ items: [all[0]], total: 2, nextOffset: 1 });
     expect(await queue.historyPage(1, 1)).toEqual({ items: [all[1]], total: 2, nextOffset: null });
     expect(await queue.historyPage(5, 10)).toEqual({ items: [], total: 2, nextOffset: null });
+    expect(await queue.historyPage(0, 10, "NEVER started")).toEqual({
+      items: [all.find((h) => h.taskId === pending.id)],
+      total: 1,
+      nextOffset: null,
+    });
+    expect((await queue.historyPage(0, 10, "no such words")).total).toBe(0);
     expect((await stores.activity.forTask(running.id)).at(-1)?.detail).toContain("Stopped and discarded");
   });
 

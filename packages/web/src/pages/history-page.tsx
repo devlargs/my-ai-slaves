@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DiffPanel } from "@/components/diff-panel";
 import { LiveOutput } from "@/components/live-output";
 import { BackBar, PanelHeader } from "@/components/page-header";
+import { SearchField } from "@/components/search-field";
 import { TaskStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,10 +21,18 @@ export function HistoryPage() {
   // A refresh (or coming back to the page) re-fetches as many items as are already shown, so the
   // list doesn't shrink back to the first page under the user.
   const shownRef = useRef(0);
+  // The search runs on the server (History is paged), a moment after typing stops.
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const value = searchInput.trim();
+    const t = setTimeout(() => setSearch(value), value ? 200 : 0);
+    return () => clearTimeout(t);
+  }, [searchInput]);
   const { data, setData, loading, reload } = useApi<HistoryPageData>(
-    () => api.history(0, Math.max(PAGE_SIZE, Math.ceil(shownRef.current / PAGE_SIZE) * PAGE_SIZE)),
-    [],
-    "history",
+    () => api.history(0, Math.max(PAGE_SIZE, Math.ceil(shownRef.current / PAGE_SIZE) * PAGE_SIZE), search),
+    [search],
+    search ? `history?q=${search}` : "history",
   );
   shownRef.current = data?.items.length ?? 0;
   const items = data?.items;
@@ -39,7 +48,7 @@ export function HistoryPage() {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const page = await attempt(api.history(nextOffset, PAGE_SIZE));
+      const page = await attempt(api.history(nextOffset, PAGE_SIZE, search));
       if (!page) return;
       setData((prev) => {
         const have = new Set(prev?.items.map((h) => h.taskId));
@@ -53,7 +62,7 @@ export function HistoryPage() {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [nextOffset, setData]);
+  }, [nextOffset, setData, search]);
 
   // Load the next page when the end of the list scrolls into view.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -81,9 +90,14 @@ export function HistoryPage() {
             <RefreshCwIcon className={cn(loading && "animate-spin")} /> Refresh
           </Button>
         </PanelHeader>
+        <div className="border-b border-rule px-3 py-2">
+          <SearchField value={searchInput} onChange={setSearchInput} placeholder="Search history" />
+        </div>
         <div ref={scrollRef} className="scroll-quiet min-h-0 flex-1 overflow-auto px-3 py-3">
           {items?.length === 0 && (
-            <p className="px-1 text-[13px] text-muted-foreground">Finished, failed and discarded tasks show up here.</p>
+            <p className="px-1 text-[13px] text-muted-foreground">
+              {search ? "No task matches your search." : "Finished, failed and discarded tasks show up here."}
+            </p>
           )}
           <div className="flex flex-col gap-1.5">
             {items?.map((h) => (
