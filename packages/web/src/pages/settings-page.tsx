@@ -741,7 +741,6 @@ function CommitterRow({
 function GeneralSettingsCard() {
   const { data, setData } = useApi<Settings>(() => api.getSettings(), [], "settings");
   const [draft, setDraft] = useState<UpdateSettingsRequest | null>(null);
-  const [patterns, setPatterns] = useState("");
   const [busy, setBusy] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   // A CLI's settings only show once there's a subscription for it (Settings → Subscription accounts).
@@ -753,7 +752,6 @@ function GeneralSettingsCard() {
     if (!data) return;
     const { updatedAt: _ignored, ...rest } = data;
     setDraft(rest);
-    setPatterns(rest.providers["cursor-agent"].limitPatterns.join("\n"));
   }, [data]);
 
   if (!draft || !data) {
@@ -766,16 +764,10 @@ function GeneralSettingsCard() {
 
   const claude = draft.providers["claude-code"];
   const cursor = draft.providers["cursor-agent"];
-  const patternList = patterns
-    .split("\n")
-    .map((p) => p.trim())
-    .filter(Boolean);
   // Committers are saved by their own card, so they don't count here.
   const { updatedAt: _u, committers: _c, defaultCommitterId: _d, ...saved } = data;
   const { committers: _dc, defaultCommitterId: _dd, ...draftRest } = draft;
-  const dirty =
-    JSON.stringify(saved) !==
-    JSON.stringify({ ...draftRest, providers: { ...draft.providers, "cursor-agent": { ...cursor, limitPatterns: patternList } } });
+  const dirty = JSON.stringify(saved) !== JSON.stringify(draftRest);
 
   const set = (patch: Partial<UpdateSettingsRequest>) => setDraft({ ...draft, ...patch });
   const setClaude = (patch: Partial<typeof claude>) =>
@@ -796,7 +788,6 @@ function GeneralSettingsCard() {
         ...draft,
         committers: latest.committers,
         defaultCommitterId: latest.defaultCommitterId,
-        providers: { ...draft.providers, "cursor-agent": { ...cursor, limitPatterns: patternList } },
       }),
     );
     setBusy(false);
@@ -961,13 +952,6 @@ function GeneralSettingsCard() {
                 { value: "allowlist", label: "allowlist" },
                 { value: "force", label: "force (run everything)" },
               ]}
-            />
-            <Label>Usage-limit patterns (one regex per line, blank = built-in list)</Label>
-            <Textarea
-              value={patterns}
-              onChange={(e) => setPatterns(e.target.value)}
-              placeholder="usage limit"
-              className="min-h-20 font-mono text-xs"
             />
           </fieldset>
           )}
