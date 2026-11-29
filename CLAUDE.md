@@ -60,7 +60,10 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   last week…" row dividers) are pure; header (resizable columns), rows, toolbar, sidebar, files,
                   details, menu, rebase dialog) and pages/queue/ (list, composer, task detail) are split by part.
                   A History task has the queue's Live / Diff / History tabs, read-only: its Live output is rebuilt by
-                  the server from the task's activity log, and its diff uses the checkout recorded on its first run
+                  the server from the task's activity log, and its diff uses the checkout recorded on its first run.
+                  Its reply box puts the task back on the queue (QueueService.replyFromHistory, rebuilt from the
+                  activity log) and resumes the session logged when it ended (`data.session` on finished / cancelled /
+                  marked-finished / discarded); with none recorded, the reply runs as the task's message in a new session
 packages/desktop  Electron 45 shell (main.ts, preload.ts): picks the data folder (remembered in
                   <userData>/desktop.json), forks the bundled server on Electron's Node
                   (ELECTRON_RUN_AS_NODE, SLAVES_DATA_DIR/SLAVES_PORT/SLAVES_WEB_DIR), loads the same UI,

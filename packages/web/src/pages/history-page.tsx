@@ -1,4 +1,4 @@
-import type { HistoryItem, HistoryPage as HistoryPageData } from "@my-ai-slaves/shared";
+import { type HistoryItem, type HistoryPage as HistoryPageData, TASK_MODES, type TaskMode } from "@my-ai-slaves/shared";
 import { ActivityIcon, FileDiffIcon, GitBranchIcon, HistoryIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DiffPanel } from "@/components/diff-panel";
@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, attempt } from "@/lib/api";
 import { useApi, useRepoName, useTaskSubscription } from "@/lib/hooks";
 import { cn, formatTime } from "@/lib/utils";
-import { TaskHistory } from "./queue/task-detail";
+import { openTaskInQueue } from "@/lib/open-task";
+import { ReplyBox, TaskHistory } from "./queue/task-detail";
 
 /** How many history items each lazy-loaded page fetches. */
 const PAGE_SIZE = 50;
@@ -145,6 +146,11 @@ export function HistoryPage() {
 function HistoryDetail({ item }: { item: HistoryItem }) {
   useTaskSubscription(item.taskId);
   const [tab, setTab] = useState("live");
+  // The same request the History tab makes: whether a session was recorded to resume, and the task's mode.
+  const { data: entries } = useApi(() => api.taskHistory(item.taskId), [item.taskId], `task-history:${item.taskId}`);
+  const resumes = entries?.some((e) => e.data?.session !== undefined) ?? false;
+  const lastMode = [...(entries ?? [])].reverse().find((e) => typeof e.data?.mode === "string")?.data?.mode;
+  const mode: TaskMode = TASK_MODES.find((m) => m === lastMode) ?? "auto";
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-0">
       <div className="border-b border-rule px-4 pt-4 lg:px-6">
@@ -194,6 +200,9 @@ function HistoryDetail({ item }: { item: HistoryItem }) {
           {item.message}
         </pre>
       </details>
+      {entries && (
+        <ReplyBox key={item.taskId} taskId={item.taskId} taskMode={mode} resumes={resumes} onSent={() => openTaskInQueue(item.taskId)} />
+      )}
     </div>
   );
 }

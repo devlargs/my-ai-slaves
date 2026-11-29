@@ -170,7 +170,21 @@ export function TaskHistory({ taskId, version }: { taskId: string; version?: str
   return <ActivityTimeline entries={data ?? []} />;
 }
 
-function ReplyBox({ taskId, taskMode }: { taskId: string; taskMode: TaskMode }) {
+/**
+ * The reply box under a task. `resumes` = false when the task's session wasn't recorded (an older task in
+ * History): the reply then starts a new session as the task's message. `onSent` runs after it is queued.
+ */
+export function ReplyBox({
+  taskId,
+  taskMode,
+  resumes = true,
+  onSent,
+}: {
+  taskId: string;
+  taskMode: TaskMode;
+  resumes?: boolean;
+  onSent?: () => void;
+}) {
   const input = useRef<HTMLTextAreaElement>(null);
   // The mode for this reply's run (and the task's from then on): a plan is approved in Auto.
   const [mode, setMode] = useState<TaskMode>(() => replyModeDefault(taskMode));
@@ -194,8 +208,12 @@ function ReplyBox({ taskId, taskMode }: { taskId: string; taskMode: TaskMode }) 
       setHasText(false);
       files.clear();
       bound.setIds([]);
+      onSent?.();
     }
   };
+  const hint = resumes
+    ? "The session already has the base and repo prompts from its first run."
+    : "This task's session wasn't recorded, so the reply starts a new session and gets the base and repo prompts.";
   return (
     <div className="border-t border-rule bg-paper px-4 lg:px-6 py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10">
       <DropZone attachments={files}>
@@ -212,7 +230,11 @@ function ReplyBox({ taskId, taskMode }: { taskId: string; taskMode: TaskMode }) 
             onHasText={setHasText}
             onPaste={files.onPaste}
             onSubmit={() => void send()}
-            placeholder="Reply to continue this session, e.g. answer its plan or ask for changes."
+            placeholder={
+              resumes
+                ? "Reply to continue this session, e.g. answer its plan or ask for changes."
+                : "Reply to queue this task again with a new message."
+            }
             className="max-h-56 min-h-16"
           />
           {files.files.length > 0 && (
@@ -224,7 +246,7 @@ function ReplyBox({ taskId, taskMode }: { taskId: string; taskMode: TaskMode }) 
             <AttachButton attachments={files} />
             <PromptPicker
               sections={[librarySection(library, bound)]}
-              footer="Sent before your reply. The session already has the base and repo prompts from its first run."
+              footer={`Sent before your reply. ${hint}`}
             />
             <span className="flex max-w-full min-w-0" title={MODE_TITLE}>
               <Select
@@ -235,8 +257,8 @@ function ReplyBox({ taskId, taskMode }: { taskId: string; taskMode: TaskMode }) 
                 options={MODE_OPTIONS}
               />
             </span>
-            <span className="min-w-0 flex-1 basis-32 truncate text-[11px] text-muted-foreground" title="The session already has the base and repo prompts from its first run.">
-              Continues the same session. Base and repo prompts aren&apos;t re-sent.
+            <span className="min-w-0 flex-1 basis-32 truncate text-[11px] text-muted-foreground" title={hint}>
+              {resumes ? "Continues the same session. Base and repo prompts aren't re-sent." : "Starts a new session in the queue."}
             </span>
             <Button size="sm" variant="signal" className="ml-auto" disabled={!canSend} onClick={() => void send()}>
               <SendIcon /> {files.uploading ? "Uploading…" : "Reply"}

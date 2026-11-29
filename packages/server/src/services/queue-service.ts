@@ -10,8 +10,9 @@ import {
   type Repo,
   type SettingsFile,
   type StreamEvent,
-  type Task,
+  Task,
   type TaskMode,
+  TaskSession,
   type TaskSource,
   type TaskView,
 } from "@my-ai-slaves/shared";
@@ -611,9 +612,14 @@ export class QueueService {
     if (!message.trim() && attachmentIds.length === 0) throw badRequest("The reply is empty. Type a message or attach a file.");
     const canReply = (t: Task) => (t.status === "needs-review" || t.status === "interrupted") && !!t.session;
     const refused = () => conflict("You can reply to a task once it's waiting for review or was stopped after its session started.");
-    if (!canReply(await this.getTask(id))) throw refused();
     const attachments = await this.deps.attachments.resolve(attachmentIds);
     const promptIds = await this.deps.prompts.validate(promptIdsIn);
+    const queued = (await this.stores.queue.read()).tasks.find((t) => t.id === id);
+    if (!queued) {
+      await this.replyFromHistory(id, message, attachments, promptIds, mode);
+      return;
+    }
+    if (!canReply(queued)) throw refused();
     // Checked again inside the update: a second quick reply finds the task pending and is refused
     // instead of overwriting the first.
     const task = await this.updateTask(id, (t) => {
@@ -625,6 +631,88 @@ export class QueueService {
       t.status = "pending";
     });
     this.log({ taskId: id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds, mode: task.mode } });
+    await this.publish();
+    void this.tick();
+  }
+
+  /**
+   * A reply to an ended task (History): the task goes back on the queue, rebuilt from its activity log,
+   * and resumes the session its last run recorded. A task whose session wasn't recorded (it ended
+   * before sessions were logged, or never got one) starts a new session with the reply as its message,
+   * so it gets the base and repo prompts like any first run.
+   */
+  private async replyFromHistory(
+    id: string,
+    message: string,
+    attachments: Task["attachments"],
+    promptIds: string[],
+    mode: TaskMode | undefined,
+  ): Promise<void> {
+    const entries = await this.stores.activity.forTask(id);
+    const summary = this.stores.activity.taskSummaries().find((s) => s.taskId === id);
+    if (entries.length === 0 || !summary?.terminal) throw notFound(`Task "${id}" is not in the queue or History.`);
+    const queuedData = entries.find((e) => e.event === "queued" && e.data?.title !== undefined)?.data ?? {};
+    const repo = await this.deps.repos.get(String(summary.terminal.repo));
+    if (hiddenRepoOf({ repo: repo.id, extraRepos: [] }, await readHidden(this.stores))) throw notFound(`No repo "${repo.id}".`);
+    const session = [...entries].reverse().map((e) => TaskSession.safeParse(e.data?.session)).find((r) => r.success)?.data ?? null;
+    const started = entries.find((e) => e.event === "started" && typeof e.data?.commit === "string" && typeof e.data?.ref === "string");
+    const accounts = new Set((await this.deps.accounts.listRaw()).filter((a) => !a.hidden).map((a) => a.id));
+    const repoIds = new Set((await this.deps.repos.list()).map((r) => r.id));
+    const stamp = this.stamp();
+    const field = <T>(schema: { safeParse: (v: unknown) => { success: boolean; data?: T } }, value: unknown, fallback: T): T => {
+      const parsed = schema.safeParse(value);
+      return parsed.success ? (parsed.data as T) : fallback;
+    };
+    const base = Task.parse({
+      id,
+      title: String(queuedData.title ?? id),
+      repo: repo.id,
+      status: "pending",
+      message: String(queuedData.message ?? ""),
+      createdAt: summary.firstAt,
+      updatedAt: stamp,
+    });
+    const extraRepos = field(Task.shape.extraRepos, queuedData.extraRepos, []).filter((x) => repoIds.has(x.repo) && x.repo !== repo.id);
+    const override = typeof queuedData.accountOverride === "string" && accounts.has(queuedData.accountOverride) ? queuedData.accountOverride : null;
+    const task: Task = {
+      ...base,
+      extraRepos,
+      promptIds: field(Task.shape.promptIds, queuedData.promptIds, []),
+      repoPromptIds: field(Task.shape.repoPromptIds, queuedData.repoPromptIds, null),
+      accountOverride: override,
+      model: field(Task.shape.model, queuedData.model, null),
+      effort: field(Task.shape.effort, queuedData.effort, null),
+      mode: mode ?? field(Task.shape.mode, queuedData.mode, "auto"),
+      checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
+    };
+    if (session) {
+      // Resumes the session with only the reply, like a reply in the queue.
+      task.session = session;
+      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode } : {}) }];
+      task.pendingReply = message;
+    } else {
+      // Nothing to resume: a first run of the reply, with its own files and saved prompts.
+      task.message = message;
+      task.attachments = attachments;
+      task.promptIds = promptIds;
+    }
+    if (!override && repo.accountChain.length === 0) {
+      throw badRequest(`"${repo.id}" has no accounts in its chain. Add some on the Repos page.`);
+    }
+    await this.stores.queue.update((q) => {
+      if (q.tasks.some((t) => t.id === id)) throw conflict("This task is already back in the queue.");
+      q.tasks.push(task);
+    });
+    // The view keeps the earlier runs' output above the reply's.
+    if (session) this.buffers.set(id, { ...newBuffer(), events: eventsFromActivity(entries) });
+    this.log({
+      taskId: id,
+      repo: repo.id,
+      account: null,
+      event: session ? "reply" : "queued",
+      detail: session ? preview(message, 200) : `Reply from History, in a new session: ${preview(message, 200)}`,
+      data: { message, attachments, promptIds, mode: task.mode, fromHistory: true },
+    });
     await this.publish();
     void this.tick();
   }
@@ -669,7 +757,14 @@ export class QueueService {
     this.buffers.delete(id);
     this.waitingNotes.delete(id);
     if (!task) return;
-    this.log({ taskId: id, repo: task.repo, account: task.currentAccount, event: "marked-finished", detail: "Marked finished." });
+    this.log({
+      taskId: id,
+      repo: task.repo,
+      account: task.currentAccount,
+      event: "marked-finished",
+      detail: "Marked finished.",
+      data: task.session ? { session: task.session } : undefined,
+    });
     void this.releaseAttachments(task);
     this.deps.broadcaster.taskStatus(id, "done", "Marked finished");
     await this.publish();
@@ -701,6 +796,7 @@ export class QueueService {
       account: task.currentAccount,
       event: "discarded",
       detail: wasRunning ? "Stopped and discarded. The repo was left as it is." : "Discarded. The repo was left as it is.",
+      data: task.session ? { session: task.session } : undefined,
     });
     this.deps.broadcaster.taskStatus(id, "done", "Discarded");
     await this.publish();
@@ -1139,7 +1235,8 @@ export class QueueService {
           ...base,
           event: "finished",
           detail: `Finished on ${account.id}. Ready for review.`,
-          data: { result: result.resultText, costUsd: result.costUsd, ...usage },
+          // The session, so a reply from History can resume it once the task has left the queue.
+          data: { result: result.resultText, costUsd: result.costUsd, ...sessionData(account, result.sessionId), ...usage },
         });
         if (!quiet) {
           this.deps.broadcaster.taskStatus(task.id, "needs-review", "Ready for review");
@@ -1221,7 +1318,7 @@ export class QueueService {
           ...base,
           event: "cancelled",
           detail: task.resumeOnStart ? "Stopped to restart for an update; it runs again when the app is back." : "Stopped by you. Retry or discard it.",
-          data: usage,
+          data: { ...sessionData(account, result.sessionId), ...usage },
         });
         if (!quiet) this.deps.broadcaster.taskStatus(task.id, "interrupted", "Stopped");
         break;
@@ -1256,6 +1353,11 @@ export class QueueService {
     }
     if (!quiet) this.deps.broadcaster.notify(task.id, "Task failed", `${task.title}: ${message.slice(0, 140)}`);
   }
+}
+
+/** A run's session for its activity entry, when the CLI reported one. */
+function sessionData(account: Account, sessionId: string | null): { session?: NonNullable<Task["session"]> } {
+  return sessionId ? { session: { provider: account.provider, account: account.id, sessionId } } : {};
 }
 
 /** Files in first-seen order, each once (two prompts may share a screenshot). */

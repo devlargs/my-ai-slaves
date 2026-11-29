@@ -8,14 +8,17 @@ import { cn } from "@/lib/utils";
 import { Composer } from "./queue/composer";
 import { QueueList } from "./queue/queue-list";
 import { TaskDetail } from "./queue/task-detail";
+import { takeTaskToOpen } from "@/lib/open-task";
 
 export function QueuePage() {
   const tasks = useStore((s) => s.tasks);
   const tasksLoaded = useStore((s) => s.tasksLoaded);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A task sent here from another page (a reply from History) opens straight away.
+  const [opened] = useState(takeTaskToOpen);
+  const [selectedId, setSelectedId] = useState<string | null>(opened);
   const selected = tasks.find((t) => t.id === selectedId) ?? null;
   // Narrow windows show one pane at a time: the task opens when it is picked, not when it is auto-selected.
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(opened !== null);
   const showDetail = detailOpen && selected !== null;
   const previousTasks = useRef<TaskView[]>(tasks);
   // The draft loaded into the composer (queueing or saving it replaces it).

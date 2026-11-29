@@ -677,6 +677,49 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await waitFor(taskWith(queue, created.id, "needs-review"));
   });
 
+  it("a reply from History puts the task back on the queue and resumes its session", async () => {
+    const { queue, repo, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "first", mode: "plan" });
+    const first = await waitFor(taskWith(queue, created.id, "needs-review"));
+    await queue.markFinished(created.id);
+    expect((await queue.history()).map((h) => h.taskId)).toContain(created.id);
+
+    await queue.reply(created.id, "one more thing", [], [], "auto");
+    const back = await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === created.id);
+      return t?.status === "needs-review" && t.pendingReply === null ? t : null;
+    });
+    expect(back.title).toBe("first");
+    expect(back.message).toBe("first");
+    expect(back.mode).toBe("auto");
+    expect(back.session?.sessionId).toBe(first.session?.sessionId);
+    expect(back.checkout).toEqual(first.checkout);
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("first"), "one more thing"]);
+    expect((await received()).at(-1)?.args).toContain("--resume");
+    // Back in the queue, so not in History until it ends again; the view keeps the first run's output.
+    expect((await queue.history()).map((h) => h.taskId)).not.toContain(created.id);
+    const users = queue.replay(created.id).events.filter((e) => e.kind === "user");
+    expect(users.map((e) => (e.kind === "user" ? e.text : ""))).toEqual(["first", "one more thing"]);
+    await expect(queue.reply(created.id, "again")).resolves.toBeUndefined();
+  });
+
+  it("a reply to a History task with no recorded session queues it again as a new session", async () => {
+    const { queue, repo, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "FAIL first" });
+    await waitFor(async () => (await queue.history()).find((h) => h.taskId === created.id && h.outcome === "failed"));
+    await queue.reply(created.id, "try this instead");
+    const back = await waitFor(taskWith(queue, created.id, "needs-review"));
+    expect(back.message).toBe("try this instead");
+    expect(back.replies).toEqual([]);
+    expect((await received()).at(-1)?.prompt).toBe(FULL("try this instead"));
+    expect((await received()).at(-1)?.args).not.toContain("--resume");
+  });
+
+  it("a reply to a task that is neither queued nor in History is refused", async () => {
+    const { queue } = await setup();
+    await expect(queue.reply("task_9999_nope", "hello")).rejects.toThrow(/not in the queue or History/);
+  });
+
   it("replies continue the same session, without re-sending base prompts", async () => {
     const { queue, repo, received } = await setup();
     const created = await queue.create({ repo: repo.id, message: "first" });
