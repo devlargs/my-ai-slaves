@@ -1,6 +1,6 @@
 import { CLAUDE_MODEL_ALIASES, type PromptPreviewResponse, type RepoView, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import { AlertTriangleIcon, CheckIcon, FilePenLineIcon, SaveIcon, SendIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AttachButton, AttachmentTray, DropZone, useAttachments } from "@/components/attachments";
 import {
   BoundPromptChips,
@@ -18,6 +18,7 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api, attempt } from "@/lib/api";
 import { useApi, useDebounced } from "@/lib/hooks";
+import { thisMachine } from "@/lib/machine";
 import { useStore } from "@/lib/store";
 import { clearPastes } from "@/lib/pasted-text";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
@@ -52,7 +53,12 @@ export function Composer({
   editingDraft: TaskView | null;
   onEditingDraftChange: (id: string | null) => void;
 }) {
-  const { data: repos } = useApi<RepoView[]>(() => api.getRepos(), [], "repos");
+  const { data: allRepos } = useApi<RepoView[]>(() => api.getRepos(), [], "repos");
+  // A repo without its folder on this machine (cloud sync, or moved) can't be picked until its path is set.
+  const repos = useMemo(
+    () => allRepos?.filter((r) => !(r.needsPath || (!r.host && r.availability.state === "path-missing"))),
+    [allRepos],
+  );
   const accounts = useStore((s) => s.accounts);
   const [repo, setRepo] = useState<string | undefined>(() => storageGet(REPO_KEY) ?? undefined);
   // Cross-repo work: other repos (same machine) opened alongside the main one.
@@ -197,7 +203,7 @@ export function Composer({
   if (repos && repos.length === 0) {
     return (
       <div className="m-3 rounded-lg border border-dashed border-rule-strong p-4 text-[13px] text-muted-foreground">
-        Register a repository first on the{" "}
+        {allRepos && allRepos.length > 0 ? `Set your repos' paths on ${thisMachine} first, on the` : "Register a repository first on the"}{" "}
         <a href="#/repos" className="font-medium text-signal-ink underline-offset-4 hover:underline">
           Repos
         </a>{" "}

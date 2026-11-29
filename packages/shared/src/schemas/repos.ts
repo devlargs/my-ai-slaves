@@ -70,6 +70,11 @@ export const Repo = z.object({
   host: z.string().min(1).nullable().default(null),
   /** Absolute path to the repo on that machine. */
   path: z.string().min(1),
+  /**
+   * Cloud sync brought this repo here without a folder on this machine (`path` is then another
+   * machine's, only as a hint). Its tasks wait until "Set the path on this Mac/PC". Never synced.
+   */
+  needsPath: z.boolean().default(false),
   defaultBranch: z.string().min(1),
   /** Ordered account ids; first available one runs the task. */
   accountChain: z.array(z.string()).default([]),

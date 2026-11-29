@@ -1,0 +1,241 @@
+/**
+ * What cloud sync uploads, as plain documents (pure: no I/O). One Firestore document per item under
+ * `users/{uid}/`, so a change writes one small document and a listener only reads what changed:
+ *
+ *   settings/general      General settings + the CLIs' settings (each CLI's command per machine)
+ *   settings/committers   committers + the default one
+ *   labels/colors         label colours
+ *   accounts/{id}         account metadata only (never a login, a token or this machine's status)
+ *   repos/{id}            repo settings; a repo on this machine has one path per machine
+ *   prompts/library       the Prompts library (text + attachment references, never the files)
+ *   repoPrompts/{repoId}  a repo's prompts
+ *   machines/{machineId}  the machines that sync (name, platform, last seen)
+ *
+ * Every document also has `updatedAt` and `updatedBy` (machine id); a deleted item is a tombstone
+ * (`deleted: true`) so a machine that was offline learns about it. Last write wins per document,
+ * except repo `paths` and the CLIs' `binaries`, which are maps merged per machine key.
+ */
+import { createHash } from "node:crypto";
+import type {
+  Account,
+  LabelColor,
+  Repo,
+  RepoPrompt,
+  SavedPrompt,
+  SettingsFile,
+} from "@my-ai-slaves/shared";
+
+export type DocData = Record<string, unknown>;
+
+/** A document as stored in the cloud: content + `updatedAt` / `updatedBy` (+ `deleted` for a tombstone). */
+export interface CloudDoc {
+  /** `<collection>/<id>`, e.g. `repos/my-app`. */
+  path: string;
+  data: DocData;
+}
+
+/** The collections under `users/{uid}/`, in the order changes from the cloud are applied. */
+export const COLLECTIONS = ["settings", "labels", "accounts", "repos", "prompts", "repoPrompts", "machines"] as const;
+export type Collection = (typeof COLLECTIONS)[number];
+
+export const META_KEYS = ["updatedAt", "updatedBy", "deleted"] as const;
+
+export function collectionOf(path: string): Collection {
+  return path.slice(0, path.indexOf("/")) as Collection;
+}
+export function idOf(path: string): string {
+  return path.slice(path.indexOf("/") + 1);
+}
+
+/** What this machine has, read from its data files (the sync service gathers it). */
+export interface LocalData {
+  settings: SettingsFile;
+  accounts: Account[];
+  repos: Repo[];
+  labelColors: Record<string, LabelColor>;
+  prompts: SavedPrompt[];
+  /** Per repo id (every repo in `repos`). */
+  repoPrompts: Map<string, RepoPrompt[]>;
+}
+
+/** Plain JSON (no undefined, no class instances): what Firestore and the hash both see. */
+function plain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** Every document this machine would upload, by path. Machine-only state is left out on purpose. */
+export function localDocs(local: LocalData, machineId: string): Map<string, DocData> {
+  const docs = new Map<string, DocData>();
+  const s = local.settings;
+  const claude = s.providers["claude-code"];
+  const cursor = s.providers["cursor-agent"];
+  docs.set("settings/general", {
+    basePrompt: s.basePrompt,
+    maxParallelTasks: s.maxParallelTasks,
+    limitCooldownMinutes: s.limitCooldownMinutes,
+    commitAvatars: s.commitAvatars,
+    githubIssuePolling: s.githubIssuePolling,
+    githubIssuePollMinutes: s.githubIssuePollMinutes,
+    providers: {
+      // The CLI command can be a full path, different on every machine: one per machine id.
+      "claude-code": { model: claude.model, permissionMode: claude.permissionMode, binaries: { [machineId]: claude.binary } },
+      "cursor-agent": {
+        model: cursor.model,
+        permissionMode: cursor.permissionMode,
+        limitPatterns: cursor.limitPatterns,
+        binaries: { [machineId]: cursor.binary },
+      },
+    },
+  });
+  docs.set("settings/committers", { committers: s.committers, defaultCommitterId: s.defaultCommitterId });
+  docs.set("labels/colors", { colors: local.labelColors });
+  local.accounts.forEach((a, order) => {
+    // id, label, CLI, machine, command, hidden and its place. Never configDir, status, limits or the login.
+    docs.set(`accounts/${a.id}`, {
+      id: a.id,
+      label: a.label,
+      provider: a.provider,
+      host: a.host ?? null,
+      binary: a.binary ?? null,
+      hidden: a.hidden,
+      order,
+      createdAt: a.createdAt,
+    });
+  });
+  // Repos have no order to keep: the Repos page sorts them by name.
+  for (const r of local.repos) {
+    const host = r.host ?? null;
+    docs.set(`repos/${r.id}`, {
+      id: r.id,
+      name: r.name,
+      host,
+      // An SSH repo lives on the server: one path for everyone. A repo on this machine: this machine's only.
+      ...(host ? { path: r.path } : { paths: r.needsPath ? {} : { [machineId]: r.path } }),
+      defaultBranch: r.defaultBranch,
+      accountChain: r.accountChain,
+      committerId: r.committerId,
+      labels: r.labels,
+      hidden: r.hidden,
+      // Not `since`, nor github-issues.json's imported issues / ETag: those stay here, so nothing is queued twice.
+      githubIssues: {
+        mode: r.githubIssues.mode,
+        label: r.githubIssues.label,
+        template: r.githubIssues.template,
+        closeOnFinish: r.githubIssues.closeOnFinish,
+      },
+      createdAt: r.createdAt,
+    });
+    docs.set(`repoPrompts/${r.id}`, { prompts: local.repoPrompts.get(r.id) ?? [] });
+  }
+  docs.set("prompts/library", { prompts: local.prompts });
+  for (const [path, data] of docs) docs.set(path, plain(data));
+  return docs;
+}
+
+/**
+ * A cloud document as this machine sees it: no meta fields, and of the per-machine maps only this
+ * machine's key (another machine setting its own path changes nothing here).
+ */
+export function viewFor(path: string, data: DocData, machineId: string): DocData {
+  const view: DocData = { ...data };
+  for (const key of META_KEYS) delete view[key];
+  const own = (map: unknown) => {
+    const m = (map && typeof map === "object" ? map : {}) as Record<string, unknown>;
+    return machineId in m ? { [machineId]: m[machineId] } : {};
+  };
+  const collection = collectionOf(path);
+  if (collection === "repos" && !view.host) view.paths = own(view.paths);
+  if (path === "settings/general" && view.providers && typeof view.providers === "object") {
+    const providers = { ...(view.providers as Record<string, Record<string, unknown>>) };
+    for (const [id, p] of Object.entries(providers)) providers[id] = { ...p, binaries: own(p?.binaries) };
+    view.providers = providers;
+  }
+  return view;
+}
+
+export function isTombstone(data: DocData): boolean {
+  return data.deleted === true;
+}
+
+/** Stable JSON (keys sorted at every level), so equal content always hashes the same. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+export function hashDoc(data: DocData): string {
+  return createHash("sha256").update(stable(data)).digest("hex").slice(0, 32);
+}
+
+/** The hash of a cloud document as this machine sees it; null for a tombstone. */
+export function remoteHash(path: string, data: DocData, machineId: string): string | null {
+  return isTombstone(data) ? null : hashDoc(viewFor(path, data, machineId));
+}
+
+/**
+ * Firestore's `set(…, { merge: true })`: plain objects merge key by key at every level, anything else
+ * (arrays, strings, null) replaces. That is what keeps other machines' paths when this one writes its own.
+ */
+export function mergeDeep(base: DocData, patch: DocData): DocData {
+  const out: DocData = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    const prev = out[key];
+    const bothObjects =
+      value && typeof value === "object" && !Array.isArray(value) && prev && typeof prev === "object" && !Array.isArray(prev);
+    out[key] = bothObjects ? mergeDeep(prev as DocData, value as DocData) : value;
+  }
+  return out;
+}
+
+/** The path of a repo on this machine in a cloud repo document (SSH repos: their one shared path). */
+export function repoPathFor(data: DocData, machineId: string): string | null {
+  if (data.host) return typeof data.path === "string" && data.path ? data.path : null;
+  const paths = (data.paths ?? {}) as Record<string, unknown>;
+  const mine = paths[machineId];
+  return typeof mine === "string" && mine ? mine : null;
+}
+
+/** Another machine's path for the repo, shown as a hint while this machine has none. */
+export function otherPathOf(data: DocData, machineId: string): string | null {
+  const paths = (data.paths ?? {}) as Record<string, unknown>;
+  for (const [id, p] of Object.entries(paths)) if (id !== machineId && typeof p === "string" && p) return p;
+  return null;
+}
+
+/** This machine's CLI command in the cloud's settings, or null (then the default is used). */
+export function binaryFor(data: DocData, provider: string, machineId: string): string | null {
+  const providers = (data.providers ?? {}) as Record<string, { binaries?: Record<string, unknown> }>;
+  const value = providers[provider]?.binaries?.[machineId];
+  return typeof value === "string" && value ? value : null;
+}
+
+/** When this machine last changed the item, from its own data (for "newest wins" without a recorded edit). */
+export function localStamp(path: string, local: LocalData): string | null {
+  const collection = collectionOf(path);
+  const id = idOf(path);
+  if (collection === "settings") return local.settings.updatedAt;
+  if (collection === "repos") return local.repos.find((r) => r.id === id)?.updatedAt ?? null;
+  if (collection === "prompts") return local.prompts.map((p) => p.updatedAt).sort().at(-1) ?? null;
+  if (collection === "repoPrompts") return (local.repoPrompts.get(id) ?? []).map((p) => p.updatedAt).sort().at(-1) ?? null;
+  // Accounts' updatedAt moves with every login check, and label colours have none: no local time.
+  return null;
+}
+
+/** Whether this machine has nothing of its own yet (a fresh install): then the cloud's copy is simply used. */
+export function isBlankLocal(local: LocalData): boolean {
+  const s = local.settings;
+  return (
+    local.accounts.length === 0 &&
+    local.repos.length === 0 &&
+    local.prompts.length === 0 &&
+    s.committers.length === 0 &&
+    !s.basePrompt.trim() &&
+    Object.keys(local.labelColors).length === 0
+  );
+}

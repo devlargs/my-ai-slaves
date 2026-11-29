@@ -32,6 +32,11 @@ export const Account = z.object({
    * Its login is left alone.
    */
   hidden: z.boolean().default(false),
+  /**
+   * Why this account can't log in on this machine (cloud sync brought a second Cursor account here,
+   * and Cursor keeps one login per machine). It stays logged out. Never synced.
+   */
+  blocked: z.string().max(500).nullable().default(null),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),
 });

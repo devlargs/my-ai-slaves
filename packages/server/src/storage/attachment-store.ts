@@ -70,6 +70,12 @@ export class AttachmentStore {
     }
   }
 
+  /** Ids of these attachments whose file isn't on this computer (a prompt that came from cloud sync). */
+  async missing(list: Attachment[]): Promise<string[]> {
+    const gone = await Promise.all(list.map(async (a) => ((await stat(this.pathOf(a)).then(() => true, () => false)) ? null : a.id)));
+    return gone.filter((id): id is string => id !== null);
+  }
+
   async read(a: Attachment): Promise<Buffer> {
     return readFile(this.pathOf(a));
   }

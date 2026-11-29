@@ -83,6 +83,16 @@ export class PromptList<T extends SavedPrompt = SavedPrompt> {
     });
   }
 
+  /**
+   * Replace the whole list (cloud sync pulling another machine's copy). Each item still goes through
+   * the file's schema on save.
+   */
+  async replaceAll(prompts: T[]): Promise<void> {
+    await this.io.update((list) => {
+      list.splice(0, list.length, ...prompts);
+    });
+  }
+
   /** Validate ids when a task is queued; unknown ids are an error. Returns them in list order. */
   async validate(ids: string[] | undefined): Promise<string[]> {
     const wanted = new Set(ids ?? []);

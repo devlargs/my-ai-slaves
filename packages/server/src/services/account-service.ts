@@ -17,6 +17,17 @@ import { effectiveStatus } from "./account-router";
 import { badRequest, type Broadcaster, conflict, notFound } from "./common";
 import { reorderWithin } from "./visibility";
 
+/** What cloud sync carries for an account: metadata only, never its login or its status here. */
+export interface SyncedAccountFields {
+  id: string;
+  label: string;
+  provider: ProviderId;
+  host: string | null;
+  binary: string | null;
+  hidden: boolean;
+  createdAt?: string;
+}
+
 export class AccountService {
   /** Last status-check result per account (email/plan stay in memory, never written to accounts.json). */
   private readonly authInfo = new Map<string, { email: string | null; plan: string | null }>();
@@ -130,6 +141,7 @@ export class AccountService {
       lastLimitReason: null,
       mcpConfigPath: null,
       hidden: false,
+      blocked: null,
       createdAt: stamp,
       updatedAt: stamp,
     };
@@ -191,15 +203,118 @@ export class AccountService {
       await rm(configDir, { recursive: true, force: true });
     }
 
+    await this.drop(id);
+  }
+
+  /** Drops the account from accounts.json, every chain and every task override. Its login is not touched. */
+  private async drop(id: string): Promise<void> {
     this.authInfo.delete(id);
+    let unblocked: string | null = null;
     await this.stores.accounts.update((file) => {
+      const gone = file.accounts.find((a) => a.id === id);
       file.accounts = file.accounts.filter((a) => a.id !== id);
+      // The Cursor login here is free again: a synced Cursor account waiting for it can use it.
+      if (gone && !gone.host && gone.provider === "cursor-agent" && !gone.blocked) {
+        const waiting = file.accounts.find((a) => !a.host && a.provider === "cursor-agent" && a.blocked);
+        if (waiting) {
+          waiting.blocked = null;
+          unblocked = waiting.id;
+        }
+      }
     });
     await this.stores.repos.update((file) => {
       for (const repo of file.repos) repo.accountChain = repo.accountChain.filter((a) => a !== id);
     });
     await this.stores.queue.update((file) => {
       for (const task of file.tasks) if (task.accountOverride === id) task.accountOverride = null;
+    });
+    await this.publish();
+    if (unblocked) void this.checkAuth(unblocked).catch(() => undefined);
+  }
+
+  /**
+   * Cloud sync: the account was deleted on another machine. It leaves the app here too, but its
+   * login on this machine (cli-config folder, Keychain) is left exactly as it is: sync never touches
+   * logins. Refused while a task runs on it (sync tries again when the task ends).
+   */
+  async forget(id: string): Promise<void> {
+    if (this.taskUsing(id) || this.removing.has(id)) throw conflict(`Account "${id}" is in use.`);
+    if (!(await this.listRaw()).some((a) => a.id === id)) return;
+    await this.drop(id);
+  }
+
+  /**
+   * Cloud sync: create or update an account from another machine's metadata. A new local account
+   * gets its own config folder here (built the way create() does) and shows logged out until you
+   * log in on this machine. A second local Cursor account is kept, blocked and logged out.
+   */
+  async applySynced(incoming: SyncedAccountFields): Promise<void> {
+    const parsed = AccountLabel.safeParse(incoming.id);
+    if (!parsed.success || incoming.label !== incoming.id) throw badRequest(`Invalid synced account "${incoming.id}".`);
+    if (incoming.host) assertHost(incoming.host);
+    const accounts = await this.listRaw();
+    const existing = accounts.find((a) => a.id === incoming.id);
+    const stamp = formatLocalIso(this.now());
+    let created: Account | null = null;
+    if (!existing) {
+      let configDir = "";
+      if (!incoming.host) {
+        await mkdir(join(this.stores.paths.cliConfigDir, incoming.id), { recursive: true });
+        configDir = join("cli-config", incoming.id);
+      }
+      const otherCursor =
+        !incoming.host && incoming.provider === "cursor-agent"
+          ? accounts.find((a) => !a.host && a.provider === "cursor-agent" && !a.blocked)
+          : undefined;
+      created = {
+        id: incoming.id,
+        label: incoming.label,
+        provider: incoming.provider,
+        host: incoming.host,
+        configDir,
+        binary: incoming.binary,
+        status: "logged-out",
+        limitedUntil: null,
+        lastLimitReason: null,
+        mcpConfigPath: null,
+        hidden: incoming.hidden,
+        blocked: otherCursor
+          ? `Only one Cursor account can log in on ${THIS_MACHINE}: Cursor keeps its login in one place, and "${otherCursor.id}" already uses it. Delete that one here to use this one.`
+          : null,
+        createdAt: incoming.createdAt ?? stamp,
+        updatedAt: stamp,
+      };
+    }
+    await this.stores.accounts.update((file) => {
+      let account = file.accounts.find((a) => a.id === incoming.id);
+      if (!account) {
+        account = created as Account;
+        file.accounts.push(account);
+      } else {
+        if (account.provider !== incoming.provider || (account.host ?? null) !== incoming.host) {
+          throw conflict(`Account "${incoming.id}" is a different CLI or machine here; left as it is.`);
+        }
+        account.binary = incoming.binary;
+        account.hidden = incoming.hidden;
+        account.updatedAt = stamp;
+      }
+    });
+    await this.publish();
+    if (created && !created.blocked) void this.checkAuth(created.id).catch(() => undefined);
+  }
+
+  /**
+   * Cloud sync: put the accounts in the cloud's order (`rank` = each one's place there). Accounts the
+   * cloud doesn't list keep their order, after the ones it does.
+   */
+  async applySyncedOrder(rank: ReadonlyMap<string, number>): Promise<void> {
+    const ids = (await this.listRaw()).map((a) => a.id);
+    const key = (id: string, i: number) => [rank.get(id) ?? Number.MAX_SAFE_INTEGER, i] as const;
+    const sorted = ids.map((id, i) => ({ id, k: key(id, i) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1]);
+    if (sorted.every((x, i) => x.id === ids[i])) return;
+    const order = new Map(sorted.map((x, i) => [x.id, i]));
+    await this.stores.accounts.update((file) => {
+      file.accounts.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     });
     await this.publish();
   }
@@ -218,6 +333,13 @@ export class AccountService {
 
   async checkAuth(id: string): Promise<AccountView> {
     const account = await this.get(id);
+    // A second Cursor account on this machine would read the one Cursor login here: never ask.
+    if (account.blocked) {
+      this.authInfo.delete(id);
+      return this.patch(id, (a) => {
+        a.status = "logged-out";
+      });
+    }
     const settings = await this.stores.settings.read();
     const info = await this.adapters[account.provider].checkAuth(this.context(account), settings);
     const state = info.state;

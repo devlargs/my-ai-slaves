@@ -28,7 +28,7 @@ export class RepoService {
   /** Last reachability check per repo id. Kept in memory; refreshed in the background. */
   private readonly availability = new Map<string, RepoAvailability>();
   private readonly checking = new Map<string, Promise<RepoAvailability>>();
-  private onAvailabilityChange: (() => void) | null = null;
+  private readonly availabilityListeners: (() => void)[] = [];
 
   constructor(
     private readonly stores: DataStores,
@@ -104,9 +104,9 @@ export class RepoService {
     return this.availability.get(id) ?? null;
   }
 
-  /** Called whenever a repo flips between reachable and unreachable (to wake the queue). */
+  /** Called whenever a repo's availability changes state (to wake the queue, update the path alert). */
   onChange(listener: () => void): void {
-    this.onAvailabilityChange = listener;
+    this.availabilityListeners.push(listener);
   }
 
   /** Can we reach the repo right now? (SSH up, folder there, still a git repo.) */
@@ -116,17 +116,29 @@ export class RepoService {
     const check = (async (): Promise<RepoAvailability> => {
       const before = this.availability.get(repo.id)?.state;
       let result: RepoAvailability;
-      try {
-        // Local checkouts: seeing their .git is enough, and costs no process every minute per repo.
-        // Anything else (remote, or a layout without .git at the top) asks git.
-        const quick = !repo.host && (await stat(join(repo.path, ".git")).then(() => true, () => false));
-        if (!quick) await runOn(repo.host, "git", ["rev-parse", "--git-dir"], repo.path, { timeoutMs: 20_000 });
-        result = { state: "ok", message: null, checkedAt: formatLocalIso(this.now()) };
-      } catch (error) {
-        result = { state: "unreachable", message: failureReason(error), checkedAt: formatLocalIso(this.now()) };
+      const at = () => formatLocalIso(this.now());
+      const problem = repo.host ? null : repo.needsPath ? `Not set on ${THIS_MACHINE} yet.` : localPathProblem(repo.path);
+      if (problem) {
+        result = { state: "path-missing", message: problem, checkedAt: at() };
+      } else {
+        try {
+          // Local checkouts: seeing their .git is enough, and costs no process every minute per repo.
+          // Anything else (remote, or a layout without .git at the top) asks git.
+          const quick = !repo.host && (await stat(join(repo.path, ".git")).then(() => true, () => false));
+          if (!quick) await runOn(repo.host, "git", ["rev-parse", "--git-dir"], repo.path, { timeoutMs: 20_000 });
+          result = { state: "ok", message: null, checkedAt: at() };
+        } catch (error) {
+          // A folder on this machine that is gone or no longer a git repo: set its path again.
+          if (!repo.host) {
+            const gone = !(await stat(repo.path).then((s) => s.isDirectory(), () => false));
+            result = { state: "path-missing", message: gone ? `Folder not found: ${repo.path}` : `Not a git repository: ${repo.path}`, checkedAt: at() };
+          } else {
+            result = { state: "unreachable", message: failureReason(error), checkedAt: at() };
+          }
+        }
       }
       this.availability.set(repo.id, result);
-      if (before !== result.state && before !== undefined) this.onAvailabilityChange?.();
+      if (before !== result.state && before !== undefined) for (const listener of this.availabilityListeners) listener();
       return result;
     })().finally(() => this.checking.delete(repo.id));
     this.checking.set(repo.id, check);
@@ -159,6 +171,7 @@ export class RepoService {
       name,
       host,
       path: top,
+      needsPath: false,
       defaultBranch: await this.detectDefaultBranch(host, top),
       // Pre-fill with the accounts that run on the same machine as the repo.
       accountChain: (await this.stores.accounts.read()).accounts.filter((a) => (a.host ?? null) === host).map((a) => a.id),
@@ -311,6 +324,91 @@ export class RepoService {
     return hiddenAccounts.size > 0 ? { ...saved, accountChain: saved.accountChain.filter((a) => !hiddenAccounts.has(a)) } : saved;
   }
 
+  /**
+   * This machine's folder for a repo on this machine: one cloud sync brought without a path here, or
+   * whose folder moved. Checked like a new repo (absolute, exists, a git repo); the repo's top folder is saved.
+   */
+  async setPath(id: string, inputPath: string): Promise<RepoView> {
+    const repo = await this.get(id);
+    if (repo.host) throw badRequest(`${repo.name} is on ${repo.host}: its path is the same on every machine.`);
+    const { top } = await this.resolveLocal(inputPath);
+    const taken = (await this.list()).find((r) => r.id !== id && !r.host && r.path === top && !r.needsPath);
+    if (taken) throw conflict(`${top} is already registered as "${taken.name}".`);
+    let saved: Repo | undefined;
+    await this.stores.repos.update((file) => {
+      saved = file.repos.find((r) => r.id === id);
+      if (!saved) throw notFound(`No repo "${id}".`);
+      saved.path = top;
+      saved.needsPath = false;
+      saved.updatedAt = formatLocalIso(this.now());
+    });
+    const before = this.availability.get(id)?.state;
+    this.availability.set(id, { state: "ok", message: null, checkedAt: formatLocalIso(this.now()) });
+    if (before !== "ok") for (const listener of this.availabilityListeners) listener();
+    return this.view(saved as Repo);
+  }
+
+  /**
+   * Cloud sync: create or update a repo from the cloud's copy. `path` is this machine's path (null =
+   * none set here yet; an existing repo keeps its own, a new one gets `hint` and needs its path set).
+   * Labels are normalised and issue import's `since` set the same way the Repos page does.
+   * Only `path` changes what a running task uses, and the caller never passes one for a busy repo.
+   */
+  async applySynced(incoming: SyncedRepoFields, path: string | null, hint: string | null): Promise<void> {
+    const stamp = formatLocalIso(this.now());
+    let changedPath = false;
+    await this.stores.repos.update((file) => {
+      let repo = file.repos.find((r) => r.id === incoming.id);
+      if (!repo) {
+        const usable = incoming.host ? incoming.path : path;
+        repo = {
+          id: incoming.id,
+          name: incoming.name,
+          host: incoming.host,
+          path: usable || hint || incoming.path || incoming.id,
+          needsPath: !usable,
+          defaultBranch: incoming.defaultBranch,
+          accountChain: [],
+          committerId: null,
+          committerName: null,
+          committerEmail: null,
+          labels: [],
+          hidden: false,
+          githubIssues: RepoGithubIssues.parse({}),
+          createdAt: incoming.createdAt ?? stamp,
+          updatedAt: stamp,
+        };
+        file.repos.push(repo);
+        changedPath = true;
+      } else {
+        const next = incoming.host ? incoming.path : path;
+        if (next && (next !== repo.path || repo.needsPath)) {
+          repo.path = next;
+          repo.needsPath = false;
+          changedPath = true;
+        }
+      }
+      repo.name = incoming.name || repo.name;
+      repo.host = incoming.host;
+      repo.defaultBranch = incoming.defaultBranch;
+      repo.accountChain = [...new Set(incoming.accountChain)];
+      repo.committerId = incoming.committerId;
+      repo.labels = normalizeLabels(incoming.labels);
+      repo.hidden = incoming.hidden;
+      const before = repo.githubIssues;
+      const next = { ...before, ...incoming.githubIssues, label: incoming.githubIssues.label?.trim() || null };
+      if (next.mode === "off") next.since = null;
+      else if (before.mode === "off" || !next.since) next.since = stamp;
+      repo.githubIssues = next;
+      repo.updatedAt = stamp;
+    });
+    await this.stores.knowledge(incoming.id).load(); // its prompts file exists, blank until they arrive
+    if (changedPath) {
+      this.availability.delete(incoming.id);
+      void this.checkAvailability(await this.get(incoming.id));
+    }
+  }
+
   /** Label colours (keyed by lowercased label). */
   async labelColors(): Promise<Record<string, LabelColor>> {
     return (await this.stores.repos.read()).labelColors;
@@ -450,6 +548,35 @@ export class RepoService {
       dirs: dirs.map((d) => ({ name: d.name, path: posix.join(pwd, d.name), isGitRepo: d.isGitRepo })),
     };
   }
+}
+
+/** What cloud sync carries for a repo (everything but this machine's path and per-machine state). */
+export interface SyncedRepoFields {
+  id: string;
+  name: string;
+  host: string | null;
+  /** SSH repos only: the path on the server (the same from every machine). */
+  path: string | null;
+  defaultBranch: string;
+  accountChain: string[];
+  committerId: string | null;
+  labels: string[];
+  hidden: boolean;
+  githubIssues: Pick<Repo["githubIssues"], "mode" | "label" | "template" | "closeOnFinish">;
+  createdAt?: string;
+}
+
+/**
+ * Why `path` can't be a folder on this machine, judged by its shape alone (no disk access): not
+ * absolute here, e.g. a Windows path (`C:\\…`) on a Mac or a Mac path on Windows. null = looks fine.
+ */
+export function localPathProblem(path: string, platform: NodeJS.Platform = process.platform): string | null {
+  const api = platform === "win32" ? win32 : posix;
+  if (!path.trim()) return "No path set.";
+  if (!api.isAbsolute(path)) return `Not a path on this ${platform === "win32" ? "PC" : platform === "darwin" ? "Mac" : "computer"}: ${path}`;
+  // win32.isAbsolute accepts "/Users/x" (the current drive's root): a Mac path pulled onto a PC.
+  if (platform === "win32" && !/^([a-z]:[\\/]|[\\/]{2})/i.test(path)) return `Not a path on this PC: ${path}`;
+  return null;
 }
 
 /** Trimmed, inner whitespace collapsed, blanks dropped, deduped ignoring case (first spelling wins). */

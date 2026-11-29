@@ -26,6 +26,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { CloudSyncCard } from "@/components/cloud-sync";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { InstallButton, RosettaNotice } from "@/components/desktop-update";
 import { SortableList } from "@/components/sortable-list";
@@ -57,6 +58,7 @@ export function SettingsPage() {
       <AccountsCard />
       <CommittersCard />
       <GeneralSettingsCard />
+      <CloudSyncCard />
       <DesktopCard />
       <SecurityCard />
       <DataRecoveriesCard />
@@ -183,22 +185,26 @@ function VisibilityRow({
 function DataRecoveriesCard() {
   const { data } = useApi<DataFileRecovery[]>(() => api.getDataRecoveries(), [], "data-recoveries");
   if (!data || data.length === 0) return null;
+  const onlyBackups = data.every((r) => r.outcome === "backup");
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Repaired data files</CardTitle>
+        <CardTitle>{onlyBackups ? "Data file backups" : "Repaired data files"}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-xs text-muted-foreground">
-          These files didn't match what this version expects when the app started. The original of each was moved
-          to the backup shown; to restore one, quit the app, fix the backup and rename it back.
+          {onlyBackups
+            ? "Copies made before the first cloud sync on this machine. To go back, quit the app and rename a copy back over its file."
+            : "These files didn't match what this version expects when the app started. The original of each was moved to the backup shown; to restore one, quit the app, fix the backup and rename it back."}
         </p>
         {data.map((r) => (
           <div key={`${r.file}:${r.backup}`} className="flex flex-col gap-1">
             <span className="text-[13px] font-medium">
               {fileName(r.file)}{" "}
               <span className="font-normal text-muted-foreground">
-                {r.outcome === "salvaged"
+                {r.outcome === "backup"
+                  ? ": copied before the first cloud sync"
+                  : r.outcome === "salvaged"
                   ? `: dropped ${r.dropped.length} invalid ${r.dropped.length === 1 ? "entry" : "entries"} (${r.dropped.join(", ")}), kept the rest`
                   : ": couldn't be read, so it was reset to blank"}
               </span>
@@ -401,6 +407,9 @@ function AccountRow({
             {account.plan ? ` · ${account.plan}` : ""}
           </div>
         )}
+        {account.blocked && (
+          <div className="text-[11px] text-warning-ink">{account.blocked}</div>
+        )}
         {account.lastLimitReason && (
           <div className="truncate text-[11px] text-muted-foreground" title={account.lastLimitReason}>
             Last limit: {account.lastLimitReason}
@@ -409,9 +418,11 @@ function AccountRow({
       </div>
       {/* One group: in a narrow window the actions move below the account together. */}
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-      <Button size="sm" variant={account.status === "logged-out" || account.status === "unknown" ? "default" : "outline"} onClick={onLogin}>
-        <LogInIcon /> {account.status === "logged-out" || account.status === "unknown" ? "Log in" : "Log in again"}
-      </Button>
+      {!account.blocked && (
+        <Button size="sm" variant={account.status === "logged-out" || account.status === "unknown" ? "default" : "outline"} onClick={onLogin}>
+          <LogInIcon /> {account.status === "logged-out" || account.status === "unknown" ? "Log in" : "Log in again"}
+        </Button>
+      )}
       <Button
         size="sm"
         variant="ghost"

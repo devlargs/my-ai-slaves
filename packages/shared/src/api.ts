@@ -8,7 +8,7 @@ import type { ActivityEntry, TokenUsage } from "./schemas/activity";
 import type { ProviderId } from "./schemas/common";
 import type { Task, TaskStatus } from "./schemas/queue";
 import type { SavedPrompt as SavedPromptT } from "./schemas/prompts";
-import type { KnowledgeFile, LabelColor, Repo } from "./schemas/repos";
+import type { KnowledgeFile, LabelColor, Repo, RepoPrompt } from "./schemas/repos";
 import type { SettingsFile } from "./schemas/settings";
 
 export interface ApiError {
@@ -33,8 +33,11 @@ export type UpdateSettingsRequest = Omit<SettingsFile, "updatedAt">;
  */
 export interface DataFileRecovery {
   file: string;
-  /** `salvaged`: only the invalid list items were dropped. `recovered`: the whole file was reset. */
-  outcome: "salvaged" | "recovered";
+  /**
+   * `salvaged`: only the invalid list items were dropped. `recovered`: the whole file was reset.
+   * `backup`: nothing was wrong; a copy was made before the first cloud sync changed it.
+   */
+  outcome: "salvaged" | "recovered" | "backup";
   /** Where the original file was moved; rename it back (after fixing it) to restore it. */
   backup: string;
   /** Why the file didn't validate (its first few problems). */
@@ -104,7 +107,11 @@ export interface Visibility {
 // ── Repos ───────────────────────────────────────────────────────────────────
 /** Whether the repo can be reached right now (checked in the background). */
 export interface RepoAvailability {
-  state: "ok" | "unreachable" | "checking";
+  /**
+   * `path-missing`: a repo on this machine whose folder isn't set here (it came from cloud sync), is
+   * gone, or isn't a git repo any more. Its tasks wait until you set its path on this machine.
+   */
+  state: "ok" | "unreachable" | "path-missing" | "checking";
   /** Why it can't be reached (e.g. "ssh: connect to host dev: Operation timed out"). */
   message: string | null;
   checkedAt: string | null;
@@ -371,7 +378,12 @@ export type TaskView = Task & {
  * PUT /api/prompts/order (ReorderRequest)
  * DELETE /api/prompts/:id → { ok: true } (tasks that bound it skip it, with a warning in their history)
  */
-export type SavedPromptView = SavedPromptT;
+export type SavedPromptView = SavedPromptT & {
+  /** Attachment ids whose file isn't on this computer (the prompt came from cloud sync, files don't). */
+  missingAttachmentIds?: string[];
+};
+/** GET /api/repos/:id/prompts → RepoPromptView[] */
+export type RepoPromptView = RepoPrompt & { missingAttachmentIds?: string[] };
 
 // ── Attachments ─────────────────────────────────────────────────────────────
 /**
@@ -461,4 +473,46 @@ export interface UsageRecord {
 /** GET /api/stats/usage → every recorded run's usage, oldest first. The page adds them up. */
 export interface UsageStatsResponse {
   records: UsageRecord[];
+}
+
+// ── Cloud sync ──────────────────────────────────────────────────────────────
+/**
+ * Settings sync between your machines through your own Firebase project. The server does all the
+ * Firebase traffic; the page only talks to these local endpoints:
+ * GET  /api/cloud/status → CloudStatus (also sent as `cloud.status` to `cloud` subscribers)
+ * PUT  /api/cloud/config (CloudConfigRequest) → CloudStatus
+ * POST /api/cloud/sign-in (CloudSignInRequest) → CloudStatus
+ * POST /api/cloud/sign-out → CloudStatus
+ * POST /api/cloud/choice (CloudChoiceRequest) → CloudStatus
+ * POST /api/cloud/sync → CloudStatus (sync now)
+ */
+export type CloudSyncState = "signed-out" | "connecting" | "needs-choice" | "syncing" | "synced" | "offline" | "error";
+
+export interface CloudMachine {
+  id: string;
+  name: string;
+  platform: string;
+  lastSeenAt: string | null;
+  current: boolean;
+}
+
+export interface CloudStatus {
+  state: CloudSyncState;
+  /** Signed-in Firebase user's email. */
+  email: string | null;
+  machineId: string;
+  /** "Mac" / "PC". */
+  machineName: string;
+  lastSyncedAt: string | null;
+  error: string | null;
+  /** The Firebase web config in use (from Settings or the env), null = not set up yet. */
+  config: { apiKey: string; authDomain: string; projectId: string; appId: string } | null;
+  /** The config comes from SLAVES_FIREBASE_* env vars (the fields are read-only then). */
+  configFromEnv: boolean;
+  /** Machines seen syncing with this Firebase user. */
+  machines: CloudMachine[];
+  /** Shown (not hidden) repos that need their path set on this machine, first one first. */
+  pathMissing: { count: number; firstRepoId: string | null };
+  /** Bumped each time changes from the cloud were applied here, so open pages reload. */
+  revision: number;
 }

@@ -30,5 +30,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7"
   }
 }

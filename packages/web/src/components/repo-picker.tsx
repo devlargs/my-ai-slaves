@@ -193,6 +193,9 @@ export function RepoPicker({
                     {repo.availability.state === "unreachable" && (
                       <span className="text-warning-ink"> (unreachable)</span>
                     )}
+                    {repo.availability.state === "path-missing" && (
+                      <span className="text-warning-ink"> (path not set here)</span>
+                    )}
                   </span>
                   {isMain && extras.length > 0 && (
                     <span className="label-mono shrink-0 text-[10px] text-muted-foreground">main</span>

@@ -1,6 +1,7 @@
 import type {
   AccountView,
   ClientMessage,
+  CloudStatus,
   LoginState,
   QueuedTaskStatus,
   RawLine,
@@ -18,6 +19,8 @@ interface Client {
   socket: WebSocket;
   queue: boolean;
   accounts: boolean;
+  /** Cloud sync's status (the sidebar's sync state). */
+  cloud: boolean;
   tasks: Set<string>;
   /** Tasks whose raw CLI lines this client is showing. */
   rawTasks: Set<string>;
@@ -31,6 +34,8 @@ export interface HubSources {
   /** A task's live output when its view opens (rebuilt from the activity log once the run's buffer is gone). */
   replay(taskId: string): { events: StreamEvent[]; raw: RawLine[] } | Promise<{ events: StreamEvent[]; raw: RawLine[] }>;
   scriptRuns(repoId: string): ScriptRun[];
+  /** Cloud sync's status, sent when a client subscribes to `cloud`. */
+  cloudStatus?(): Promise<CloudStatus>;
 }
 
 /** One WebSocket per browser tab: queue/account lists, login progress, task streams. */
@@ -57,7 +62,7 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
 
   handle(socket: WebSocket): void {
-    const client: Client = { socket, queue: false, accounts: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set() };
+    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set() };
     this.clients.add(client);
     socket.on("message", (data) => {
       let msg: ClientMessage;
@@ -95,6 +100,9 @@ export class WsHub implements Broadcaster, ScriptListener {
     } else if (msg.topic === "accounts") {
       client.accounts = true;
       this.send(client, { type: "accounts.updated", accounts: await sources.listAccounts() });
+    } else if (msg.topic === "cloud") {
+      client.cloud = true;
+      if (sources.cloudStatus) this.send(client, { type: "cloud.status", status: await sources.cloudStatus() });
     } else if (msg.topic === "task") {
       client.tasks.add(msg.taskId);
       this.send(client, { type: "task.replay", taskId: msg.taskId, events: (await sources.replay(msg.taskId)).events });
@@ -110,6 +118,9 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
   accountsUpdated(accounts: AccountView[]): void {
     this.broadcast((c) => c.accounts, { type: "accounts.updated", accounts });
+  }
+  cloudStatus(status: CloudStatus): void {
+    this.broadcast((c) => c.cloud, { type: "cloud.status", status });
   }
   loginUpdated(login: LoginState): void {
     this.broadcast((c) => c.accounts, { type: "login.updated", login });

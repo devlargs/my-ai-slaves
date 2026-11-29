@@ -1,0 +1,767 @@
+/**
+ * Cloud sync: your settings follow you between machines through your own Firebase project.
+ *
+ * - Logins never sync: no cli-config folder, Keychain entry or token is read or uploaded. An account
+ *   that arrives from another machine shows logged out here until you log in on this one.
+ * - The browser never talks to Firebase: this service (in the server) does all of it.
+ * - Repo paths are per machine (`paths[machineId]`); SSH repos keep one shared path. A repo without a
+ *   usable path here is `path-missing` and its tasks wait.
+ * - Never uploaded: the Desktop app's settings (desktop.json), the queue, history, activity, attachments
+ *   (files), cli-config/, Data recoveries, github-issues.json, and anything with a token.
+ *
+ * Changes saved here are uploaded right after (debounced); the other machines' changes arrive through
+ * a Firestore listener while the app is open. Nothing polls. Signed out, none of this runs.
+ */
+import { randomUUID } from "node:crypto";
+import {
+  ClaudeCodeSettings,
+  type CloudChoice,
+  type CloudMachine,
+  type CloudStatus,
+  type CloudSyncState,
+  CursorAgentSettings,
+  FirebaseConfig,
+  formatLocalIso,
+  type LabelColor,
+  LabelColor as LabelColorSchema,
+  localMachineName,
+  type ProviderId,
+  RepoPrompt,
+  SavedPrompt,
+  type SettingsFile,
+} from "@my-ai-slaves/shared";
+import { z } from "zod";
+import type { DataStores } from "../../storage/data-stores";
+import type { AccountService, SyncedAccountFields } from "../account-service";
+import { badRequest, conflict } from "../common";
+import type { PromptLibrary } from "../prompt-library";
+import type { RepoService, SyncedRepoFields } from "../repo-service";
+import { saveSettings } from "../settings";
+import { type CloudCredentials, CloudError, type CloudListener, type CloudStore, type CloudStoreFactory, type CloudUser } from "./cloud-store";
+import {
+  binaryFor,
+  type CloudDoc,
+  COLLECTIONS,
+  collectionOf,
+  type DocData,
+  hashDoc,
+  idOf,
+  isBlankLocal,
+  isTombstone,
+  type LocalData,
+  localDocs,
+  localStamp,
+  mergeDeep,
+  otherPathOf,
+  remoteHash,
+  repoPathFor,
+} from "./docs";
+
+/** How long after a local save the upload waits (several saves in a row go up together). */
+export const PUSH_DEBOUNCE_MS = 1500;
+
+export interface CloudSyncDeps {
+  stores: DataStores;
+  accounts: AccountService;
+  repos: RepoService;
+  prompts: PromptLibrary;
+  storeFactory: CloudStoreFactory;
+  /** Repos in a running task: a pulled change that would affect them waits until the run ends. */
+  busyRepoIds: () => Set<string>;
+  /** Pushes the status to the page (the `cloud` WebSocket topic). */
+  onStatus: (status: CloudStatus) => void;
+  /** After pulled changes were applied (the queue re-checks what can run, lists are re-sent). */
+  onApplied?: () => void;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  now?: () => Date;
+  debounceMs?: number;
+}
+
+type Mode = "normal" | CloudChoice;
+
+const ENV_KEYS = {
+  apiKey: "SLAVES_FIREBASE_API_KEY",
+  authDomain: "SLAVES_FIREBASE_AUTH_DOMAIN",
+  projectId: "SLAVES_FIREBASE_PROJECT_ID",
+  appId: "SLAVES_FIREBASE_APP_ID",
+} as const;
+
+/** Applied in this order, so a repo's accounts and committer exist before the repo points at them. */
+const APPLY_ORDER: Record<string, number> = Object.fromEntries(COLLECTIONS.map((c, i) => [c, i]));
+const byApplyOrder = (a: string, b: string) => (APPLY_ORDER[collectionOf(a)] ?? 99) - (APPLY_ORDER[collectionOf(b)] ?? 99) || (a < b ? -1 : 1);
+
+export class CloudSync {
+  private store: CloudStore | null = null;
+  private listener: CloudListener | null = null;
+  private user: CloudUser | null = null;
+  private state: CloudSyncState = "signed-out";
+  private error: string | null = null;
+  private online = true;
+  /** The cloud's documents as last seen (full content, every machine's keys). */
+  private remote = new Map<string, DocData>();
+  private revision = 0;
+  private pushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** One sync at a time; a request while one runs makes exactly one more run after it. */
+  private running: Promise<void> | null = null;
+  private again = false;
+  private lastStatusJson = "";
+  /** Pulled changes that couldn't be applied yet (a running task, queued tasks): logged once each. */
+  private readonly deferred = new Set<string>();
+  /** Changes this service is writing to the data files right now: they aren't local edits. */
+  private applying = false;
+  private readonly now: () => Date;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly platform: NodeJS.Platform;
+
+  constructor(private readonly deps: CloudSyncDeps) {
+    this.now = deps.now ?? (() => new Date());
+    this.env = deps.env ?? process.env;
+    this.platform = deps.platform ?? process.platform;
+    deps.stores.onSyncedChange(() => this.localChanged());
+    deps.repos.onChange(() => void this.publish());
+  }
+
+  // ── lifecycle ───────────────────────────────────────────────────────────
+
+  /** Makes this machine's id once, then signs in again with the saved login, if there is one. */
+  async init(): Promise<void> {
+    await this.deps.stores.cloud.update((c) => {
+      c.machineId ??= randomUUID();
+      if (!c.machineName) c.machineName = localMachineName(this.platform);
+    });
+    const config = await this.config();
+    const hasSession = Object.keys((await this.deps.stores.cloudSession.read()).entries).length > 0;
+    if (!config || !hasSession) return this.publish();
+    this.setState("connecting");
+    try {
+      const store = this.open(config);
+      const user = await store.restore();
+      if (!user) {
+        await this.closeStore();
+        return this.setState("signed-out");
+      }
+      await this.connect(user);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    this.pushTimer = null;
+    await this.running?.catch(() => undefined);
+    await this.closeStore();
+  }
+
+  // ── what the page calls ─────────────────────────────────────────────────
+
+  async status(): Promise<CloudStatus> {
+    const cloud = await this.deps.stores.cloud.read();
+    const config = await this.config();
+    const machines: CloudMachine[] = [];
+    for (const [path, data] of this.remote) {
+      if (collectionOf(path) !== "machines" || isTombstone(data)) continue;
+      machines.push({
+        id: idOf(path),
+        name: typeof data.name === "string" ? data.name : "computer",
+        platform: typeof data.platform === "string" ? data.platform : "",
+        lastSeenAt: typeof data.lastSeenAt === "string" ? data.lastSeenAt : null,
+        current: idOf(path) === cloud.machineId,
+      });
+    }
+    machines.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name));
+    return {
+      state: this.state,
+      email: this.user?.email ?? null,
+      machineId: cloud.machineId ?? "",
+      machineName: cloud.machineName || localMachineName(this.platform),
+      lastSyncedAt: cloud.lastSyncedAt,
+      error: this.error,
+      config,
+      configFromEnv: this.envConfig() !== null,
+      machines,
+      pathMissing: await this.pathMissing(),
+      revision: this.revision,
+    };
+  }
+
+  async setConfig(input: unknown): Promise<CloudStatus> {
+    if (this.envConfig()) throw conflict("The Firebase config comes from the SLAVES_FIREBASE_* environment variables.");
+    if (this.user) throw conflict("Sign out before changing the Firebase config.");
+    const config = FirebaseConfig.parse(input);
+    await this.deps.stores.cloud.update((c) => {
+      c.firebase = config;
+    });
+    await this.publish();
+    return this.status();
+  }
+
+  async signIn(credentials: CloudCredentials): Promise<CloudStatus> {
+    const config = await this.config();
+    if (!config) throw badRequest("Fill in the Firebase config first.");
+    if (this.user) throw conflict("Already signed in. Sign out first.");
+    this.error = null;
+    this.setState("connecting");
+    try {
+      await this.closeStore();
+      const user = await this.open(config).signIn(credentials);
+      await this.connect(user);
+    } catch (error) {
+      await this.store?.signOut();
+      await this.closeStore();
+      this.user = null;
+      this.state = "signed-out";
+      this.error = error instanceof CloudError ? error.message : `Sign-in failed: ${(error as Error).message}`;
+      await this.publish();
+      throw badRequest(this.error);
+    }
+    return this.status();
+  }
+
+  async signOut(): Promise<CloudStatus> {
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    this.pushTimer = null;
+    await this.running?.catch(() => undefined);
+    // Upload what's still waiting first, so nothing saved here is lost.
+    if (this.state === "synced" || this.state === "syncing") await this.sync("normal").catch(() => undefined);
+    await this.store?.signOut();
+    await this.closeStore();
+    // Firebase's own sign-out clears its saved login; make sure nothing of it is left.
+    await this.deps.stores.cloudSession.update((s) => {
+      s.entries = {};
+    });
+    this.user = null;
+    this.remote.clear();
+    this.error = null;
+    this.setState("signed-out");
+    return this.status();
+  }
+
+  /** The first sign-in's answer: back up the local files, then sync the way you picked. */
+  async choose(choice: CloudChoice): Promise<CloudStatus> {
+    if (this.state !== "needs-choice" || !this.user) throw conflict("Nothing to choose right now.");
+    await this.deps.stores.backupForSync();
+    await this.firstSync(choice);
+    return this.status();
+  }
+
+  async syncNow(): Promise<CloudStatus> {
+    if (!this.user) throw conflict("Sign in first.");
+    if (this.state === "needs-choice") throw conflict("Choose how to sync first.");
+    if (this.state === "error") {
+      // The listener stops on an error (e.g. rules not deployed yet): connect again from scratch.
+      const config = await this.config();
+      if (!config) throw badRequest("Fill in the Firebase config first.");
+      await this.closeStore();
+      this.error = null;
+      this.setState("connecting");
+      try {
+        const user = await this.open(config).restore();
+        if (!user) {
+          this.user = null;
+          this.setState("signed-out");
+          return this.status();
+        }
+        await this.connect(user);
+      } catch (error) {
+        this.fail(error);
+      }
+      return this.status();
+    }
+    await this.sync("normal", true);
+    return this.status();
+  }
+
+  /** A run ended: changes that waited for it can be applied now. */
+  runEnded(): void {
+    if (this.deferred.size > 0 && this.isLinked()) this.schedule(0);
+  }
+
+  // ── connecting ──────────────────────────────────────────────────────────
+
+  private open(config: FirebaseConfig): CloudStore {
+    const session = this.deps.stores.cloudSession;
+    this.store = this.deps.storeFactory(config, {
+      get: async (key) => (await session.read()).entries[key] ?? null,
+      set: async (key, value) => {
+        await session.update((s) => {
+          s.entries[key] = value;
+        });
+      },
+      remove: async (key) => {
+        await session.update((s) => {
+          delete s.entries[key];
+        });
+      },
+    });
+    return this.store;
+  }
+
+  private async closeStore(): Promise<void> {
+    this.listener?.stop();
+    this.listener = null;
+    const store = this.store;
+    this.store = null;
+    await store?.close().catch(() => undefined);
+  }
+
+  private async connect(user: CloudUser): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    this.user = user;
+    const cloud = await this.deps.stores.cloud.read();
+    // Another Firebase user than last time here: what was synced before says nothing about this one.
+    if (cloud.linkedUid !== user.uid) {
+      await this.deps.stores.cloud.update((c) => {
+        c.synced = {};
+        c.dirty = {};
+        c.lastSyncedAt = null;
+      });
+    }
+    this.setState("connecting");
+    const listener = store.listen({
+      onChange: (docs) => this.remoteChanged(docs),
+      onState: (s) => {
+        if ("error" in s) return this.fail(s.error);
+        this.online = s.online;
+        if (this.state === "offline" && s.online) this.setState("synced");
+        else if (!s.online && (this.state === "synced" || this.state === "syncing")) this.setState("offline");
+      },
+    });
+    this.listener = listener;
+    const docs = await listener.ready;
+    if (this.listener !== listener) return; // signed out meanwhile
+    this.remote = new Map(docs.map((d) => [d.path, d.data]));
+    await this.seen();
+
+    if (cloud.linkedUid === user.uid) return this.sync("normal");
+    const cloudEmpty = ![...this.remote.keys()].some((p) => collectionOf(p) !== "machines");
+    if (cloudEmpty) return this.firstSync("upload");
+    if (isBlankLocal(await this.localData())) {
+      await this.deps.stores.backupForSync();
+      return this.firstSync("cloud");
+    }
+    this.setState("needs-choice");
+  }
+
+  /** This machine in the cloud's machine list (once per sign-in or start). */
+  private async seen(): Promise<void> {
+    const cloud = await this.deps.stores.cloud.read();
+    if (!cloud.machineId || !this.store) return;
+    const path = `machines/${cloud.machineId}`;
+    const data = {
+      name: cloud.machineName || localMachineName(this.platform),
+      platform: this.platform,
+      lastSeenAt: formatLocalIso(this.now()),
+      updatedAt: formatLocalIso(this.now()),
+      updatedBy: cloud.machineId,
+    };
+    this.remote.set(path, mergeDeep(this.remote.get(path) ?? {}, data));
+    void this.store.write([{ path, data }]).catch((error) => this.fail(error));
+  }
+
+  private async firstSync(mode: CloudChoice): Promise<void> {
+    await this.sync(mode);
+    if (this.state === "error" || !this.user) return;
+    const uid = this.user.uid;
+    await this.deps.stores.cloud.update((c) => {
+      c.linkedUid = uid;
+    });
+  }
+
+  private isLinked(): boolean {
+    return this.user !== null && this.state !== "needs-choice" && this.state !== "connecting" && this.state !== "signed-out";
+  }
+
+  // ── changes ─────────────────────────────────────────────────────────────
+
+  private localChanged(): void {
+    if (this.applying || !this.isLinked()) return;
+    this.schedule(this.deps.debounceMs ?? PUSH_DEBOUNCE_MS);
+  }
+
+  private remoteChanged(docs: CloudDoc[]): void {
+    for (const d of docs) this.remote.set(d.path, d.data);
+    if (this.isLinked()) this.schedule(0);
+    else void this.publish(); // e.g. a machine signing in shows up in the list
+  }
+
+  private schedule(delay: number): void {
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = null;
+      void this.sync("normal").catch(() => undefined);
+    }, delay);
+    this.pushTimer.unref?.();
+  }
+
+  /** Runs one sync, or (if one is running) one more right after it. `touch`: update the last-synced time. */
+  private sync(mode: Mode, touch = false): Promise<void> {
+    if (this.running) {
+      if (mode === "normal" && !touch) {
+        this.again = true;
+        return this.running;
+      }
+      return this.running.then(() => this.sync(mode, touch));
+    }
+    const run = (async () => {
+      try {
+        await this.reconcile(mode, touch);
+        while (this.again) {
+          this.again = false;
+          await this.reconcile("normal");
+        }
+      } catch (error) {
+        this.fail(error);
+      }
+    })().finally(() => {
+      this.running = null;
+    });
+    this.running = run;
+    return run;
+  }
+
+  /**
+   * Compares every document here with the cloud's and with what was last agreed, then uploads this
+   * machine's changes and applies the cloud's. Per document: only one side changed → that side;
+   * both → `mode` decides (first sign-in) or the newer one wins.
+   */
+  private async reconcile(mode: Mode, touch = false): Promise<void> {
+    const store = this.store;
+    const cloud = await this.deps.stores.cloud.read();
+    const machineId = cloud.machineId;
+    if (!store || !this.user || !machineId) return;
+    const local = await this.localData();
+    const mine = localDocs(local, machineId);
+    const now = formatLocalIso(this.now());
+    const dirty = { ...cloud.dirty };
+    const synced = { ...cloud.synced };
+    // Edits made here since the last agreed copy, stamped now (the newest-wins check uses it).
+    // Items never synced use their own timestamps instead (Merge on the first sign-in).
+    for (const [path, data] of mine) {
+      if (synced[path] && synced[path].hash !== hashDoc(data) && !dirty[path]) dirty[path] = now;
+    }
+    for (const path of Object.keys(synced)) if (!mine.has(path) && synced[path]?.hash !== null && !dirty[path]) dirty[path] = now;
+    const before = JSON.stringify({ synced, dirty });
+
+    const paths = new Set([...mine.keys(), ...this.remote.keys(), ...Object.keys(synced)]);
+    const pushes: CloudDoc[] = [];
+    const applies: string[] = [];
+    for (const path of paths) {
+      if (collectionOf(path) === "machines") continue;
+      const L = mine.get(path) ?? null;
+      const Lh = L ? hashDoc(L) : null;
+      const R = this.remote.get(path);
+      const Rh = R ? remoteHash(path, R, machineId) : undefined;
+      const agreed = synced[path];
+      if (Rh === undefined) {
+        // The cloud never had it: a new item here (or one deleted here before it was ever uploaded).
+        if (Lh !== null) pushes.push(this.doc(path, L as DocData, machineId, now));
+        else delete synced[path];
+        continue;
+      }
+      if (Lh === Rh) {
+        synced[path] = { hash: Lh, at: typeof R?.updatedAt === "string" ? R.updatedAt : now };
+        delete dirty[path];
+        continue;
+      }
+      let localWins: boolean;
+      if (mode === "cloud") localWins = false;
+      else if (mode === "upload") localWins = true;
+      else {
+        const localChanged = !agreed || agreed.hash !== Lh;
+        const remoteChanged = !agreed || agreed.hash !== Rh;
+        if (localChanged !== remoteChanged) localWins = localChanged;
+        else {
+          // Both changed (or never synced, e.g. Merge): the newer edit wins; a tie goes to the cloud.
+          const mineAt = dirty[path] ?? (agreed ? null : localStamp(path, local)) ?? "";
+          const theirsAt = typeof R?.updatedAt === "string" ? R.updatedAt : "";
+          localWins = mineAt !== "" && new Date(mineAt).getTime() > new Date(theirsAt || 0).getTime();
+        }
+      }
+      if (localWins) pushes.push(L ? this.doc(path, L, machineId, now) : this.tombstone(path, machineId, now));
+      else applies.push(path);
+    }
+
+    if (pushes.length > 0 || applies.length > 0) this.setState(this.online ? "syncing" : "offline");
+    // The cloud's changes, through the same services the pages use.
+    let applied = 0;
+    let accountsApplied = false;
+    this.applying = true;
+    try {
+      for (const path of applies.sort(byApplyOrder)) {
+        const R = this.remote.get(path) as DocData;
+        try {
+          const done = await this.apply(path, R, machineId);
+          if (!done) continue;
+          synced[path] = { hash: remoteHash(path, R, machineId), at: typeof R.updatedAt === "string" ? R.updatedAt : now };
+          delete dirty[path];
+          this.deferred.delete(path);
+          applied++;
+          if (collectionOf(path) === "accounts") accountsApplied = true;
+        } catch (error) {
+          if (!this.deferred.has(path)) console.warn(`[cloud] ${path} from the cloud waits: ${(error as Error).message}`);
+          this.deferred.add(path);
+        }
+      }
+      // Then the cloud's account order, in one go (applying them one by one can't keep it).
+      if (accountsApplied) {
+        const rank = new Map<string, number>();
+        for (const [path, data] of this.remote) {
+          if (collectionOf(path) === "accounts" && !isTombstone(data) && typeof data.order === "number") rank.set(idOf(path), data.order);
+        }
+        await this.deps.accounts.applySyncedOrder(rank);
+      }
+    } finally {
+      this.applying = false;
+    }
+
+    // This machine's changes. The local copy of the cloud is updated at once (as Firestore merges),
+    // so a sync before the echo arrives doesn't mistake the old copy for a change from elsewhere.
+    if (pushes.length > 0) {
+      await store.write(pushes);
+      for (const d of pushes) {
+        this.remote.set(d.path, mergeDeep(this.remote.get(d.path) ?? {}, d.data));
+        synced[d.path] = { hash: isTombstone(d.data) ? null : remoteHash(d.path, this.remote.get(d.path) as DocData, machineId), at: now };
+        delete dirty[d.path];
+      }
+    }
+
+    const changed = pushes.length > 0 || applied > 0 || JSON.stringify({ synced, dirty }) !== before;
+    if (changed || mode !== "normal" || touch || !cloud.lastSyncedAt) {
+      await this.deps.stores.cloud.update((c) => {
+        c.synced = synced;
+        c.dirty = dirty;
+        c.lastSyncedAt = now;
+      });
+    }
+    if (applied > 0) {
+      this.revision++;
+      this.deps.onApplied?.();
+    }
+    this.error = null;
+    this.setState(this.online ? "synced" : "offline");
+  }
+
+  private doc(path: string, data: DocData, machineId: string, now: string): CloudDoc {
+    return { path, data: { ...data, deleted: false, updatedAt: now, updatedBy: machineId } };
+  }
+
+  private tombstone(path: string, machineId: string, now: string): CloudDoc {
+    return { path, data: { deleted: true, updatedAt: now, updatedBy: machineId } };
+  }
+
+  // ── applying the cloud's copy ───────────────────────────────────────────
+
+  /** Applies one cloud document here. false = not now (it waits, e.g. for a running task). */
+  private async apply(path: string, data: DocData, machineId: string): Promise<boolean> {
+    const id = idOf(path);
+    const gone = isTombstone(data);
+    switch (collectionOf(path)) {
+      case "settings":
+        if (gone) return true; // settings are never deleted, only changed
+        await this.applySettings(id, data, machineId);
+        return true;
+      case "labels": {
+        const colors = z.record(z.string(), LabelColorSchema).catch({}).parse(gone ? {} : data.colors);
+        await this.deps.stores.repos.update((file) => {
+          file.labelColors = colors as Record<string, LabelColor>;
+        });
+        return true;
+      }
+      case "accounts":
+        if (gone) {
+          await this.deps.accounts.forget(id);
+          return true;
+        }
+        await this.deps.accounts.applySynced(SyncedAccount.parse({ ...data, id }) as SyncedAccountFields);
+        return true;
+      case "repos": {
+        const exists = (await this.deps.repos.list()).some((r) => r.id === id);
+        if (this.deps.busyRepoIds().has(id)) {
+          throw conflict("a task is running in it");
+        }
+        if (gone) {
+          if (exists) await this.deps.repos.remove(id); // refused while tasks for it are queued
+          return true;
+        }
+        const fields = SyncedRepo.parse({ ...data, id }) as SyncedRepoFields;
+        await this.deps.repos.applySynced(fields, repoPathFor(data, machineId), otherPathOf(data, machineId));
+        return true;
+      }
+      case "prompts": {
+        const list = z.array(SavedPrompt).parse(gone ? [] : (data.prompts ?? []));
+        await this.deps.prompts.replaceAll(list);
+        return true;
+      }
+      case "repoPrompts": {
+        if (!(await this.deps.repos.list()).some((r) => r.id === id)) return gone;
+        const list = z.array(RepoPrompt).parse(gone ? [] : (data.prompts ?? []));
+        await (await this.deps.repos.prompts(id)).replaceAll(list);
+        return true;
+      }
+      default:
+        return true;
+    }
+  }
+
+  private async applySettings(id: string, data: DocData, machineId: string): Promise<void> {
+    const current = await this.deps.stores.settings.read();
+    const { updatedAt: _u, ...next } = current;
+    if (id === "committers") {
+      const parsed = SyncedCommitters.parse(data);
+      // Each one is checked by the Settings schema in saveSettings.
+      next.committers = parsed.committers as SettingsFile["committers"];
+      next.defaultCommitterId = parsed.defaultCommitterId;
+    } else if (id === "general") {
+      const g = SyncedGeneral.parse(data);
+      next.basePrompt = g.basePrompt;
+      next.maxParallelTasks = g.maxParallelTasks;
+      next.limitCooldownMinutes = g.limitCooldownMinutes;
+      next.commitAvatars = g.commitAvatars;
+      next.githubIssuePolling = g.githubIssuePolling;
+      next.githubIssuePollMinutes = g.githubIssuePollMinutes;
+      // The CLI command is this machine's own (or the default when it has none yet).
+      const binary = (p: ProviderId, fallback: string) => binaryFor(data, p, machineId) ?? fallback;
+      const claude = g.providers["claude-code"];
+      const cursor = g.providers["cursor-agent"];
+      next.providers = {
+        "claude-code": ClaudeCodeSettings.parse({
+          model: claude.model,
+          permissionMode: claude.permissionMode,
+          binary: binary("claude-code", ClaudeCodeSettings.parse({}).binary),
+        }),
+        "cursor-agent": CursorAgentSettings.parse({
+          model: cursor.model,
+          permissionMode: cursor.permissionMode,
+          limitPatterns: cursor.limitPatterns,
+          binary: binary("cursor-agent", CursorAgentSettings.parse({}).binary),
+        }),
+      };
+    } else return;
+    await saveSettings(this.deps.stores, next as Omit<SettingsFile, "updatedAt">);
+  }
+
+  // ── helpers ─────────────────────────────────────────────────────────────
+
+  private async localData(): Promise<LocalData> {
+    const { stores } = this.deps;
+    const [settings, { accounts }, { repos, labelColors }, { prompts }] = await Promise.all([
+      stores.settings.read(),
+      stores.accounts.read(),
+      stores.repos.read(),
+      stores.prompts.read(),
+    ]);
+    const repoPrompts = new Map<string, z.infer<typeof RepoPrompt>[]>();
+    for (const repo of repos) repoPrompts.set(repo.id, (await stores.knowledge(repo.id).read()).prompts);
+    return { settings, accounts, repos, labelColors, prompts, repoPrompts };
+  }
+
+  private envConfig(): FirebaseConfig | null {
+    const raw = Object.fromEntries(Object.entries(ENV_KEYS).map(([k, env]) => [k, this.env[env]?.trim() ?? ""]));
+    const parsed = FirebaseConfig.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  }
+
+  private async config(): Promise<FirebaseConfig | null> {
+    return this.envConfig() ?? (await this.deps.stores.cloud.read()).firebase;
+  }
+
+  /** Shown repos that need their path on this machine (hidden ones are never counted or named). */
+  private async pathMissing(): Promise<CloudStatus["pathMissing"]> {
+    const missing = (await this.deps.repos.list())
+      .filter((r) => !r.hidden && (r.needsPath || this.deps.repos.availabilityOf(r.id)?.state === "path-missing"))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
+    return { count: missing.length, firstRepoId: missing[0]?.id ?? null };
+  }
+
+  private fail(error: unknown): void {
+    this.error = error instanceof Error ? error.message : String(error);
+    console.warn(`[cloud] ${this.error}`);
+    this.setState("error");
+  }
+
+  private setState(state: CloudSyncState): void {
+    this.state = state;
+    void this.publish();
+  }
+
+  /** Sends the status to the page when anything in it changed. Never throws. */
+  async publish(): Promise<void> {
+    let status: CloudStatus;
+    try {
+      status = await this.status();
+    } catch {
+      return; // data folder unreadable right now: the next change sends it
+    }
+    const json = JSON.stringify(status);
+    if (json === this.lastStatusJson) return;
+    this.lastStatusJson = json;
+    this.deps.onStatus(status);
+  }
+
+  /** For tests: the machine id and what is known about the cloud. */
+  get debug(): { remote: Map<string, DocData>; state: CloudSyncState } {
+    return { remote: this.remote, state: this.state };
+  }
+}
+
+// ── what a pulled document may contain (anything else is ignored) ──────────
+
+const SyncedAccount = z.object({
+  id: z.string(),
+  label: z.string(),
+  provider: z.enum(["claude-code", "cursor-agent"]),
+  host: z.string().min(1).nullable().default(null),
+  binary: z.string().min(1).nullable().default(null),
+  hidden: z.boolean().default(false),
+  createdAt: z.string().optional(),
+});
+
+const SyncedRepo = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  host: z.string().min(1).nullable().default(null),
+  path: z.string().min(1).nullable().default(null),
+  defaultBranch: z.string().min(1),
+  accountChain: z.array(z.string()).default([]),
+  committerId: z.string().min(1).nullable().default(null),
+  labels: z.array(z.string().min(1).max(40)).default([]),
+  hidden: z.boolean().default(false),
+  githubIssues: z
+    .object({
+      mode: z.enum(["off", "mine", "assigned", "label", "any"]).default("off"),
+      label: z.string().max(50).nullable().default(null),
+      template: z.string().max(20000).optional(),
+      closeOnFinish: z.boolean().default(false),
+    })
+    .prefault({}),
+  createdAt: z.string().optional(),
+});
+
+const SyncedCommitters = z.object({
+  committers: z.array(z.unknown()).default([]),
+  defaultCommitterId: z.string().min(1).nullable().default(null),
+});
+
+const SyncedGeneral = z.object({
+  basePrompt: z.string().default(""),
+  maxParallelTasks: z.int().min(1).max(16).default(2),
+  limitCooldownMinutes: z.int().min(1).default(60),
+  commitAvatars: z.boolean().default(false),
+  githubIssuePolling: z.boolean().default(false),
+  githubIssuePollMinutes: z.int().min(1).max(1440).default(2),
+  providers: z
+    .object({
+      "claude-code": z.object({ model: z.string().min(1).nullable().default(null), permissionMode: z.string().optional() }).prefault({}),
+      "cursor-agent": z
+        .object({
+          model: z.string().min(1).nullable().default(null),
+          permissionMode: z.string().optional(),
+          limitPatterns: z.array(z.string()).default([]),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+});

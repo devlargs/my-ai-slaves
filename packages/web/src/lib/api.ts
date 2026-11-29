@@ -1,4 +1,9 @@
 import type {
+  CloudChoice,
+  CloudConfigRequest,
+  CloudSignInRequest,
+  CloudStatus,
+  RepoPromptView,
   TaskMode,
   DataFileRecovery,
   GithubIssueStatus,
@@ -95,6 +100,13 @@ export const api = {
   getSettings: () => request<Settings>("GET", "/settings"),
   putSettings: (body: UpdateSettingsRequest) => request<Settings>("PUT", "/settings", body),
 
+  cloudStatus: () => request<CloudStatus>("GET", "/cloud/status"),
+  cloudConfig: (body: CloudConfigRequest) => request<CloudStatus>("PUT", "/cloud/config", body),
+  cloudSignIn: (body: CloudSignInRequest) => request<CloudStatus>("POST", "/cloud/sign-in", body),
+  cloudSignOut: () => request<CloudStatus>("POST", "/cloud/sign-out"),
+  cloudChoose: (choice: CloudChoice) => request<CloudStatus>("POST", "/cloud/choice", { choice }),
+  cloudSync: () => request<CloudStatus>("POST", "/cloud/sync"),
+
   getVisibility: () => request<Visibility>("GET", "/visibility"),
   setVisibility: (body: SetVisibilityRequest) => request<Visibility>("PUT", "/visibility", body),
   getAccounts: () => request<AccountView[]>("GET", "/accounts"),
@@ -111,6 +123,7 @@ export const api = {
   getRepos: () => request<RepoView[]>("GET", "/repos"),
   registerRepo: (body: RegisterRepoRequest) => request<RepoView>("POST", "/repos", body),
   checkRepo: (id: string) => request<RepoView>("POST", `/repos/${enc(id)}/check`),
+  setRepoPath: (id: string, path: string) => request<RepoView>("POST", `/repos/${enc(id)}/path`, { path }),
   getRepoGraph: (id: string, limit: number) => request<RepoGraph>("GET", `/repos/${enc(id)}/graph?limit=${limit}`),
   getRepoPulls: (id: string) => request<RepoPullRequests>("GET", `/repos/${enc(id)}/pulls`),
   gitUndo: (id: string) => request<GitActionResult>("POST", `/repos/${enc(id)}/git/undo`),
@@ -144,7 +157,7 @@ export const api = {
     return request<FsBrowseResponse>("GET", `/fs/browse${qs ? `?${qs}` : ""}`);
   },
 
-  getRepoPrompts: (repo: string) => request<RepoPrompt[]>("GET", `/repos/${enc(repo)}/prompts`),
+  getRepoPrompts: (repo: string) => request<RepoPromptView[]>("GET", `/repos/${enc(repo)}/prompts`),
   createRepoPrompt: (repo: string, body: CreateRepoPromptRequest) =>
     request<RepoPrompt>("POST", `/repos/${enc(repo)}/prompts`, body),
   updateRepoPrompt: (repo: string, id: string, body: UpdateRepoPromptRequest) =>

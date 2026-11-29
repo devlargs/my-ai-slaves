@@ -1,0 +1,218 @@
+/**
+ * The real CloudStore: the modular Firebase JS SDK (app, auth, firestore), running in this server.
+ * The browser never talks to Firebase (the page's CSP is 'self' only): every request goes from here.
+ * Spark plan only: Firebase Auth (email + password) and Cloud Firestore, nothing that needs billing.
+ */
+import { randomUUID } from "node:crypto";
+import { deleteApp, type FirebaseApp, initializeApp } from "@firebase/app";
+import {
+  type Auth,
+  createUserWithEmailAndPassword,
+  initializeAuth,
+  type Persistence,
+  signInWithEmailAndPassword,
+  signOut,
+} from "@firebase/auth";
+import {
+  collection,
+  doc,
+  type Firestore,
+  initializeFirestore,
+  memoryLocalCache,
+  onSnapshot,
+  terminate,
+  writeBatch,
+} from "@firebase/firestore";
+import type { FirebaseConfig } from "@my-ai-slaves/shared";
+import {
+  type CloudCredentials,
+  CloudError,
+  type CloudListenHandlers,
+  type CloudListener,
+  type CloudStore,
+  type CloudUser,
+  type SessionStorage,
+} from "./cloud-store";
+import { COLLECTIONS, type CloudDoc } from "./docs";
+
+/** Firebase's error codes → what to tell you. Never includes the password. */
+const AUTH_MESSAGES: Record<string, string> = {
+  "auth/invalid-credential": "Wrong email or password.",
+  "auth/wrong-password": "Wrong email or password.",
+  "auth/user-not-found": "No account with that email. Use Create account to make one.",
+  "auth/invalid-email": "That email address isn't valid.",
+  "auth/email-already-in-use": "That email already has an account. Sign in instead.",
+  "auth/weak-password": "Pick a longer password (at least 6 characters).",
+  "auth/too-many-requests": "Too many attempts. Wait a little and try again.",
+  "auth/network-request-failed": "Can't reach Firebase. Check your internet connection.",
+  "auth/operation-not-allowed": "Email/Password sign-in is off in this Firebase project: turn it on under Authentication → Sign-in method.",
+  "auth/invalid-api-key": "The Firebase API key isn't valid. Check the config fields.",
+  "auth/api-key-not-valid.-please-pass-a-valid-api-key.": "The Firebase API key isn't valid. Check the config fields.",
+  "auth/user-disabled": "This Firebase account is disabled.",
+};
+
+function authError(error: unknown): CloudError {
+  const code = (error as { code?: string } | null)?.code ?? "auth/unknown";
+  return new CloudError(AUTH_MESSAGES[code] ?? `Firebase sign-in failed (${code}).`, code);
+}
+
+function firestoreError(error: unknown): CloudError {
+  const code = (error as { code?: string } | null)?.code ?? "unknown";
+  if (code === "permission-denied") {
+    return new CloudError("Firestore refused access. Deploy the repo's firestore.rules to your Firebase project.", code);
+  }
+  if (code === "not-found" || code === "failed-precondition") {
+    return new CloudError("Firestore isn't set up in this Firebase project yet: create the database first.", code);
+  }
+  return new CloudError(`Firestore: ${(error as Error)?.message ?? code}`, code);
+}
+
+/**
+ * Firebase Auth's persistence, backed by `.data/cloud-session.json` (instead of a browser's storage):
+ * that is how the login survives a restart. Auth makes one instance of the class it is given.
+ */
+function filePersistence(storage: SessionStorage): Persistence {
+  class FilePersistence {
+    static type = "LOCAL";
+    readonly type = "LOCAL";
+    async _isAvailable() {
+      return true;
+    }
+    _set(key: string, value: unknown) {
+      return storage.set(key, value);
+    }
+    _get(key: string) {
+      return storage.get(key);
+    }
+    _remove(key: string) {
+      return storage.remove(key);
+    }
+    _addListener() {}
+    _removeListener() {}
+  }
+  return FilePersistence as unknown as Persistence;
+}
+
+export class FirebaseCloudStore implements CloudStore {
+  private readonly app: FirebaseApp;
+  private readonly auth: Auth;
+  private db: Firestore | null = null;
+
+  constructor(config: FirebaseConfig, session: SessionStorage) {
+    // A uniquely named app per store: changing the config or signing in again starts clean.
+    this.app = initializeApp(
+      { apiKey: config.apiKey, authDomain: config.authDomain, projectId: config.projectId, appId: config.appId },
+      `my-ai-slaves-${randomUUID()}`,
+    );
+    this.auth = initializeAuth(this.app, { persistence: filePersistence(session) });
+  }
+
+  private user(): CloudUser {
+    const u = this.auth.currentUser;
+    if (!u) throw new CloudError("Not signed in.", "auth/no-user");
+    return { uid: u.uid, email: u.email };
+  }
+
+  private firestore(): Firestore {
+    // Memory cache only: nothing of yours is written to disk by Firestore.
+    this.db ??= initializeFirestore(this.app, { localCache: memoryLocalCache() });
+    return this.db;
+  }
+
+  async restore(): Promise<CloudUser | null> {
+    await this.auth.authStateReady();
+    return this.auth.currentUser ? this.user() : null;
+  }
+
+  async signIn(credentials: CloudCredentials): Promise<CloudUser> {
+    try {
+      const fn = credentials.create ? createUserWithEmailAndPassword : signInWithEmailAndPassword;
+      await fn(this.auth, credentials.email, credentials.password);
+    } catch (error) {
+      throw authError(error);
+    }
+    return this.user();
+  }
+
+  async signOut(): Promise<void> {
+    await signOut(this.auth).catch(() => undefined);
+  }
+
+  async write(docs: CloudDoc[]): Promise<void> {
+    if (docs.length === 0) return;
+    const { uid } = this.user();
+    const db = this.firestore();
+    // A batch holds at most 500 writes.
+    for (let i = 0; i < docs.length; i += 450) {
+      const batch = writeBatch(db);
+      for (const d of docs.slice(i, i + 450)) batch.set(doc(db, "users", uid, ...d.path.split("/")), d.data, { merge: true });
+      try {
+        await batch.commit();
+      } catch (error) {
+        throw firestoreError(error);
+      }
+    }
+  }
+
+  listen(handlers: CloudListenHandlers): CloudListener {
+    const { uid } = this.user();
+    const db = this.firestore();
+    const loaded = new Map<string, CloudDoc[]>();
+    let resolveReady: (docs: CloudDoc[]) => void = () => {};
+    let rejectReady: (error: Error) => void = () => {};
+    const ready = new Promise<CloudDoc[]>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    let isReady = false;
+    let online: boolean | null = null;
+    const stops = COLLECTIONS.map((name) =>
+      onSnapshot(
+        collection(db, "users", uid, name),
+        { includeMetadataChanges: true },
+        (snap) => {
+          const fromCache = snap.metadata.fromCache;
+          if (online !== !fromCache) {
+            online = !fromCache;
+            handlers.onState({ online });
+          }
+          if (!isReady) {
+            // Only the server's copy counts for the first read: an empty cache isn't an empty cloud.
+            if (fromCache) return;
+            loaded.set(name, snap.docs.map((d) => ({ path: `${name}/${d.id}`, data: d.data() })));
+            if (loaded.size === COLLECTIONS.length) {
+              isReady = true;
+              resolveReady([...loaded.values()].flat());
+            }
+            return;
+          }
+          const changed = snap
+            .docChanges()
+            .filter((c) => c.type !== "removed")
+            .map((c) => ({ path: `${name}/${c.doc.id}`, data: c.doc.data() }));
+          if (changed.length > 0) handlers.onChange(changed);
+        },
+        (error) => {
+          const e = firestoreError(error);
+          if (!isReady) rejectReady(e);
+          handlers.onState({ error: e });
+        },
+      ),
+    );
+    // Nobody may be waiting on `ready` when it fails (sign-out mid-load): don't crash the server.
+    ready.catch(() => undefined);
+    return {
+      ready,
+      stop: () => {
+        for (const stop of stops) stop();
+      },
+    };
+  }
+
+  async close(): Promise<void> {
+    if (this.db) await terminate(this.db).catch(() => undefined);
+    await deleteApp(this.app).catch(() => undefined);
+  }
+}
+
+export const firebaseCloudStore = (config: FirebaseConfig, session: SessionStorage) => new FirebaseCloudStore(config, session);

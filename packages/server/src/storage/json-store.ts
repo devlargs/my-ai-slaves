@@ -49,6 +49,8 @@ export interface JsonStoreOptions<T> {
   now?: () => Date;
   /** Told about every file that had to be backed up and repaired. */
   onRecovery?: (recovery: DataFileRecovery) => void;
+  /** Called after every `update()` saved the file (cloud sync uploads changes from here). */
+  onUpdate?: () => void;
 }
 
 type ParseResult<T> =
@@ -72,6 +74,7 @@ export class JsonStore<T> {
   private readonly logger: Logger;
   private readonly now: () => Date;
   private readonly onRecovery: (recovery: DataFileRecovery) => void;
+  private readonly onUpdate: () => void;
   private value: T | null = null;
   /** mtime+size of the file as of our last read/write; a mismatch means someone edited it. */
   private diskStamp: string | null = null;
@@ -83,6 +86,7 @@ export class JsonStore<T> {
     this.logger = options.logger ?? consoleLogger;
     this.now = options.now ?? (() => new Date());
     this.onRecovery = options.onRecovery ?? (() => {});
+    this.onUpdate = options.onUpdate ?? (() => {});
   }
 
   /**
@@ -114,6 +118,7 @@ export class JsonStore<T> {
       const result = mutator(draft);
       const next = this.schema.parse(result === undefined ? draft : result);
       await this.writeNow(next);
+      this.onUpdate();
       return structuredClone(next);
     });
   }

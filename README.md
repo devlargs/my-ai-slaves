@@ -23,6 +23,9 @@ it's checked out; you review what changed, then mark the task finished or discar
 - **GitHub issues to tasks:** new issues in a repo (opened by you, assigned to you, with a label, or any)
   can be queued automatically through the `gh` CLI.
 - **Remote repos over SSH**, repo scripts from `package.json`, token usage stats per account.
+- **Settings sync between your computers** (optional) through your own free Firebase project: accounts
+  (never their logins), committers, settings, prompts and repos, with each computer's own repo paths.
+  See [docs/cloud-sync.md](docs/cloud-sync.md).
 
 ## Install
 
@@ -88,7 +91,9 @@ My AI Slaves runs coding agents on your machine with your permissions. Know what
 - **Remote repos** run git and the CLIs on the server over `ssh`, using your `~/.ssh/config` and that
   server's own CLI logins.
 - **Your data stays local.** Settings, queue, prompts and the CLI logins live in the data folder you
-  picked (`.data/`). It can contain your API tokens: don't share or commit it.
+  picked (`.data/`). It can contain your API tokens: don't share or commit it. Only if you sign in to
+  Cloud sync are your settings (never logins, tokens, the queue or history) copied to your own Firebase
+  project, by the app's local server; see [docs/cloud-sync.md](docs/cloud-sync.md).
 
 ## Development
 

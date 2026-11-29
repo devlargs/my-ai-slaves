@@ -1,7 +1,7 @@
 import type { SavedPromptView } from "@my-ai-slaves/shared";
 import { ChevronRightIcon, LibraryBigIcon, PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { DropZone, PromptFiles, sameFiles, useAttachments } from "@/components/attachments";
+import { DropZone, MissingFilesNote, PromptFiles, sameFiles, useAttachments } from "@/components/attachments";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { PageHeader } from "@/components/page-header";
@@ -271,6 +271,7 @@ function PromptCard({
             />
           </DropZone>
           <PromptFiles attachments={files} />
+          <MissingFilesNote prompt={prompt} />
         </div>
         <FullscreenEditor
           open={fullscreen}

@@ -48,12 +48,17 @@ packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with t
                   sends is the pure planRun in run-plan.ts), RepoActions (graph
                   toolbar: undo/redo/pull/branch), ScriptService
                   (runs a repo's package.json scripts from the Repos page, locally or over ssh; stopped on quit),
-                  GithubIssueWatcher (github-issues.ts: new GitHub issues → queued tasks, via the gh CLI)
+                  GithubIssueWatcher (github-issues.ts: new GitHub issues → queued tasks, via the gh CLI),
+                  cloud/ (settings sync through Firebase: cloud-sync.ts = CloudSync, docs.ts = the pure doc mapping /
+                  hashes / per-machine maps, cloud-store.ts = the CloudStore boundary, firebase-store.ts = the real one on
+                  @firebase/app + auth + firestore; tests use test/fixtures/memory-cloud.ts), settings.ts (saveSettings)
   src/login       LoginService: drives `claude auth login` / `agent login` in a hidden pty
   src/remote        machine.ts (run git/CLIs locally or over ssh), hosts.ts (~/.ssh/config aliases)
   src/http, src/ws, src/security (Host / Origin / Sec-Fetch-Site guard; no token)
   src/scripts       data-init, demo-activity, prompt-preview, run-task
 packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style components (radix-ui)
+                  components/cloud-sync.tsx: Settings' Cloud sync card (+ first-sync choice dialog), the sidebar's
+                  sync state and the "repos need their path" alert at the top of every page
                   pages: queue, history, repos, prompts, settings,
                   stats (token usage per account + overall)
                   components/git-graph/ (layout.ts, view-state.ts, columns.ts + date-groups.ts (GitKraken's "today / yesterday /
@@ -101,7 +106,10 @@ issue list's ETag), `knowledge/<repo>.json` (the repo's prompts; repos also carr
 a display name and `labels` for filtering, renaming never touches the folder), `activity/NNNN_activity.jsonl` (JSON Lines, only ever appended to, 5 MB rotation;
 older `NNNN_activity.json` files are still read) + `activity/activity-index.json` (summaries + usage cache, so startup
 doesn't parse every file; rebuilt when it doesn't match), `attachments/<id>/`,
-`cli-config/<account>/` (CLI logins: never read, log or serve). It can contain the user's API tokens.
+`cli-config/<account>/` (CLI logins: never read, log or serve), `cloud.json` (cloud sync: this install's
+`machineId` + name, the Firebase config, the last agreed hash per synced document, unpushed edits) and
+`cloud-session.json` (Firebase Auth's saved login / refresh token: treat like `cli-config/`, never read into
+logs or responses). It can contain the user's API tokens.
 Use `SLAVES_DATA_DIR=<dir>` to point the server or scripts at a scratch folder when testing, and
 `SLAVES_PORT=<port>` (default 3005) to run that test copy next to the user's running app. Never stop
 a process on 3005 without checking it isn't the user's own app (no `SLAVES_DATA_DIR` = theirs; the
@@ -178,6 +186,29 @@ desktop app also uses 3005 and refuses to start if it's taken).
   The task message is the repo's template (`{number} {title} {body} {url}` filled in), visible and editable by
   you, so it is the task message, not hidden text. `closeOnFinish` comments on and closes the issue only when you
   click Mark finished. Hidden repos are skipped.
+- **Cloud sync** (`services/cloud/`, Settings → Cloud sync, docs/cloud-sync.md, `firestore.rules`): Firebase Auth
+  (email + password; `CloudCredentials` leaves room for Google later) + Firestore only (free Spark plan: no
+  Functions, no Storage). **The browser never talks to Firebase**: the server runs the SDK and the page only calls
+  `/api/cloud/*` + the `cloud` WS topic; the password is passed to Firebase once, never stored or logged. The
+  Firebase config comes from Settings (`cloud.json`) or `SLAVES_FIREBASE_*` env vars, never committed. Layout:
+  `users/{uid}/settings/{general,committers}`, `labels/colors`, `accounts/{id}`, `repos/{id}`, `repoPrompts/{repoId}`,
+  `prompts/library`, `machines/{machineId}`; each doc has `updatedAt` / `updatedBy`, deletions are tombstones
+  (`deleted: true`). Last write wins per document, except repo `paths` and the providers' `binaries`, which are
+  maps keyed by `machineId` and written with merge (**never overwrite another machine's key**).
+  **Logins never sync** (no cli-config, Keychain or token is read or uploaded; accounts carry metadata only, a pulled
+  one is created locally like `AccountService.create` and shows logged out; a second local Cursor account is kept
+  with `blocked` set; a pulled deletion uses `AccountService.forget`, which never logs anything out). **Paths are per
+  machine**: `repos.json` keeps this machine's `path`; a repo pulled without one has `needsPath` and, like a local
+  repo whose folder is gone or isn't git, is `path-missing` (tasks wait, not pickable in the composer, the Repos
+  page's overlay "Set the path on this Mac/PC" → `POST /api/repos/:id/path`); SSH repos keep one shared `path`.
+  **Never synced**: Desktop app settings (`desktop.json`), queue, history, activity, attachments (files; prompts keep
+  references and show "Screenshot not on this computer"), `cli-config/`, Data recoveries, `github-issues.json` and
+  `githubIssues.since`, account status/limits/configDir. Pulled data goes through the zod schemas and the same
+  service methods the UI uses (`saveSettings`, `AccountService.applySynced`, `RepoService.applySynced`,
+  `PromptList.replaceAll`); a change to a repo in a running task waits until the run ends (`queue.onRunEnded`).
+  Hidden repos/accounts sync as hidden and never appear in a cloud response. Only `JsonStore` writes `.data`
+  (`stores.onSyncedChange` → debounced upload; a Firestore `onSnapshot` listener while signed in; no polling).
+  The first sign-in with data on both sides asks cloud / upload / merge after `stores.backupForSync()`.
 - Cursor supports **one** account on this Mac (its login lives in the macOS Keychain under a fixed name).
 - **Remote repos (SSH, like VS Code Remote Explorer):** a repo or account can have a `host` (an alias from
   `~/.ssh/config`). For those, git and the CLI run **on that server** via `ssh` (`src/remote/machine.ts`):

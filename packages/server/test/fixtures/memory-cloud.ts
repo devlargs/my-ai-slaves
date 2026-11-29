@@ -1,0 +1,155 @@
+/**
+ * An in-memory stand-in for Firebase (Auth + Firestore), behind the same CloudStore interface the
+ * sync service talks to. One `MemoryCloud` is "the cloud"; each machine gets its own store from it.
+ */
+import type { FirebaseConfig } from "@my-ai-slaves/shared";
+import {
+  type CloudCredentials,
+  CloudError,
+  type CloudListenHandlers,
+  type CloudListener,
+  type CloudStore,
+  type CloudUser,
+  type SessionStorage,
+} from "../../src/services/cloud/cloud-store";
+import { type CloudDoc, type DocData, mergeDeep } from "../../src/services/cloud/docs";
+
+const SESSION_KEY = "firebase:authUser:memory";
+
+export class MemoryCloud {
+  readonly users = new Map<string, { uid: string; password: string }>();
+  /** uid → path → document. */
+  readonly docs = new Map<string, Map<string, DocData>>();
+  readonly stores = new Set<MemoryCloudStore>();
+  /** Every write, in order (what was uploaded, for "never uploaded" checks). */
+  readonly writes: CloudDoc[] = [];
+
+  factory = (_config: FirebaseConfig, session: SessionStorage): MemoryCloudStore => {
+    const store = new MemoryCloudStore(this, session);
+    this.stores.add(store);
+    return store;
+  };
+
+  userDocs(uid: string): Map<string, DocData> {
+    let docs = this.docs.get(uid);
+    if (!docs) {
+      docs = new Map();
+      this.docs.set(uid, docs);
+    }
+    return docs;
+  }
+
+  /** The documents of the (only) user, as plain objects. */
+  all(): Record<string, DocData> {
+    const [uid] = [...this.docs.keys()];
+    return uid ? Object.fromEntries(this.userDocs(uid)) : {};
+  }
+
+  write(uid: string, docs: CloudDoc[]): void {
+    const store = this.userDocs(uid);
+    for (const d of docs) {
+      store.set(d.path, mergeDeep(store.get(d.path) ?? {}, structuredClone(d.data)));
+      this.writes.push(structuredClone(d));
+    }
+    const changed = docs.map((d) => ({ path: d.path, data: structuredClone(store.get(d.path) as DocData) }));
+    // Like Firestore: every listener of the user hears about it (the writer too), a moment later.
+    for (const s of this.stores) s.deliver(uid, changed);
+  }
+}
+
+export class MemoryCloudStore implements CloudStore {
+  private uid: string | null = null;
+  private email: string | null = null;
+  private handlers: CloudListenHandlers | null = null;
+  /** While offline, writes fail and changes from the cloud wait here. */
+  offline = false;
+  private held: CloudDoc[] = [];
+  private pendingReady: (() => void) | null = null;
+
+  constructor(
+    private readonly cloud: MemoryCloud,
+    private readonly session: SessionStorage,
+  ) {}
+
+  async restore(): Promise<CloudUser | null> {
+    const saved = (await this.session.get(SESSION_KEY)) as { uid: string; email: string } | null;
+    if (!saved) return null;
+    this.uid = saved.uid;
+    this.email = saved.email;
+    return { uid: saved.uid, email: saved.email };
+  }
+
+  async signIn(c: CloudCredentials): Promise<CloudUser> {
+    let user = this.cloud.users.get(c.email);
+    if (c.create) {
+      if (user) throw new CloudError("That email already has an account. Sign in instead.", "auth/email-already-in-use");
+      user = { uid: `uid-${this.cloud.users.size + 1}`, password: c.password };
+      this.cloud.users.set(c.email, user);
+    } else if (!user || user.password !== c.password) {
+      throw new CloudError("Wrong email or password.", "auth/invalid-credential");
+    }
+    this.uid = user.uid;
+    this.email = c.email;
+    // What Firebase keeps: the user and a refresh token, never the password.
+    await this.session.set(SESSION_KEY, { uid: user.uid, email: c.email, stsTokenManager: { refreshToken: `refresh-${user.uid}` } });
+    return { uid: user.uid, email: c.email };
+  }
+
+  async signOut(): Promise<void> {
+    await this.session.remove(SESSION_KEY);
+    this.uid = null;
+  }
+
+  async write(docs: CloudDoc[]): Promise<void> {
+    if (!this.uid) throw new CloudError("Not signed in.");
+    if (this.offline) throw new CloudError("Offline.", "unavailable");
+    this.cloud.write(this.uid, docs);
+  }
+
+  listen(handlers: CloudListenHandlers): CloudListener {
+    if (!this.uid) throw new CloudError("Not signed in.");
+    const uid = this.uid;
+    this.handlers = handlers;
+    const ready = new Promise<CloudDoc[]>((resolve) => {
+      const go = () => resolve([...this.cloud.userDocs(uid)].map(([path, data]) => ({ path, data: structuredClone(data) })));
+      if (this.offline) this.pendingReady = go;
+      else queueMicrotask(go);
+    });
+    return {
+      ready,
+      stop: () => {
+        if (this.handlers === handlers) this.handlers = null;
+      },
+    };
+  }
+
+  deliver(uid: string, docs: CloudDoc[]): void {
+    if (uid !== this.uid || !this.handlers) return;
+    if (this.offline) {
+      this.held.push(...docs);
+      return;
+    }
+    const handlers = this.handlers;
+    setTimeout(() => handlers.onChange(docs), 0);
+  }
+
+  /** Back online: what changed meanwhile arrives, and a pending first read finishes. */
+  goOnline(): void {
+    this.offline = false;
+    this.handlers?.onState({ online: true });
+    const held = this.held.splice(0);
+    if (held.length && this.handlers) this.handlers.onChange(held);
+    this.pendingReady?.();
+    this.pendingReady = null;
+  }
+
+  goOffline(): void {
+    this.offline = true;
+    this.handlers?.onState({ online: false });
+  }
+
+  async close(): Promise<void> {
+    this.handlers = null;
+    this.cloud.stores.delete(this);
+  }
+}

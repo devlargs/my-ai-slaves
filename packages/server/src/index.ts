@@ -9,6 +9,8 @@ import { createAdapters } from "./providers";
 import { registerCsp } from "./security/csp";
 import { createRequestGuard } from "./security/request-guard";
 import { AccountService } from "./services/account-service";
+import { CloudSync } from "./services/cloud/cloud-sync";
+import { firebaseCloudStore } from "./services/cloud/firebase-store";
 import { GITHUB_POLL_CHECK_MS, GithubIssueWatcher } from "./services/github-issues";
 import { PromptAssembler } from "./services/prompt-assembler";
 import { PromptLibrary } from "./services/prompt-library";
@@ -74,7 +76,24 @@ const logins = new LoginService(stores, accounts, adapters, {
   loginUpdated: (state) => hub.loginUpdated(state),
   onLoggedIn: () => void queue.tick(),
 });
+// Settings sync through your own Firebase project (only while signed in; the server does all of it).
+const cloud = new CloudSync({
+  stores,
+  accounts,
+  repos,
+  prompts,
+  storeFactory: firebaseCloudStore,
+  busyRepoIds: () => queue.busyRepoIds(),
+  onStatus: (status) => hub.cloudStatus(status),
+  onApplied: () => {
+    void accounts.publish();
+    void queue.publish();
+    void queue.tick();
+  },
+});
+queue.onRunEnded(() => cloud.runEnded());
 hub.setSources({
+  cloudStatus: () => cloud.status(),
   listQueue: () => queue.list(),
   listAccounts: () => accounts.list(),
   replay: (taskId) => queue.replayForView(taskId),
@@ -89,7 +108,7 @@ await app.register(fastifyWebsocket);
 app.register(async (scope) => {
   scope.get("/ws", { websocket: true }, (socket) => hub.handle(socket));
 });
-registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues });
+registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud });
 
 let closeVite: (() => Promise<void>) | null = null;
 if (isProduction) {
@@ -141,6 +160,7 @@ void issues.pollAll();
 const issuesTimer = setInterval(() => void issues.pollIfDue(), GITHUB_POLL_CHECK_MS);
 issuesTimer.unref();
 void accounts.checkAll().then(() => queue.tick()); // fresh login status + emails
+void cloud.init(); // signs in again with the saved Firebase login, if any
 
 console.log(`
   My AI Slaves is running ${isProduction ? "" : "(dev)"}
@@ -159,6 +179,7 @@ async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
   clearInterval(issuesTimer);
   clearInterval(availabilityTimer);
   await queue.shutdown(opts).catch(() => {});
+  await cloud.shutdown().catch(() => {});
   await scripts.stopAll().catch(() => {});
   await closeVite?.().catch(() => {});
   await app.close().catch(() => {});

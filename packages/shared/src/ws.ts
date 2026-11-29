@@ -1,12 +1,14 @@
 /**
  * One WebSocket at /ws (same origin). JSON text frames.
  */
-import type { AccountView, LoginState, ScriptRun, ScriptRunInfo, TaskView } from "./api";
+import type { AccountView, CloudStatus, LoginState, ScriptRun, ScriptRunInfo, TaskView } from "./api";
 import type { QueuedTaskStatus } from "./schemas/queue";
 import type { RawLine, StreamEvent } from "./stream";
 
 export type ClientMessage =
   | { type: "subscribe"; topic: "queue" | "accounts" }
+  /** Cloud sync's state (synced / syncing / offline…), sent again whenever it changes. */
+  | { type: "subscribe"; topic: "cloud" }
   | { type: "subscribe"; topic: "task"; taskId: string }
   | { type: "unsubscribe"; topic: "task"; taskId: string }
   /**
@@ -22,6 +24,7 @@ export type ClientMessage =
 export type ServerMessage =
   | { type: "queue.updated"; tasks: TaskView[] }
   | { type: "accounts.updated"; accounts: AccountView[] }
+  | { type: "cloud.status"; status: CloudStatus }
   /** Progress of an in-app login (sent to `accounts` subscribers). */
   | { type: "login.updated"; login: LoginState }
   /** Sent right after subscribing to a task: everything streamed so far. */

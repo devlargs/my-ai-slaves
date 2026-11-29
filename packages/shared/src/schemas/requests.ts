@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { ProviderId } from "./common";
 import { TaskEffort, TaskMode, TaskModel } from "./queue";
+import { CloudChoice, FirebaseConfig } from "./cloud";
 import { LabelColor, RepoGithubIssues } from "./repos";
 
 const PromptIds = z.array(z.string());
@@ -43,6 +44,10 @@ export const RegisterRepoRequest = z.object({
   host: z.string().min(1).nullable().optional(),
 });
 export type RegisterRepoRequest = z.infer<typeof RegisterRepoRequest>;
+
+/** POST /api/repos/:id/path: this machine's folder for a repo (one that came from cloud sync, or moved). */
+export const SetRepoPathRequest = z.object({ path: z.string().min(1).max(4096) });
+export type SetRepoPathRequest = z.infer<typeof SetRepoPathRequest>;
 
 /** PATCH /api/repos/:id */
 export const UpdateRepoRequest = z.object({
@@ -238,3 +243,24 @@ export type ReplyRequest = z.infer<typeof ReplyRequest>;
 /** POST /api/tasks/:id/discard */
 export const DiscardRequest = z.object({ confirm: z.literal(true) });
 export type DiscardRequest = z.infer<typeof DiscardRequest>;
+
+// ── Cloud sync (Settings → Cloud sync; the server does all the Firebase traffic) ─
+/** PUT /api/cloud/config: the Firebase web config (ignored while SLAVES_FIREBASE_* env vars set it). */
+export const CloudConfigRequest = FirebaseConfig;
+export type CloudConfigRequest = z.infer<typeof CloudConfigRequest>;
+
+/**
+ * POST /api/cloud/sign-in: email + password, sent once to this server and passed to Firebase Auth.
+ * Never stored or logged. `create` makes the Firebase account first.
+ */
+export const CloudSignInRequest = z.object({
+  method: z.literal("password").default("password"),
+  email: z.email().max(320),
+  password: z.string().min(6).max(4096),
+  create: z.boolean().default(false),
+});
+export type CloudSignInRequest = z.input<typeof CloudSignInRequest>;
+
+/** POST /api/cloud/choice: the first sign-in's answer when both the cloud and this machine have settings. */
+export const CloudChoiceRequest = z.object({ choice: CloudChoice });
+export type CloudChoiceRequest = z.infer<typeof CloudChoiceRequest>;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { LabelColor, LabelColors } from "@my-ai-slaves/shared";
 import { api } from "./api";
-import { ws } from "./store";
+import { onCloudPulled, ws } from "./store";
 
 // Last result of every keyed useApi call, kept for the whole session. Opening a page again shows
 // what it showed last time straight away and refreshes it in the background, instead of starting
@@ -75,6 +75,9 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = [], cache
     void reload();
     // biome-ignore lint/correctness/useExhaustiveDependencies: deps are caller-supplied
   }, deps);
+
+  // Settings that arrived from another machine (cloud sync): show them without a page reload.
+  useEffect(() => (cacheKey === undefined ? undefined : onCloudPulled(() => void reload())), [cacheKey, reload]);
 
   return { data, setData, loading, error, reload };
 }

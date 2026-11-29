@@ -10,6 +10,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
+import { CloudSyncIndicator, PathMissingAlert } from "@/components/cloud-sync";
 import { UpdateControl } from "@/components/desktop-update";
 import { ResizeHandle, useResizableWidth } from "@/components/resize-handle";
 import { LiveDot } from "@/components/status";
@@ -38,7 +39,8 @@ const NAV: { route: Route; label: string; icon: LucideIcon }[] = [
 ];
 
 function readRoute(): Route {
-  const r = location.hash.replace(/^#\/?/, "");
+  // "#/repos?repo=x" opens a page at one item.
+  const r = location.hash.replace(/^#\/?/, "").split("?")[0] ?? "";
   return NAV.some((n) => n.route === r) ? (r as Route) : "queue";
 }
 
@@ -74,6 +76,7 @@ export function App() {
     <div className="flex h-full flex-col lg:flex-row">
       <Sidebar route={route} />
       <main className="scroll-quiet min-h-0 min-w-0 flex-1 overflow-auto">
+        <PathMissingAlert />
         {page === "queue" && <QueuePage />}
         {page === "repos" && <ReposPage />}
         {page === "prompts" && <PromptsPage />}
@@ -131,6 +134,7 @@ function Sidebar({ route }: { route: Route }) {
       <span className="title-display min-w-0 truncate text-[15px]">{current?.label}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
         <QueueCounts running={running} review={review} />
+        <CloudSyncIndicator compact />
         <span
           role="status"
           aria-label={connected ? "Live" : "Reconnecting"}
@@ -175,6 +179,9 @@ function Sidebar({ route }: { route: Route }) {
               <span className="size-1.5 rounded-full bg-danger" aria-hidden /> Reconnecting…
             </>
           )}
+        </div>
+        <div className="pl-7">
+          <CloudSyncIndicator />
         </div>
       </div>
 

@@ -1,7 +1,7 @@
-import type { RepoPrompt } from "@my-ai-slaves/shared";
+import type { RepoPromptView as RepoPrompt } from "@my-ai-slaves/shared";
 import { ChevronRightIcon, FolderGit2Icon, PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { DropZone, PromptFiles, sameFiles, useAttachments } from "@/components/attachments";
+import { DropZone, MissingFilesNote, PromptFiles, sameFiles, useAttachments } from "@/components/attachments";
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { SortableList } from "@/components/sortable-list";
@@ -308,6 +308,7 @@ function RepoPromptRow({
           </span>
         </DropZone>
         <PromptFiles attachments={files} />
+        <MissingFilesNote prompt={prompt} />
         <FullscreenEditor
           open={fullscreen}
           onOpenChange={setFullscreen}

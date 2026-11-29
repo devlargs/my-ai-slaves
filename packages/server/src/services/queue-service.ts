@@ -21,6 +21,7 @@ import {
 import type { AdapterRegistry } from "../providers";
 import { preview } from "../providers/spawn";
 import type { RunHandle, RunResult } from "../providers/types";
+import { THIS_MACHINE } from "../remote/machine";
 import type { NewActivityEntry } from "../storage/activity-log";
 import type { AttachmentStore } from "../storage/attachment-store";
 import type { DataStores } from "../storage/data-stores";
@@ -175,6 +176,7 @@ export class QueueService {
   /** Whether a commit-graph action is queued or running in a repo (set by the app; none in tests). */
   private repoActionInFlight: (repoId: string) => boolean = () => false;
   private taskFinished: (task: Task) => Promise<void> = async () => {};
+  private readonly runEndedListeners: (() => void)[] = [];
   private readonly buffers = new Map<string, OutputBuffer>();
   private waitingNotes = new Map<string, string>();
   private ticking = false;
@@ -371,6 +373,11 @@ export class QueueService {
   /** Called (not awaited) after a task is marked finished, e.g. to close the GitHub issue it came from. */
   onTaskFinished(cb: (task: Task) => Promise<void>): void {
     this.taskFinished = cb;
+  }
+
+  /** Called whenever a run ends (its repos and accounts are free again), e.g. for cloud sync's waiting changes. */
+  onRunEnded(cb: () => void): void {
+    this.runEndedListeners.push(cb);
   }
 
   // ── reads ────────────────────────────────────────────────────────────────
@@ -1000,6 +1007,10 @@ export class QueueService {
         notes.set(task.id, `Unable to load ${repo.name} at this time (${availability.message ?? "unreachable"}). Retrying automatically.`);
         continue;
       }
+      if (repo.needsPath || availability?.state === "path-missing") {
+        notes.set(task.id, pathMissingNote(repo));
+        continue;
+      }
       // A pull, rebase… clicked in the commit graph: the task starts once it's done (RepoActions calls tick).
       // Nothing awaits between this check and startRun holding the repos, so a click can't slip in.
       const acting = taskRepos.find((id) => this.repoActionInFlight(id));
@@ -1058,6 +1069,7 @@ export class QueueService {
       if (availability?.state === "unreachable") {
         return `Unable to load ${repo.name} at this time (${availability.message ?? "unreachable"}). Retrying automatically.`;
       }
+      if (repo.needsPath || availability?.state === "path-missing") return pathMissingNote(repo);
     }
     return null;
   }
@@ -1264,6 +1276,7 @@ export class QueueService {
   private async finishRun(run: LiveRun, result: RunResult): Promise<void> {
     this.live.delete(run.taskId);
     this.heldAccounts.delete(run.taskId);
+    for (const listener of this.runEndedListeners) listener();
     const task = (await this.stores.queue.read()).tasks.find((t) => t.id === run.taskId);
     if (!task) {
       void this.tick(); // discarded while it ran: its repos are free again
@@ -1452,4 +1465,9 @@ export function statusBeforeEnd(entries: readonly ActivityEntry[]): "pending" | 
     }
   }
   return "pending";
+}
+
+/** Why a task waits on a repo whose folder isn't set (or found) on this machine. */
+function pathMissingNote(repo: Repo): string {
+  return `Waiting for ${repo.name}'s path on ${THIS_MACHINE}: set it on the Repos page.`;
 }

@@ -1,8 +1,11 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { copyFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AccountsFile,
+  CloudFile,
+  CloudSessionFile,
   type DataFileRecovery,
+  formatLocalIso,
   GithubIssuesFile,
   KnowledgeFile,
   PromptsFile,
@@ -13,7 +16,7 @@ import {
 } from "@my-ai-slaves/shared";
 import { type DataPaths, dataPaths } from "../paths";
 import { ActivityLog } from "./activity-log";
-import { consoleLogger, type Logger } from "./fs-utils";
+import { consoleLogger, freeBackupName, isNotFound, type Logger } from "./fs-utils";
 import { JsonStore, type LoadOutcome } from "./json-store";
 
 export interface DataStores {
@@ -27,6 +30,20 @@ export interface DataStores {
   /** `.data/github-issues.json`: issues already queued per repo, and the last list's ETag. */
   githubIssues: JsonStore<GithubIssuesFile>;
   activity: ActivityLog;
+  /** `.data/cloud.json`: this machine's cloud sync state (machine id, Firebase config, what was synced). */
+  cloud: JsonStore<CloudFile>;
+  /** `.data/cloud-session.json`: Firebase's saved login. Never served or logged. */
+  cloudSession: JsonStore<CloudSessionFile>;
+  /**
+   * Called after a file cloud sync covers was saved (settings, accounts, repos, prompts, a repo's
+   * prompts). Nothing else is watched, so queue / activity writes cost nothing extra.
+   */
+  onSyncedChange(listener: () => void): void;
+  /**
+   * Copies every file cloud sync can change to `<file>.before-sync-<time>` and lists them under
+   * Settings → Repaired data files, so the first sync can be undone by hand.
+   */
+  backupForSync(): Promise<DataFileRecovery[]>;
   /** `.data/knowledge/<slug>.json`; created blank on first load. */
   knowledge(repoSlug: string): JsonStore<KnowledgeFile>;
   /** Files backed up and repaired since the server started (oldest first), shown on the Settings page. */
@@ -50,16 +67,25 @@ export async function openDataStores(
   const logger = options.logger ?? consoleLogger;
   const recoveries: DataFileRecovery[] = [];
   const common = { logger, now: options.now, onRecovery: (r: DataFileRecovery) => void recoveries.push(r) };
+  const syncListeners: (() => void)[] = [];
+  const synced = {
+    ...common,
+    onUpdate: () => {
+      for (const listener of syncListeners) listener();
+    },
+  };
 
   await mkdir(paths.cliConfigDir, { recursive: true });
   await mkdir(paths.knowledgeDir, { recursive: true });
 
-  const settings = new JsonStore({ file: paths.settings, schema: SettingsFile, ...common });
-  const accounts = new JsonStore({ file: paths.accounts, schema: AccountsFile, ...common });
-  const repos = new JsonStore({ file: paths.repos, schema: ReposFile, ...common });
+  const settings = new JsonStore({ file: paths.settings, schema: SettingsFile, ...synced });
+  const accounts = new JsonStore({ file: paths.accounts, schema: AccountsFile, ...synced });
+  const repos = new JsonStore({ file: paths.repos, schema: ReposFile, ...synced });
   const queue = new JsonStore({ file: paths.queue, schema: QueueFile, ...common });
-  const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...common });
+  const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...synced });
   const githubIssues = new JsonStore({ file: paths.githubIssues, schema: GithubIssuesFile, ...common });
+  const cloud = new JsonStore({ file: paths.cloud, schema: CloudFile, ...common });
+  const cloudSession = new JsonStore({ file: paths.cloudSession, schema: CloudSessionFile, ...common });
 
   const knowledgeStores = new Map<string, JsonStore<KnowledgeFile>>();
   const knowledge = (repoSlug: string) => {
@@ -70,7 +96,7 @@ export async function openDataStores(
         file: join(paths.knowledgeDir, `${slug}.json`),
         schema: KnowledgeFile,
         defaults: () => ({ repo: slug }),
-        ...common,
+        ...synced,
       });
       knowledgeStores.set(slug, store);
     }
@@ -78,7 +104,9 @@ export async function openDataStores(
   };
 
   const report: Record<string, LoadOutcome> = {};
-  for (const store of [settings, accounts, repos, queue, prompts, githubIssues]) report[store.file] = await store.load();
+  for (const store of [settings, accounts, repos, queue, prompts, githubIssues, cloud, cloudSession]) {
+    report[store.file] = await store.load();
+  }
 
   for (const name of await readdir(paths.knowledgeDir)) {
     const slug = name.endsWith(".json") ? name.slice(0, -".json".length) : null;
@@ -95,8 +123,50 @@ export async function openDataStores(
   });
   await activity.init();
 
+  const now = options.now ?? (() => new Date());
+  const backupForSync = async (): Promise<DataFileRecovery[]> => {
+    const files = [paths.settings, paths.accounts, paths.repos, paths.prompts];
+    for (const name of await readdir(paths.knowledgeDir)) if (name.endsWith(".json")) files.push(join(paths.knowledgeDir, name));
+    const made: DataFileRecovery[] = [];
+    for (const file of files) {
+      const backup = await freeBackupName(file, "before-sync", now());
+      try {
+        await copyFile(file, backup);
+      } catch (error) {
+        if (isNotFound(error)) continue;
+        throw error;
+      }
+      const recovery: DataFileRecovery = {
+        file,
+        outcome: "backup",
+        backup,
+        reason: "Copied before the first cloud sync on this machine.",
+        dropped: [],
+        at: formatLocalIso(now()),
+      };
+      recoveries.push(recovery);
+      made.push(recovery);
+    }
+    return made;
+  };
+
   return {
-    stores: { paths, settings, accounts, repos, queue, prompts, githubIssues, activity, knowledge, recoveries },
+    stores: {
+      paths,
+      settings,
+      accounts,
+      repos,
+      queue,
+      prompts,
+      githubIssues,
+      activity,
+      knowledge,
+      cloud,
+      cloudSession,
+      recoveries,
+      onSyncedChange: (listener) => void syncListeners.push(listener),
+      backupForSync,
+    },
     report,
   };
 }

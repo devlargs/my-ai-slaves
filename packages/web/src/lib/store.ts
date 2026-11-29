@@ -2,6 +2,7 @@ import type {
   AccountView,
   Attachment,
   ClientMessage,
+  CloudStatus,
   RawLine,
   ServerMessage,
   StreamEvent,
@@ -85,6 +86,8 @@ export interface AppState {
   tasksLoaded: boolean;
   accounts: AccountView[];
   live: Record<string, LiveState>;
+  /** Cloud sync (sidebar state, Settings card, the path alert). null until the server sends it. */
+  cloud: CloudStatus | null;
 }
 
 let state: AppState = {
@@ -94,6 +97,7 @@ let state: AppState = {
   tasksLoaded: false,
   accounts: [],
   live: {},
+  cloud: null,
 };
 const listeners = new Set<() => void>();
 
@@ -144,6 +148,19 @@ export function markUnauthorized() {
 
 export function setAccounts(accounts: AccountView[]) {
   setState({ accounts });
+}
+
+const cloudPullListeners = new Set<() => void>();
+/** Called whenever changes from another machine were applied here (pages reload what they show). */
+export function onCloudPulled(fn: () => void): () => void {
+  cloudPullListeners.add(fn);
+  return () => cloudPullListeners.delete(fn);
+}
+
+export function setCloudStatus(cloud: CloudStatus) {
+  const before = state.cloud?.revision;
+  setState({ cloud });
+  if (before !== undefined && before !== cloud.revision) for (const fn of cloudPullListeners) fn();
 }
 
 export function setTasks(tasks: TaskView[]) {
@@ -303,6 +320,7 @@ class WsClient {
     this.started = true;
     this.persistent.set("queue", { type: "subscribe", topic: "queue" });
     this.persistent.set("accounts", { type: "subscribe", topic: "accounts" });
+    this.persistent.set("cloud", { type: "subscribe", topic: "cloud" });
     this.connect();
   }
 
@@ -351,6 +369,9 @@ class WsClient {
         break;
       case "accounts.updated":
         setAccounts(msg.accounts);
+        break;
+      case "cloud.status":
+        setCloudStatus(msg.status);
         break;
       case "task.replay":
       case "task.event":

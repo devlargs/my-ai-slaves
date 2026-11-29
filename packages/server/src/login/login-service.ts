@@ -68,6 +68,7 @@ export class LoginService {
 
   async start(accountId: string): Promise<LoginState> {
     const account = await this.accounts.get(accountId);
+    if (account.blocked) throw conflict(account.blocked);
     for (const s of this.sessions.values()) {
       if (s.state.accountId === accountId && !isFinal(s.state.status)) this.finish(s, "cancelled", "Replaced by a new login.");
     }

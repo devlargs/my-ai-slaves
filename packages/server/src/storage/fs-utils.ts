@@ -45,11 +45,17 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Move `file` to `<file>.corrupt-<timestamp>` (suffixing -2, -3… if taken). Returns the new path. */
-export async function backupCorrupt(file: string, now: Date): Promise<string> {
-  const base = `${file}.corrupt-${formatFileStamp(now)}`;
+/** `<file>.<tag>-<timestamp>`, suffixed -2, -3… if that name is taken. */
+export async function freeBackupName(file: string, tag: string, now: Date): Promise<string> {
+  const base = `${file}.${tag}-${formatFileStamp(now)}`;
   let target = base;
   for (let n = 2; await exists(target); n++) target = `${base}-${n}`;
+  return target;
+}
+
+/** Move `file` to `<file>.corrupt-<timestamp>` (suffixing -2, -3… if taken). Returns the new path. */
+export async function backupCorrupt(file: string, now: Date): Promise<string> {
+  const target = await freeBackupName(file, "corrupt", now);
   await rename(file, target);
   return target;
 }

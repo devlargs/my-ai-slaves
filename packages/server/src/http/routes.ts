@@ -1,11 +1,13 @@
 import {
   ATTACHMENT_LIMITS,
+  CloudChoiceRequest,
+  CloudConfigRequest,
+  CloudSignInRequest,
   CreateAccountRequest,
   CreatePromptRequest,
   CreateRepoPromptRequest,
   CreateTaskRequest,
   DiscardRequest,
-  formatLocalIso,
   GitBranchRequest,
   GitCommitRequest,
   GitPathsRequest,
@@ -19,6 +21,7 @@ import {
   ReplyRequest,
   ScriptRequest,
   SetLabelColorRequest,
+  SetRepoPathRequest,
   SettingsFile,
   SetVisibilityRequest,
   UpdatePromptRequest,
@@ -29,8 +32,9 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AdapterRegistry } from "../providers";
 import type { AccountService } from "../services/account-service";
+import type { CloudSync } from "../services/cloud/cloud-sync";
 import { AvatarProxy } from "../services/avatar-proxy";
-import { badRequest, HttpError, notFound } from "../services/common";
+import { badRequest, conflict, HttpError, notFound } from "../services/common";
 import { CommandError } from "../services/git";
 import type { GithubIssueWatcher } from "../services/github-issues";
 import { EmptyMessageError, type PromptAssembler } from "../services/prompt-assembler";
@@ -42,6 +46,7 @@ import type { RepoGit } from "../services/repo-git";
 import { identityOf } from "../services/queue-service";
 import type { RepoService } from "../services/repo-service";
 import type { ScriptService } from "../services/script-service";
+import { saveSettings } from "../services/settings";
 import { readHidden, readVisibility, shownUsage } from "../services/visibility";
 import { AttachmentError, type AttachmentStore } from "../storage/attachment-store";
 import type { DataStores } from "../storage/data-stores";
@@ -62,6 +67,8 @@ export interface RouteDeps {
   scripts: ScriptService;
   /** GitHub issues → queued tasks. */
   issues: GithubIssueWatcher;
+  /** Settings sync through Firebase (all Firebase traffic is the server's). */
+  cloud: CloudSync;
   /** Commit-graph avatars; defaults to one that fetches from Gravatar. */
   avatars?: AvatarProxy;
 }
@@ -78,7 +85,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 const params = (req: { params: unknown }) => req.params as { id: string };
 
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
-  const { stores, accounts, repos, queue, assembler, logins, attachments, prompts, git, actions, scripts, issues } = deps;
+  const { stores, accounts, repos, queue, assembler, logins, attachments, prompts, git, actions, scripts, issues, cloud } = deps;
   const avatars = deps.avatars ?? new AvatarProxy();
 
   app.setErrorHandler((error, _req, reply) => {
@@ -103,16 +110,26 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get("/api/settings", () => stores.settings.read());
   app.put("/api/settings", async (req) => {
     const body = parseBody(SettingsFile.omit({ updatedAt: true }), req.body);
-    const ids = body.committers.map((c) => c.id);
-    if (new Set(ids).size !== ids.length) throw badRequest("Two committers share an id.");
-    // A default that was just deleted falls back to your git config.
-    if (!ids.includes(body.defaultCommitterId ?? "")) body.defaultCommitterId = null;
     const wasPolling = (await stores.settings.read()).githubIssuePolling;
-    const saved = await stores.settings.update(() => ({ ...body, updatedAt: formatLocalIso() }));
+    // A default that was just deleted falls back to your git config.
+    const saved = await saveSettings(stores, body);
     void queue.tick(); // concurrency may have changed
     if (!wasPolling && saved.githubIssuePolling) void issues.pollAll();
     return saved;
   });
+
+  // ── cloud sync (Settings → Cloud sync) ──────────────────────────────────────
+  // The page only talks to these; the server does every Firebase request. The password is passed
+  // to Firebase Auth once and never stored or logged; the saved login (cloud-session.json) is never served.
+  app.get("/api/cloud/status", () => cloud.status());
+  app.put("/api/cloud/config", async (req) => cloud.setConfig(parseBody(CloudConfigRequest, req.body)));
+  app.post("/api/cloud/sign-in", async (req) => {
+    const body = parseBody(CloudSignInRequest, req.body);
+    return cloud.signIn({ method: body.method, email: body.email, password: body.password, create: body.create });
+  });
+  app.post("/api/cloud/sign-out", () => cloud.signOut());
+  app.post("/api/cloud/choice", async (req) => cloud.choose(parseBody(CloudChoiceRequest, req.body).choice));
+  app.post("/api/cloud/sync", () => cloud.syncNow());
 
   // ── visibility (Settings → Security) ──────────────────────────────────────
   // The one place hidden repos and subscriptions are listed. Hiding changes nothing on disk but the
@@ -165,6 +182,16 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/repos", async (req) => {
     const body = parseBody(RegisterRepoRequest, req.body);
     return repos.register(body.path, body.host ?? null);
+  });
+  // This machine's folder for a repo (one cloud sync brought without a path here, or one that moved).
+  app.post("/api/repos/:id/path", async (req) => {
+    const { path } = parseBody(SetRepoPathRequest, req.body);
+    const id = params(req).id;
+    if ((await repos.get(id)).hidden) throw notFound(`No repo "${id}".`);
+    if (queue.busyRepoIds().has(id)) throw conflict("A task is running in this repo. Let it finish first.");
+    const view = await repos.setPath(id, path);
+    void queue.tick();
+    return view;
   });
   app.post("/api/repos/:id/check", async (req) => {
     const repo = await repos.get(params(req).id);
@@ -284,7 +311,15 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   /** A prompt's `attachmentIds` → the stored files (undefined = leave them as they are). */
   const promptFiles = async (ids: string[] | undefined) => (ids === undefined ? undefined : attachments.resolve(ids));
   const promptParams = (req: { params: unknown }) => req.params as { id: string; promptId: string };
-  app.get("/api/repos/:id/prompts", async (req) => (await repos.prompts(params(req).id)).list());
+  /** Prompts with the ids of their screenshots that aren't on this computer (synced from another one). */
+  const withMissing = async <T extends { attachments: { id: string; name: string; mime: string; size: number }[] }>(list: T[]) =>
+    Promise.all(
+      list.map(async (p) => {
+        const missing = p.attachments.length ? await attachments.missing(p.attachments) : [];
+        return missing.length ? { ...p, missingAttachmentIds: missing } : p;
+      }),
+    );
+  app.get("/api/repos/:id/prompts", async (req) => withMissing(await (await repos.prompts(params(req).id)).list()));
   app.post("/api/repos/:id/prompts", async (req, reply) => {
     const body = parseBody(CreateRepoPromptRequest, req.body);
     const list = await repos.prompts(params(req).id);
@@ -385,7 +420,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
 
   // ── prompt library ────────────────────────────────────────────────────────
-  app.get("/api/prompts", () => prompts.list());
+  app.get("/api/prompts", async () => withMissing(await prompts.list()));
   app.post("/api/prompts", async (req, reply) => {
     const body = parseBody(CreatePromptRequest, req.body);
     const files = (await promptFiles(body.attachmentIds)) ?? [];

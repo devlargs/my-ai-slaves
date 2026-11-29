@@ -43,7 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api, attempt } from "@/lib/api";
 import { setRepoNames, useApi, useLabelColor } from "@/lib/hooks";
-import { THIS_MACHINE, thisMachine } from "@/lib/machine";
+import { MACHINE, THIS_MACHINE, thisMachine } from "@/lib/machine";
 import { useStore } from "@/lib/store";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
 
@@ -78,6 +78,20 @@ export function ReposPage() {
       return next;
     });
   const toggle = (id: string) => updateExpanded((set) => (set.has(id) ? set.delete(id) : set.add(id)));
+
+  // "#/repos?repo=<id>" (e.g. from the "repos need their path" alert): open that repo and scroll to it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: listens for the whole visit
+  useEffect(() => {
+    const go = () => {
+      const id = new URLSearchParams(location.hash.split("?")[1] ?? "").get("repo");
+      if (!id) return;
+      updateExpanded((set) => set.add(id));
+      requestAnimationFrame(() => document.getElementById(`repo-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    };
+    go();
+    window.addEventListener("hashchange", go);
+    return () => window.removeEventListener("hashchange", go);
+  }, []);
 
   // Reachability is re-checked on the server every minute; refresh what we show as well.
   // biome-ignore lint/correctness/useExhaustiveDependencies: interval
@@ -495,6 +509,10 @@ function RepoCard({
   onDeleted: () => void;
 }) {
   const unreachable = repo.availability.state === "unreachable";
+  // A repo on this machine without a usable folder here (from cloud sync, or moved): set its path.
+  const pathMissing = !repo.host && (repo.needsPath || repo.availability.state === "path-missing");
+  const locked = unreachable || pathMissing;
+  const [settingPath, setSettingPath] = useState(false);
   const colorOf = useLabelColor();
   const [checking, setChecking] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
@@ -517,7 +535,7 @@ function RepoCard({
   };
 
   return (
-    <Card className={cn(unreachable && "bg-paper-2/60")} aria-disabled={unreachable || undefined}>
+    <Card id={`repo-${repo.id}`} className={cn("scroll-mt-4", locked && "bg-paper-2/60")} aria-disabled={locked || undefined}>
       <CardHeader className={cn(!expanded && "border-b-0")}>
         <button
           type="button"
@@ -526,7 +544,7 @@ function RepoCard({
           aria-controls={`repo-body-${repo.id}`}
           className={cn(
             "-my-1 flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-1 text-left sm:flex-nowrap",
-            unreachable && "opacity-55",
+            locked && "opacity-55",
           )}
         >
           <ChevronRightIcon
@@ -534,7 +552,7 @@ function RepoCard({
           />
           <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle className="min-w-0 truncate sm:shrink-0">{repo.name}</CardTitle>
-          {!unreachable && (
+          {!locked && (
             <Tooltip content="Commit graph (all branches, read-only)">
               <span
                 role="button"
@@ -560,6 +578,11 @@ function RepoCard({
           {repo.labels.map((label) => (
             <LabelBadge key={label} label={label} color={colorOf(label)} className="shrink-0" />
           ))}
+          {pathMissing && (
+            <Badge variant="warning" className="shrink-0">
+              path not set on {thisMachine}
+            </Badge>
+          )}
           {repo.host && (
             <Badge variant="outline" className="shrink-0 gap-1 font-mono" title={`On ${repo.host} (SSH)`}>
               <ServerIcon className="size-3" />
@@ -608,6 +631,18 @@ function RepoCard({
             </Button>
           </>
         )}
+        {pathMissing && !expanded && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              onToggle();
+              setSettingPath(true);
+            }}
+          >
+            <FolderOpenIcon /> <span className="max-sm:sr-only">Set the path</span>
+          </Button>
+        )}
         {repo.availability.state === "checking" && (
           <Loader2Icon className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Checking the repo" />
         )}
@@ -635,7 +670,16 @@ function RepoCard({
             Unable to load the repo at this time. Its settings are locked until it&apos;s reachable again.
           </p>
         )}
-        <fieldset disabled={unreachable} className={cn("grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2", unreachable && "opacity-55")}>
+        <div className="relative">
+        <fieldset
+          disabled={locked}
+          aria-hidden={pathMissing || undefined}
+          className={cn(
+            "grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2",
+            locked && "opacity-55",
+            pathMissing && "pointer-events-none select-none",
+          )}
+        >
         <div className="flex flex-col gap-4">
           <form
             className="flex flex-col gap-1.5"
@@ -688,12 +732,120 @@ function RepoCard({
         </div>
         <div className="flex min-w-0 flex-col gap-6">
           <RepoPromptsEditor repoId={repo.id} />
-          <RepoScriptsPanel repoId={repo.id} active={expanded && !unreachable} />
+          <RepoScriptsPanel repoId={repo.id} active={expanded && !locked} />
         </div>
         </fieldset>
+        {pathMissing && (
+          <RepoPathOverlay repo={repo} editing={settingPath} onEditing={setSettingPath} onFixed={onChange} />
+        )}
+        </div>
       </CardContent>
       <GitGraphDialog repoId={repo.id} repoName={repo.name} open={graphOpen} onOpenChange={setGraphOpen} />
     </Card>
+  );
+}
+
+/**
+ * Over a path-missing repo's settings (dimmed, not clickable underneath): one action, "Set the path
+ * on this Mac/PC". The overlay stays while you edit the path and goes only once the new one checks out.
+ */
+function RepoPathOverlay({
+  repo,
+  editing,
+  onEditing,
+  onFixed,
+}: {
+  repo: RepoView;
+  editing: boolean;
+  onEditing: (editing: boolean) => void;
+  onFixed: (repo: RepoView) => void;
+}) {
+  const [path, setPath] = useState(repo.needsPath ? "" : repo.path);
+  const [browsing, setBrowsing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (value: string) => {
+    if (!value.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const fixed = await api.setRepoPath(repo.id, value.trim());
+      onEditing(false);
+      onFixed(fixed);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="absolute inset-0 z-10 flex items-start justify-center p-2 pt-6 sm:p-6">
+      <div className="flex w-full max-w-md flex-col gap-3 rounded-xl border border-rule bg-surface p-4 shadow-float">
+        <div className="flex items-start gap-2">
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-ink" />
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-[13px] font-medium">
+              {repo.needsPath ? `${repo.name} isn't on ${thisMachine} yet` : `${repo.name}'s folder isn't found on ${thisMachine}`}
+            </span>
+            {repo.availability.message && !repo.needsPath && (
+              <span className="text-xs break-all text-muted-foreground">{repo.availability.message}</span>
+            )}
+            {repo.needsPath && (
+              <span className="text-xs text-muted-foreground">
+                It came from another computer (there: <code className="font-mono break-all">{repo.path}</code>). Its tasks wait
+                until it has a folder here.
+              </span>
+            )}
+          </div>
+        </div>
+        {editing ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save(path);
+            }}
+          >
+            <Label htmlFor={`repo-path-${repo.id}`}>Folder on {thisMachine}</Label>
+            <div className="flex gap-2">
+              <Input
+                id={`repo-path-${repo.id}`}
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                className="font-mono text-xs"
+                placeholder={MACHINE === "PC" ? "C:\\Users\\you\\code\\my-repo" : "/Users/you/code/my-repo"}
+                autoFocus
+                spellCheck={false}
+              />
+              <Button variant="outline" onClick={() => setBrowsing(true)} aria-label="Browse folders">
+                <FolderOpenIcon />
+              </Button>
+            </div>
+            {error && <p className="text-xs break-words text-danger-ink">{error}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="ghost" onClick={() => onEditing(false)} disabled={busy}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!path.trim() || busy}>
+                {busy && <Loader2Icon className="animate-spin" />} Check and save
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <Button className="self-start" onClick={() => onEditing(true)}>
+            <FolderOpenIcon /> Set the path on {thisMachine}
+          </Button>
+        )}
+      </div>
+      <FolderBrowserDialog
+        open={browsing}
+        onOpenChange={setBrowsing}
+        onPick={(picked) => {
+          setPath(picked);
+          void save(picked);
+        }}
+      />
+    </div>
   );
 }
 
