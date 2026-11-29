@@ -1,0 +1,3 @@
+# Data files as the app writes them (LF). A CRLF checkout (Windows, core.autocrlf) would make the
+# app rewrite every one on load, which the "no file rewritten" tests check for.
+packages/server/test/fixtures/pre-sync-data/** text eol=lf

@@ -16,6 +16,14 @@ on:
     types: [completed]
     # Branches to track. Add more here (e.g. [main, release/*]) to open issues for them too.
     branches: [main]
+  # Reports one run by hand: a run that finished before this file reached main (or that GitHub
+  # never sent a workflow_run event for) is never reported on its own. Pass its run ID, e.g.
+  # `gh workflow run ci-failure-issues.yml -f run_id=46314136409`.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "ID of the Checks or Release run to report (the number in its URL)"
+        required: true
 
 permissions:
   issues: write
@@ -25,7 +33,7 @@ permissions:
 # One tracker run per (workflow, branch) at a time and never cancelled, so two runs finishing
 # together can't both miss the open issue and create duplicates.
 concurrency:
-  group: ci-failure-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.head_branch }}
+  group: ci-failure-${{ github.event.workflow_run.workflow_id || 'manual' }}-${{ github.event.workflow_run.head_branch || inputs.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -36,8 +44,21 @@ jobs:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const run = context.payload.workflow_run;
             const { owner, repo } = context.repo;
+            // Watched workflows and branches, as in `on.workflow_run` above (checked for a run reported by hand).
+            const WATCHED = ['Checks', 'Release'];
+            const BRANCHES = ['main'];
+
+            // The run, from the event or (reported by hand) from the API: both are the same workflow run object.
+            let run = context.payload.workflow_run;
+            if (!run) {
+              const runId = Number(context.payload.inputs?.run_id);
+              if (!Number.isInteger(runId) || runId <= 0) throw new Error(`run_id must be a run ID, got "${context.payload.inputs?.run_id}"`);
+              run = (await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId })).data;
+              if (!WATCHED.includes(run.name)) throw new Error(`Run ${runId} is "${run.name}", not one of the watched workflows (${WATCHED.join(', ')})`);
+              if (!BRANCHES.includes(run.head_branch)) throw new Error(`Run ${runId} is on ${run.head_branch}, not a tracked branch (${BRANCHES.join(', ')})`);
+              if (run.status !== 'completed') throw new Error(`Run ${runId} hasn't finished yet (${run.status})`);
+            }
 
             const LABEL = 'ci-failure';
             const LABEL_COLOR = 'd73a4a';

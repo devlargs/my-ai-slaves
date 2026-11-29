@@ -297,7 +297,8 @@ describe("signing out", () => {
     expect(existsSync(s.stores.paths.cloudSession)).toBe(true);
     // Another machine brought a repo with no folder here.
     cloud.write("uid-1", [{ path: "repos/other", data: { name: "other", host: null, paths: { pc: "C:\\dev\\other" }, defaultBranch: "main", deleted: false, updatedAt: "2026-11-30T12:00:00+08:00", updatedBy: "pc" } }]);
-    await waitFor(async () => (await s.repos.list()).find((r) => r.id === "other"));
+    // The repo lands in repos.json first and its needsPath in cloud.json just after: wait for both.
+    await waitFor(async () => (await s.repos.list()).find((r) => r.id === "other" && r.needsPath));
     expect((await s.repos.checkAvailability(await s.repos.get("other"))).state).toBe("path-missing");
     expect((await s.cloud.status()).pathMissing.count).toBe(1);
 
