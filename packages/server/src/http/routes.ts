@@ -420,7 +420,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return { ok: true };
   });
 
-  app.get("/api/stats/usage", async () => ({ records: shownUsage(stores.activity.usageRecords(), await readHidden(stores)) }));
+  app.get("/api/stats/usage", async () => {
+    const [hidden, { accounts }] = await Promise.all([readHidden(stores), stores.accounts.read()]);
+    return { records: shownUsage(stores.activity.usageRecords(), hidden, new Set(accounts.map((a) => a.id))) };
+  });
 
   app.get("/api/history", async (req) => {
     const q = req.query as { offset?: string; limit?: string; q?: string };

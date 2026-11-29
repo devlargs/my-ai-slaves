@@ -26,9 +26,17 @@ describe("visibility", () => {
       item("company", "work-claude"),
     ]);
     const use = (repo: string, account: string) => ({ repo, account }) as UsageRecord;
-    expect(shownUsage([use("personal", "work-claude"), use("company", "me-claude"), use("company", "work-claude")], hidden)).toEqual([
+    const accounts = new Set(["me-claude", "work-claude"]);
+    expect(shownUsage([use("personal", "work-claude"), use("company", "me-claude"), use("company", "work-claude")], hidden, accounts)).toEqual([
       use("company", "work-claude"),
     ]);
+  });
+
+  it("leaves a deleted subscription's runs out of usage", () => {
+    const use = (repo: string, account: string) => ({ repo, account }) as UsageRecord;
+    const records = [use("company", "work-claude"), use("company", "gone-claude"), use("personal", "me-claude")];
+    expect(shownUsage(records, none, new Set(["me-claude", "work-claude"]))).toEqual([use("company", "work-claude"), use("personal", "me-claude")]);
+    expect(shownUsage(records, none, new Set())).toEqual([]);
   });
 
   it("reorders only the listed items, in the places they hold", () => {

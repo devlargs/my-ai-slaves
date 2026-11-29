@@ -470,7 +470,7 @@ export interface UsageRecord {
   account: string;
   usage: TokenUsage;
 }
-/** GET /api/stats/usage → every recorded run's usage, oldest first. The page adds them up. */
+/** GET /api/stats/usage → every recorded run's usage, oldest first (deleted subscriptions' runs left out). The page adds them up. */
 export interface UsageStatsResponse {
   records: UsageRecord[];
 }

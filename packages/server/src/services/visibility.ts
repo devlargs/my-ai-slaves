@@ -54,9 +54,12 @@ export function shownHistory(items: HistoryItem[], hidden: Hidden): HistoryItem[
     .map((item) => (item.lastAccount && hidden.accounts.has(item.lastAccount) ? { ...item, lastAccount: null } : item));
 }
 
-export function shownUsage(records: UsageRecord[], hidden: Hidden): UsageRecord[] {
-  if (hidden.repos.size === 0 && hidden.accounts.size === 0) return records;
-  return records.filter((r) => !hidden.repos.has(r.repo) && !hidden.accounts.has(r.account));
+/**
+ * The runs Statistics counts: none from a hidden repo or subscription, and none from a subscription
+ * that was deleted (`accounts` = the ids that still exist). The activity log keeps them all.
+ */
+export function shownUsage(records: UsageRecord[], hidden: Hidden, accounts: ReadonlySet<string>): UsageRecord[] {
+  return records.filter((r) => accounts.has(r.account) && !hidden.repos.has(r.repo) && !hidden.accounts.has(r.account));
 }
 
 /**

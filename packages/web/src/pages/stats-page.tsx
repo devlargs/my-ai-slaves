@@ -63,8 +63,10 @@ function dayStart(d: Date): number {
 }
 
 export function StatsPage() {
-  const { data, loading, reload } = useApi<UsageStatsResponse>(() => api.usageStats(), [], "stats-usage");
   const accounts = useStore((s) => s.accounts);
+  // The server leaves a deleted subscription's runs out, so the numbers are fetched again when the list changes.
+  const accountIds = accounts.map((a) => a.id).join("\n");
+  const { data, loading, reload } = useApi<UsageStatsResponse>(() => api.usageStats(), [accountIds], "stats-usage");
   const [range, setRangeState] = useState<Range>(() => {
     const saved = storageGet(RANGE_KEY);
     return RANGES.some((r) => r.value === saved) ? (saved as Range) : "30";
@@ -76,11 +78,13 @@ export function StatsPage() {
 
   const today = dayStart(new Date());
   const records = useMemo(() => {
-    const all = data?.records ?? [];
+    // Only subscriptions that still exist count (a deleted one's runs can linger in an answer fetched before it went).
+    const ids = new Set(accounts.map((a) => a.id));
+    const all = (data?.records ?? []).filter((r) => ids.has(r.account));
     if (range === "all") return all;
     const from = today - (Number(range) - 1) * DAY_MS;
     return all.filter((r) => new Date(r.at).getTime() >= from);
-  }, [data, range, today]);
+  }, [data, accounts, range, today]);
 
   const total = useMemo(() => {
     const t = emptyTotals();
@@ -98,12 +102,8 @@ export function StatsPage() {
       }
       add(t, r.usage);
     }
-    // Every subscription shows, the ones without runs too, in Settings-page order; removed ones go last.
-    const known = accounts.map((a) => ({ id: a.id, account: a, totals: map.get(a.id) ?? emptyTotals() }));
-    const removed = [...map.entries()]
-      .filter(([id]) => !accounts.some((a) => a.id === id))
-      .map(([id, totals]) => ({ id, account: null, totals }));
-    return [...known, ...removed];
+    // Every subscription shows, the ones without runs too, in Settings-page order.
+    return accounts.map((a) => ({ id: a.id, account: a, totals: map.get(a.id) ?? emptyTotals() }));
   }, [records, accounts]);
 
   return (
@@ -175,17 +175,12 @@ export function StatsPage() {
                     <tr key={id} className="border-b border-rule last:border-b-0">
                       <td className="px-4 py-2.5">
                         <div className="flex flex-col gap-0.5">
-                          <span className="font-medium text-ink">
-                            {id}
-                            {!account && <span className="ml-1.5 font-normal text-muted-foreground">(removed)</span>}
+                          <span className="font-medium text-ink">{id}</span>
+                          <span className="flex items-center gap-1.5">
+                            <ProviderLabel provider={account.provider} />
+                            {account.email && <span className="truncate text-[11px] text-muted-foreground">{account.email}</span>}
+                            {account.host && <span className="font-mono text-[11px] text-muted-foreground">@{account.host}</span>}
                           </span>
-                          {account && (
-                            <span className="flex items-center gap-1.5">
-                              <ProviderLabel provider={account.provider} />
-                              {account.email && <span className="truncate text-[11px] text-muted-foreground">{account.email}</span>}
-                              {account.host && <span className="font-mono text-[11px] text-muted-foreground">@{account.host}</span>}
-                            </span>
-                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-right"><Num value={totals.runs} /></td>
