@@ -114,9 +114,15 @@ export function resolveWindowsLaunch(
   };
 }
 
-/** End a process and everything it started (Windows has no signals; `force` = /F). Never throws. */
+/**
+ * End a process and everything it started (Windows has no signals; `force` = /F). Never throws.
+ * A polite taskkill only reaches processes with a window, and the CLIs run hidden, so when Windows
+ * refuses it ("can only be terminated forcefully") the tree is forced at once instead of a few seconds later.
+ */
 export function killWindowsTree(pid: number, force: boolean): void {
   const args = ["/pid", String(pid), "/T"];
   if (force) args.push("/F");
-  execFile("taskkill", args, { windowsHide: true }, () => {});
+  execFile("taskkill", args, { windowsHide: true }, (error) => {
+    if (error && !force) killWindowsTree(pid, true);
+  });
 }

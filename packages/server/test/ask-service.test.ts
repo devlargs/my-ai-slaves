@@ -72,7 +72,8 @@ describe("AskService", () => {
     const [call] = await received();
     // No base prompt, no repo prompts, no app text: just the question.
     expect(call?.prompt).toBe("what is a monad?");
-    expect(call?.cwd).toBe(await realpath(stores.paths.askDir));
+    // realpath both: Windows may hand the CLI the temp folder's short (8.3) name.
+    expect(await realpath(call?.cwd ?? "")).toBe(await realpath(stores.paths.askDir));
     expect(call?.args).toEqual(expect.arrayContaining(["--permission-mode", "plan", "Edit", "Write", "NotebookEdit"]));
 
     const saved = (await stores.ask.read()).chats[0];

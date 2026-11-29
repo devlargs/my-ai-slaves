@@ -185,7 +185,10 @@ export class LoginService {
 
   private async onExit(session: Session, exitCode: number): Promise<void> {
     if (isFinal(session.state.status)) return;
-    this.update(session, { status: "verifying", message: "Checking the login…" });
+    // The command has ended, so nothing can be cut off any more: a link on the last line (which a
+    // Windows console may not end with a line break) counts too.
+    const url = session.state.url ?? URL_RE.exec(plainText(session.raw))?.[0] ?? null;
+    this.update(session, { url, status: "verifying", message: "Checking the login…" });
     if (await this.isLoggedIn(session)) {
       this.finish(session, "success", session.state.email ? `Logged in as ${session.state.email}.` : "Logged in.");
       return;
