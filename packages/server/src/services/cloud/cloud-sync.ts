@@ -1203,7 +1203,7 @@ const SyncedGeneral = z.object({
  */
 export function withoutOlderEntries(machines: CloudMachine[]): CloudMachine[] {
   const seenAt = (m: CloudMachine) => (m.lastSeenAt ? Date.parse(m.lastSeenAt) || 0 : 0);
-  const rank = (m: CloudMachine) => [Number(m.current), Number(m.active), Number(m.runningTasks > 0), seenAt(m)];
+  const rank = (m: CloudMachine) => [Number(m.current), Number(m.active), Number((m.runningTasks ?? 0) > 0), seenAt(m)];
   const better = (a: CloudMachine, b: CloudMachine) => {
     const [x, y] = [rank(a), rank(b)];
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
