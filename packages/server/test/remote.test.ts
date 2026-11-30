@@ -140,7 +140,9 @@ describe("remote machine plumbing", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("repos on an SSH host", () => {
+// Each test runs git and the CLI through the fake ssh (several processes per step); a slow macOS runner
+// can take longer than the default 5 s, so allow as long as the tests' own waitFor (10 s) and then some.
+describe.skipIf(process.platform === "win32")("repos on an SSH host", { timeout: 20_000 }, () => {
   it("registers, browses and runs a task on the server with the server's login", async () => {
     const { accounts, repos, queue, repoPath, received, createRemote } = await setup();
     await accounts.create("mac-claude", "claude-code");
