@@ -46,7 +46,7 @@ const settle = async () => {
 };
 
 /** One install of the app (its own data folder), signed in against the shared in-memory cloud. */
-async function machine(cloud: MemoryCloud, kind: "mac" | "pc", opts: { dir?: string; repoPlatform?: NodeJS.Platform } = {}) {
+async function machine(cloud: MemoryCloud, kind: "mac" | "pc", opts: { dir?: string; repoPlatform?: NodeJS.Platform; writeTimeoutMs?: number } = {}) {
   const dir = opts.dir ?? (await tempDir());
   const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger(), platform: kind === "mac" ? "darwin" : "win32" });
   const adapters = createAdapters();
@@ -85,6 +85,8 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc", opts: { dir?: str
     platform: kind === "mac" ? "darwin" : "win32",
     now: () => clock,
     debounceMs: 5,
+    writeTimeoutMs: opts.writeTimeoutMs,
+    shutdownWaitMs: 200,
     env: {},
   });
   queue.onRunEnded(() => sync.runEnded());
@@ -390,6 +392,83 @@ describe("cloud sync", () => {
     await settle();
     expect((await mac.stores.settings.read()).maxParallelTasks).toBe(5);
     expect(cloud.all()["settings/general"]?.maxParallelTasks).toBe(5);
+  });
+
+  it("never sends an edit made offline: back online, the newer cloud edit wins and nothing hangs", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc");
+    await pc.signIn();
+    await settle();
+    const save = async (m: Awaited<ReturnType<typeof machine>>, basePrompt: string) => {
+      const current = await m.stores.settings.read();
+      await m.stores.settings.update(() => ({ ...current, basePrompt }));
+    };
+
+    // The PC edits offline (10:00): nothing is handed to the store (Firestore would queue it).
+    pc.store().goOffline();
+    pc.at("2026-11-30T10:00:00Z");
+    await save(pc, "from the PC (offline)");
+    await settle();
+    expect(pc.store().queued).toHaveLength(0);
+    expect((await pc.stores.cloud.read()).dirty["settings/general"]).toBeTruthy();
+    expect((await pc.sync.status()).state).toBe("offline");
+
+    // The Mac takes over and edits later (10:05).
+    await mac.sync.takeOver();
+    mac.at("2026-11-30T10:05:00Z");
+    await save(mac, "from the Mac (newer)");
+    await settle();
+
+    // Back online, no Sync now clicked: the sync it runs by itself keeps the newer edit everywhere.
+    pc.store().goOnline();
+    await settle();
+    expect(cloud.all()["settings/general"]?.basePrompt).toBe("from the Mac (newer)");
+    expect((await pc.stores.settings.read()).basePrompt).toBe("from the Mac (newer)");
+    expect((await mac.stores.settings.read()).basePrompt).toBe("from the Mac (newer)");
+    expect(JSON.stringify(cloud.writes)).not.toContain("from the PC (offline)");
+
+    // An edit made offline, then Sign out and quit: both finish at once, and nothing is sent.
+    pc.store().goOffline();
+    await save(pc, "offline again");
+    await settle();
+    const t0 = Date.now();
+    expect((await pc.sync.signOut()).state).toBe("signed-out");
+    await pc.sync.shutdown();
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(JSON.stringify(cloud.writes)).not.toContain("offline again");
+  });
+
+  it("gives up on an upload that never settles (offline not noticed yet) and drops it", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc", { writeTimeoutMs: 100 });
+    await pc.signIn();
+    await settle();
+    const stuck = pc.store();
+
+    // The connection drops without the listener saying so: the write is queued and stays pending.
+    stuck.dropSilently();
+    pc.at("2026-11-30T10:00:00Z");
+    const current = await pc.stores.settings.read();
+    await pc.stores.settings.update(() => ({ ...current, basePrompt: "stuck on the PC" }));
+    await settle();
+    // Timed out: the store is closed, which drops the queued write, and the error shows.
+    expect((await pc.sync.status()).state).toBe("error");
+    expect(stuck.queued).toHaveLength(0);
+    expect((await pc.stores.cloud.read()).dirty["settings/general"]).toBeTruthy();
+
+    // Whatever happens to that connection later, the dropped write is never sent.
+    stuck.goOnline();
+    await settle();
+    expect(JSON.stringify(cloud.writes)).not.toContain("stuck on the PC");
+
+    const t0 = Date.now();
+    await pc.sync.signOut();
+    await pc.sync.shutdown();
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 
   it("asks once on the first sign-in when both sides have data, and backs up first", async () => {

@@ -74,6 +74,14 @@ import {
 export const PUSH_DEBOUNCE_MS = 1500;
 /** Reconnecting after an error while signed in: 30 s, doubling each time, at most 15 min. */
 export const RETRY_BASE_MS = 30_000;
+/**
+ * Firestore never fails a write it can't send: it keeps it queued until the backend is reachable and
+ * then sends it unchanged. An upload still out after this long is given up on (and the store closed,
+ * which drops the queued copy), so it can't land later over a newer edit from another machine.
+ */
+export const WRITE_TIMEOUT_MS = 20_000;
+/** Quitting and signing out never wait longer than this for a sync still running. */
+export const SHUTDOWN_WAIT_MS = 3_000;
 export const RETRY_MAX_MS = 15 * 60_000;
 
 export interface CloudSyncDeps {
@@ -101,6 +109,10 @@ export interface CloudSyncDeps {
   now?: () => Date;
   debounceMs?: number;
   retryBaseMs?: number;
+  /** How long an upload may take before it counts as failed (default WRITE_TIMEOUT_MS). */
+  writeTimeoutMs?: number;
+  /** How long quitting / signing out waits for a sync still running (default SHUTDOWN_WAIT_MS). */
+  shutdownWaitMs?: number;
 }
 
 type Mode = "normal" | CloudChoice;
@@ -310,8 +322,36 @@ export class CloudSync {
     this.stopRetrying();
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = null;
-    await this.running?.catch(() => undefined);
+    await this.waitForRunning();
     await this.closeStore();
+  }
+
+  /** The sync still running, if any, but never longer than `shutdownWaitMs`. */
+  private async waitForRunning(): Promise<void> {
+    const running = this.running;
+    if (!running) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.deps.shutdownWaitMs ?? SHUTDOWN_WAIT_MS);
+    });
+    await Promise.race([running.catch(() => undefined), bound]);
+    clearTimeout(timer);
+  }
+
+  /** `store.write`, failing (instead of waiting for ever) when it doesn't settle in time. */
+  private async boundedWrite(store: CloudStore, docs: CloudDoc[]): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new CloudError("Can't reach Firebase: the upload didn't finish. It is tried again later.", "deadline-exceeded")),
+        this.deps.writeTimeoutMs ?? WRITE_TIMEOUT_MS,
+      );
+    });
+    try {
+      await Promise.race([store.write(docs), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ── what the page calls ─────────────────────────────────────────────────
@@ -535,7 +575,7 @@ export class CloudSync {
       const data = { runningTasks: count, updatedAt: formatLocalIso(this.now()), updatedBy: machineId };
       this.remote.set(path, mergeDeep(this.remote.get(path) ?? {}, data));
       try {
-        await store.write([{ path, data }]);
+        await this.boundedWrite(store, [{ path, data }]);
         if (this.leaseKnown && this.holderId() === machineId) await store.setLeaseRunning(machineId, count);
       } catch {
         this.runningWritten = null; // written again with the next change
@@ -596,9 +636,10 @@ export class CloudSync {
     this.stopRetrying();
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = null;
-    await this.running?.catch(() => undefined);
-    // Upload what's still waiting first, so nothing saved here is lost.
-    if (this.state === "synced" || this.state === "syncing") await this.sync("normal").catch(() => undefined);
+    await this.waitForRunning();
+    // Upload what's still waiting first, so nothing saved here is lost (never while offline: it
+    // would only queue in the SDK; the edit stays marked in cloud.json for the next sign-in).
+    if (this.online && !this.running && (this.state === "synced" || this.state === "syncing")) await this.sync("normal").catch(() => undefined);
     await this.store?.signOut();
     await this.closeStore();
     // Firebase's own sign-out clears its saved login; the file goes too, so nothing of it is left.
@@ -696,17 +737,22 @@ export class CloudSync {
       onChange: (docs) => this.remoteChanged(docs),
       onState: (s) => {
         if ("error" in s) return this.fail(s.error);
+        const cameBack = s.online && !this.online;
         this.online = s.online;
         if (this.state === "offline" && s.online) this.setState("synced");
         else if (!s.online && (this.state === "synced" || this.state === "syncing")) this.setState("offline");
         // Back online: a Take over here clicked meanwhile is sent now.
         if (s.online) void this.flushClaim();
+        // Back online: edits made offline (kept in cloud.json, never sent) go up now, newest-wins.
+        if (cameBack && this.isLinked()) this.schedule(0);
       },
     });
     this.listener = listener;
     const docs = await listener.ready;
     if (this.listener !== listener) return; // signed out meanwhile
     this.retryAttempt = 0;
+    // `ready` resolves only from the server's copy: connected now, whatever a closed store last said.
+    this.online = true;
     this.remote = new Map(docs.map((d) => [d.path, d.data]));
     this.leaseKnown = true;
     // Nobody holds the lease yet (the first machine, or ones from before it existed): take it if still free.
@@ -896,6 +942,11 @@ export class CloudSync {
       const held = pushes.filter((d) => !fresh.has(d.path) && !(dirty[d.path] && new Date(dirty[d.path] as string).getTime() <= lockedAt));
       for (const d of held) pushes.splice(pushes.indexOf(d), 1);
     }
+    // Offline: nothing is sent. Firestore would keep the write queued and send it, unchanged, once
+    // it is back, over whatever the other machines wrote meanwhile. The edits stay in `dirty`
+    // (with when they were made) and the sync that runs when it comes back compares them then.
+    const held = !this.online && pushes.length > 0;
+    if (held) pushes.length = 0;
     if (pushes.length > 0 || applies.length > 0) this.setState(this.online ? "syncing" : "offline");
     // The cloud's changes, through the same services the pages use.
     let applied = 0;
@@ -933,7 +984,7 @@ export class CloudSync {
     // so a sync before the echo arrives doesn't mistake the old copy for a change from elsewhere.
     if (pushes.length > 0) {
       try {
-        await store.write(pushes);
+        await this.boundedWrite(store, pushes);
       } catch (error) {
         // Keep when the edits were made (offline, say): the newest-wins check needs it later.
         await this.deps.stores.cloud
@@ -942,6 +993,9 @@ export class CloudSync {
             c.dirty = dirty;
           })
           .catch(() => undefined);
+        // Still queued in the SDK (it never fails an unsent write): close the store, which drops
+        // it, so it can't be sent later over a newer edit. The retry connects again and compares.
+        if ((error as CloudError).code === "deadline-exceeded" && this.store === store) await this.closeStore();
         throw error;
       }
       for (const d of pushes) {
@@ -952,7 +1006,15 @@ export class CloudSync {
     }
 
     const changed = pushes.length > 0 || applied > 0 || JSON.stringify({ synced, dirty }) !== before;
-    if (changed || mode !== "normal" || touch || !cloud.lastSyncedAt) {
+    if (held) {
+      // Not synced yet: keep the edits' stamps (when they were made), but not a new "last synced" time.
+      if (JSON.stringify({ synced, dirty }) !== JSON.stringify({ synced: cloud.synced, dirty: cloud.dirty })) {
+        await this.deps.stores.cloud.update((c) => {
+          c.synced = synced;
+          c.dirty = dirty;
+        });
+      }
+    } else if (changed || mode !== "normal" || touch || !cloud.lastSyncedAt) {
       await this.deps.stores.cloud.update((c) => {
         c.synced = synced;
         c.dirty = dirty;

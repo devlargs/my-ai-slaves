@@ -79,9 +79,14 @@ export class MemoryCloudStore implements CloudStore {
   private uid: string | null = null;
   private email: string | null = null;
   private handlers: CloudListenHandlers | null = null;
-  /** While offline, writes fail and changes from the cloud wait here. */
+  /**
+   * While offline, writes stay pending (like Firestore's: queued, then sent unchanged once back) and
+   * changes from the cloud wait here. Transactions fail offline, as Firestore's do.
+   */
   offline = false;
   private held: CloudDoc[] = [];
+  /** Writes made offline, sent in order when back online; dropped (never sent) by close(). */
+  readonly queued: { uid: string; docs: CloudDoc[]; done: () => void }[] = [];
   private pendingReady: (() => void) | null = null;
 
   constructor(
@@ -120,7 +125,11 @@ export class MemoryCloudStore implements CloudStore {
 
   async write(docs: CloudDoc[]): Promise<void> {
     if (!this.uid) throw new CloudError("Not signed in.");
-    if (this.offline) throw new CloudError("Offline.", "unavailable");
+    if (this.offline) {
+      const uid = this.uid;
+      const copy = structuredClone(docs);
+      return new Promise<void>((done) => this.queued.push({ uid, docs: copy, done }));
+    }
     this.cloud.write(this.uid, docs);
   }
 
@@ -193,6 +202,10 @@ export class MemoryCloudStore implements CloudStore {
   /** Back online: what changed meanwhile arrives, and a pending first read finishes. */
   goOnline(): void {
     this.offline = false;
+    for (const w of this.queued.splice(0)) {
+      this.cloud.write(w.uid, w.docs);
+      w.done();
+    }
     this.handlers?.onState({ online: true });
     const held = this.held.splice(0);
     if (held.length && this.handlers) this.handlers.onChange(held);
@@ -205,7 +218,14 @@ export class MemoryCloudStore implements CloudStore {
     this.handlers?.onState({ online: false });
   }
 
+  /** The connection is gone but nothing has said so yet: writes just stay pending. */
+  dropSilently(): void {
+    this.offline = true;
+  }
+
   async close(): Promise<void> {
+    // Like terminate() on a memory cache: queued writes are gone, their promises never settle.
+    this.queued.length = 0;
     this.handlers = null;
     this.cloud.stores.delete(this);
   }

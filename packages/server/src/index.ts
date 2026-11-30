@@ -207,8 +207,9 @@ async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
   clearInterval(availabilityTimer);
   stopWatchingQueue();
   await queue.shutdown(opts).catch(() => {});
-  await cloud.shutdown().catch(() => {});
+  // Scripts first: nothing cloud sync waits on may keep them running after the app is gone.
   await scripts.stopAll().catch(() => {});
+  await cloud.shutdown().catch(() => {});
   await closeVite?.().catch(() => {});
   await app.close().catch(() => {});
   process.exit(0);

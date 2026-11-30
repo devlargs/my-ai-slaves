@@ -180,14 +180,20 @@ export class FirebaseCloudStore implements CloudStore {
     });
     let isReady = false;
     let online: boolean | null = null;
+    // Online only once every collection's listener has the server's copy: one coming back first
+    // doesn't make the others' cached copies current (a sync compares against them).
+    const cached = new Map<string, boolean>();
     const stops = COLLECTIONS.map((name) =>
       onSnapshot(
         collection(db, "users", uid, name),
         { includeMetadataChanges: true },
         (snap) => {
           const fromCache = snap.metadata.fromCache;
-          if (online !== !fromCache) {
-            online = !fromCache;
+          cached.set(name, fromCache);
+          const now = cached.size === COLLECTIONS.length && ![...cached.values()].some(Boolean);
+          // Before every collection has reported, only "offline" is news (the first read decides the rest).
+          if (online !== now && (now || cached.size === COLLECTIONS.length || fromCache)) {
+            online = now;
             handlers.onState({ online });
           }
           if (!isReady) {
