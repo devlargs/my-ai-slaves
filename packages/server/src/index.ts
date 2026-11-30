@@ -113,7 +113,10 @@ hub.onWindowActive((active) => cloud.setWindowActive(active));
 stores.onQueueChangedElsewhere(() => void queue.publish());
 const stopWatchingQueue = stores.watchQueue();
 // A cloud drive may not tell the folder watcher: look again whenever a window comes to the front.
-hub.onWindowFocus(() => void stores.queue.read().catch(() => {}));
+hub.onWindowFocus(() => {
+  void stores.queue.read().catch(() => {});
+  void stores.activity.refresh(); // and the activity it logged (History, Stats)
+});
 hub.setSources({
   cloudStatus: () => cloud.status(),
   listQueue: () => queue.list(),

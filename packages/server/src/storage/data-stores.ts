@@ -221,6 +221,8 @@ export async function openDataStores(
 
   const rereadQueue = () =>
     queue.read().catch((error) => logger.warn(`Couldn't read ${paths.queue} again: ${(error as Error).message}`));
+  // A take over: the other computer's activity lines come with (or after) its queue changes.
+  const lookAgain = () => Promise.all([rereadQueue(), activity.refresh()]);
   let rechecks: ReturnType<typeof setTimeout>[] = [];
   const stopRechecks = () => {
     for (const timer of rechecks) clearTimeout(timer);
@@ -231,7 +233,7 @@ export async function openDataStores(
     for (const delay of options.queueRecheckDelaysMs ?? QUEUE_RECHECK_DELAYS_MS) {
       const timer = setTimeout(() => {
         rechecks = rechecks.filter((t) => t !== timer);
-        void rereadQueue();
+        void lookAgain();
       }, delay);
       timer.unref?.();
       rechecks.push(timer);

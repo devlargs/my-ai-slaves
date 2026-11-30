@@ -2,6 +2,7 @@ import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ActivityLog } from "../src/storage/activity-log";
 import { openDataStores } from "../src/storage/data-stores";
 import { memoryLogger } from "./helpers";
 
@@ -191,5 +192,82 @@ describe("a data folder shared by a Mac and a PC", () => {
     await mac.queue.read();
     await new Promise((r) => setImmediate(r));
     expect(heard).toBe(1);
+  });
+
+  describe("the activity log, written by both computers", () => {
+    const usage = { inputTokens: 10, outputTokens: 5 };
+    const log = (maxBytes?: number) => new ActivityLog({ dir: join(dir, "activity"), logger: memoryLogger(), maxBytes });
+    const runTask = async (on: ActivityLog, taskId: string) => {
+      await on.append({ taskId, repo: "app", event: "queued", account: null, detail: "", data: { title: `${taskId} title`, message: "x".repeat(200) } });
+      await on.append({ taskId, repo: "app", event: "started", account: "work", detail: "", data: { ref: "main" } });
+      await on.append({ taskId, repo: "app", event: "finished", account: "work", detail: "", data: { usage } });
+      await on.append({ taskId, repo: "app", event: "marked-finished", account: null, detail: "", data: {} });
+    };
+    const ids = (on: ActivityLog) => on.taskSummaries().map((s) => s.taskId).sort();
+
+    it("after a take over the active computer sees the other's tasks, and a restart counts each once", async () => {
+      const mac = log();
+      const pc = log();
+      await mac.init();
+      await pc.init();
+      await mac.append({ taskId: "old", repo: "app", event: "marked-finished", account: null, detail: "", data: {} });
+      await runTask(mac, "t1"); // the Mac was active
+      // The PC takes over without a restart: its History has the Mac's task.
+      expect((await pc.forTask("t1")).map((e) => e.event)).toEqual(["queued", "started", "finished", "marked-finished"]);
+      expect(ids(pc)).toEqual(["old", "t1"]);
+      expect(pc.taskSummaries().find((s) => s.taskId === "t1")?.queued).toEqual({ title: "t1 title", message: "x".repeat(200) });
+      await runTask(pc, "t2");
+      await mac.close();
+      await pc.close();
+
+      for (const restarted of [log(), log()]) {
+        await restarted.init();
+        expect(ids(restarted)).toEqual(["old", "t1", "t2"]);
+        expect(restarted.usageRecords().map((r) => r.taskId)).toEqual(["t1", "t2"]);
+        expect((await restarted.forTask("t1")).length).toBe(4);
+        expect((await restarted.forTask("t2")).length).toBe(4);
+        await restarted.close();
+      }
+    });
+
+    it("whichever computer saves the index last, nothing is lost or counted twice", async () => {
+      const mac = log();
+      const pc = log();
+      await mac.init();
+      await pc.init();
+      await runTask(mac, "t1");
+      await runTask(pc, "t2");
+      await runTask(mac, "t3");
+      await pc.close(); // the PC never looked at the file after its own task
+      await mac.close();
+      const again = log();
+      await again.init();
+      expect(ids(again)).toEqual(["t1", "t2", "t3"]);
+      expect(again.usageRecords().map((r) => r.taskId)).toEqual(["t1", "t2", "t3"]);
+      expect((await again.readAll()).map((e) => e.taskId)).toEqual([
+        ...Array(4).fill("t1"),
+        ...Array(4).fill("t2"),
+        ...Array(4).fill("t3"),
+      ]);
+    });
+
+    it("a file the other computer started is picked up and written to", async () => {
+      const mac = log(1200);
+      const pc = log(1200);
+      await mac.init();
+      await pc.init();
+      await runTask(mac, "t1");
+      await runTask(mac, "t2"); // rotates to a new file on the Mac
+      await pc.refresh();
+      expect(pc.currentFile).toBe(mac.currentFile);
+      expect(ids(pc)).toEqual(["t1", "t2"]);
+      await runTask(pc, "t3");
+      await mac.close();
+      await pc.close();
+      const again = log(1200);
+      await again.init();
+      expect(ids(again)).toEqual(["t1", "t2", "t3"]);
+      expect(again.usageRecords().map((r) => r.taskId)).toEqual(["t1", "t2", "t3"]);
+    });
   });
 });

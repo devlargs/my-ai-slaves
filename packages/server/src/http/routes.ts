@@ -428,6 +428,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
 
   app.get("/api/stats/usage", async () => {
+    await stores.activity.refresh();
     const [hidden, { accounts }] = await Promise.all([readHidden(stores), stores.accounts.read()]);
     return { records: shownUsage(stores.activity.usageRecords(), hidden, new Set(accounts.map((a) => a.id))) };
   });

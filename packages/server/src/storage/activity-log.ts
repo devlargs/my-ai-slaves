@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir, readFile, rm, stat, truncate } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rm, stat, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { ActivityEntry, ActivityFile, formatLocalIso, TokenUsage, type UsageRecord } from "@my-ai-slaves/shared";
 import { z } from "zod";
@@ -21,10 +21,17 @@ const entryLine = (entry: ActivityEntry) => `${JSON.stringify(entry)}\n`;
 /** The file new entries go to: its entries stay in memory, new lines wait in `pending` until written. */
 class CurrentFile {
   readonly entries: ActivityEntry[] = [];
-  /** Bytes in the file once every pending line is written. */
+  /** Bytes in the file once every pending line is written (this app's lines plus the other computer's seen so far). */
   bytes = 0;
+  /**
+   * How far into the file this instance has read and accounted for: every line before it is tracked.
+   * Another process (the other computer of a shared data folder) may append after it.
+   */
+  known = 0;
   pending: string[] = [];
   pendingWrite: Promise<void> | null = null;
+  /** Lines this instance wrote that aren't behind `known` yet (so reading the tail doesn't track them twice). */
+  readonly ownWritten = new Map<string, number>();
 
   constructor(
     readonly number: number,
@@ -206,6 +213,7 @@ export class ActivityLog {
         const current = new CurrentFile(file.number, file.name, file.path);
         current.entries.push(...entries);
         current.bytes = goodBytes;
+        current.known = goodBytes;
         this.current = current;
       } else {
         this.finished[file.name] = goodBytes;
@@ -244,7 +252,11 @@ export class ActivityLog {
       this.current = target;
       // Saved once the old file's lines are on disk, so the index never claims bytes that aren't there.
       void (lastWrite ?? Promise.resolve())
-        .then(() => this.saveIndex())
+        .then(() => enqueueFileJob(done.path, () => this.readTail(done)))
+        .then(() => {
+          this.finished[done.name] = done.bytes; // with the other computer's last lines, if it wrote any
+          return this.saveIndex();
+        })
         .catch((error: unknown) => this.logger.warn(`Couldn't save ${this.indexPath}: ${(error as Error).message}`));
     }
     target.entries.push(entry);
@@ -261,6 +273,7 @@ export class ActivityLog {
     const current = this.current;
     this.startDelayed?.();
     if (current?.pendingWrite) await current.pendingWrite.catch(() => {});
+    await this.refresh();
     await this.saveIndex().catch((error: unknown) =>
       this.logger.warn(`Couldn't save ${this.indexPath}: ${(error as Error).message}`),
     );
@@ -276,8 +289,96 @@ export class ActivityLog {
     return [...this.summaries.values()];
   }
 
+  /**
+   * Picks up what another process appended to the activity files since this one last looked (the other
+   * computer of a data folder on a synced drive): the current file's new lines, and newer files it started.
+   * Cheap when nothing changed (one stat and one readdir). Never throws.
+   */
+  refresh(): Promise<void> {
+    this.refreshing ??= this.refreshNow()
+      .catch((error: unknown) => this.logger.warn(`Couldn't read new activity: ${(error as Error).message}`))
+      .finally(() => {
+        this.refreshing = null;
+      });
+    return this.refreshing;
+  }
+
+  private refreshing: Promise<void> | null = null;
+
+  private async refreshNow(): Promise<void> {
+    let current = this.requireCurrent();
+    await enqueueFileJob(current.path, () => this.readTail(current));
+    // A newer file the other computer started (it rotated): switch to it, once nothing of ours waits for the old one.
+    if (current.pending.length > 0 || current.pendingWrite) return;
+    const newer = (await readdir(this.dir))
+      .map((name) => ({ name, match: FILE_RE.exec(name) }))
+      .filter((f) => f.match && f.match[2] === "jsonl" && Number(f.match[1]) > current.number)
+      .map((f) => ({ name: f.name, number: Number(f.match?.[1]) }))
+      .sort((a, b) => a.number - b.number);
+    if (newer.length === 0 || this.current !== current || current.pending.length > 0 || current.pendingWrite) return;
+    for (const file of newer) {
+      if (current.bytes > 0) this.finished[current.name] = current.bytes;
+      const next = new CurrentFile(file.number, file.name, join(this.dir, file.name));
+      this.current = next;
+      current = next;
+      await enqueueFileJob(next.path, () => this.readTail(next));
+    }
+    await this.saveIndex();
+  }
+
+  /**
+   * Reads `state`'s lines past `known` and tracks the ones this instance didn't write. Run inside the
+   * file's job queue, so none of this instance's writes is half done.
+   */
+  private async readTail(state: CurrentFile): Promise<void> {
+    let size: number;
+    try {
+      size = (await stat(state.path)).size;
+    } catch (error) {
+      if (isNotFound(error)) return;
+      throw error;
+    }
+    if (size <= state.known) return;
+    const handle = await open(state.path, "r");
+    let buffer: Buffer;
+    try {
+      buffer = Buffer.alloc(size - state.known);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, state.known);
+      buffer = buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+    const foreign: ActivityEntry[] = [];
+    let foreignBytes = 0;
+    let start = 0;
+    for (;;) {
+      const end = buffer.indexOf(10, start);
+      if (end === -1) break; // a line still being written: read again next time
+      const line = buffer.toString("utf8", start, end + 1);
+      start = end + 1;
+      const own = state.ownWritten.get(line);
+      if (own !== undefined) {
+        if (own > 1) state.ownWritten.set(line, own - 1);
+        else state.ownWritten.delete(line);
+        continue;
+      }
+      foreignBytes += byteLength(line);
+      const parsed = ActivityEntry.safeParse(safeJson(line.trim()));
+      if (parsed.success) foreign.push(parsed.data);
+    }
+    state.known += start;
+    if (foreignBytes === 0) return;
+    state.bytes += foreignBytes;
+    for (const entry of foreign) this.track(entry, state.name);
+    // Keep the in-memory entries in file order: what's on disk, then this instance's lines not written yet.
+    const waiting = state.pending.length > 0 ? state.entries.slice(-state.pending.length) : [];
+    const { entries } = await this.readLines(state.path, state.known);
+    state.entries.splice(0, state.entries.length, ...entries, ...waiting);
+  }
+
   /** Every entry for a task, across all files, in the order they were written. */
   async forTask(taskId: string): Promise<ActivityEntry[]> {
+    await this.refresh();
     const current = this.requireCurrent();
     const result: ActivityEntry[] = [];
     for (const name of this.index.get(taskId) ?? []) {
@@ -292,6 +393,7 @@ export class ActivityLog {
 
   /** Every entry in every file, oldest first. */
   async readAll(): Promise<ActivityEntry[]> {
+    await this.refresh();
     const current = this.requireCurrent();
     const names = (await readdir(this.dir))
       .filter((n) => FILE_RE.test(n) && n !== current.name)
@@ -422,6 +524,10 @@ export class ActivityLog {
         enqueueFileJob(state.path, async () => {
           state.pendingWrite = null;
           const lines = state.pending;
+          // The other computer's lines written since we last looked come before ours.
+          await this.readTail(state).catch((error: unknown) =>
+            this.logger.warn(`Couldn't read new activity in ${state.path}: ${(error as Error).message}`),
+          );
           state.pending = [];
           try {
             await appendFile(state.path, lines.join(""), "utf8");
@@ -429,6 +535,7 @@ export class ActivityLog {
             state.pending = [...lines, ...state.pending]; // tried again with the next write
             throw error;
           }
+          for (const line of lines) state.ownWritten.set(line, (state.ownWritten.get(line) ?? 0) + 1);
         });
       if (this.flushDelayMs <= 0) {
         state.pendingWrite = write();

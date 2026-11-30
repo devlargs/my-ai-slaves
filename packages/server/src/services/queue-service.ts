@@ -951,6 +951,7 @@ export class QueueService {
   private historyCache: { version: number; items: HistoryItem[] } | null = null;
 
   async history(): Promise<HistoryItem[]> {
+    await this.stores.activity.refresh(); // what the other computer of a shared data folder logged meanwhile
     const inQueue = new Set((await this.stores.queue.read()).tasks.map((t) => t.id));
     const items = shownHistory(this.endedTasks(), await readHidden(this.stores));
     return inQueue.size === 0 ? [...items] : items.filter((item) => !inQueue.has(item.taskId));
