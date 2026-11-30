@@ -18,6 +18,7 @@ import type {
 } from "@my-ai-slaves/shared";
 import { type GitIdentity, gitIdentityEnv } from "../providers/types";
 import { runOn } from "../remote/machine";
+import { childEnv } from "../security/child-env";
 import { avatarId } from "./avatar-proxy";
 import { git, gitOk, run } from "./git";
 
@@ -322,7 +323,7 @@ export class RepoGit {
       // Commit first; if this fails we throw and leave the folder alone, so no work is lost.
       await git(["add", "--all"], path);
       await run("git", ["commit", "--no-verify", "-m", message], path, {
-        env: { ...process.env, ...gitIdentityEnv(identity) },
+        env: childEnv(gitIdentityEnv(identity)),
       });
     }
     await gitOk(["worktree", "remove", "--force", path], repo.path);

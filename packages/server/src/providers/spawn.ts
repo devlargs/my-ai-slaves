@@ -3,21 +3,10 @@ import { createInterface } from "node:readline";
 import type { RawLine, StreamEvent, TokenUsage } from "@my-ai-slaves/shared";
 import { localInvocation, REMOTE_PID_MARKER, runOn } from "../remote/machine";
 import type { RunHandle, RunResult, SpawnSpec } from "./types";
+import { childEnv } from "../security/child-env";
 import { killWindowsTree, resolveWindowsLaunch } from "./windows-command";
 
-/**
- * Credentials that would silently override an account's own login
- * (e.g. ANTHROPIC_API_KEY makes `claude -p` bill the API key instead of the subscription).
- */
-const SCRUBBED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CURSOR_API_KEY"];
-
-export function childEnv(extra: Record<string, string>): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !SCRUBBED_ENV.includes(key)) env[key] = value;
-  }
-  return { ...env, ...extra };
-}
+export { childEnv } from "../security/child-env";
 
 export interface ExitInfo {
   code: number | null;

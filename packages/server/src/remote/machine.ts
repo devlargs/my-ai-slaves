@@ -3,6 +3,7 @@ import { createReadStream, lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { localMachineName } from "@my-ai-slaves/shared";
+import { childEnv } from "../security/child-env";
 import { CommandError } from "../services/git";
 
 /**
@@ -126,9 +127,12 @@ export function localInvocation(
   };
 }
 
-/** Child env: full local env for local commands; for ssh, the local env (ssh needs it) — remote vars ride in the command. */
+/**
+ * Child env: the scrubbed local env (no credentials, no NODE_ENV / SLAVES_* of the app itself) plus the
+ * extras for local commands; for ssh, the scrubbed local env only (remote vars ride in the command).
+ */
 function localEnv(host: string | null, extraEnv: Record<string, string> | undefined): NodeJS.ProcessEnv {
-  return host ? process.env : { ...process.env, ...extraEnv };
+  return host ? childEnv() : childEnv(extraEnv ?? {});
 }
 
 /** Run to completion on a machine. Throws CommandError on non-zero exit (ssh failures: exit 255). */
@@ -183,7 +187,7 @@ export function sendFile(
     args: ["-c", 'mkdir -p "$1" && chmod 700 "$1" && cat > "$1/$2" && chmod 600 "$1/$2"', "sh", remoteDir, name],
   });
   return new Promise((resolve, reject) => {
-    const child = spawn(inv.command, inv.args, { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+    const child = spawn(inv.command, inv.args, { env: childEnv(), stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;

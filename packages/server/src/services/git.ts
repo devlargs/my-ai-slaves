@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { childEnv } from "../security/child-env";
 
 export class CommandError extends Error {
   constructor(
@@ -23,7 +24,7 @@ export function run(
       args,
       {
         cwd,
-        env: options.env ?? process.env,
+        env: options.env ?? childEnv(),
         timeout: options.timeoutMs ?? 120000,
         maxBuffer: 64 * 1024 * 1024,
         windowsHide: true,
