@@ -188,9 +188,27 @@ jobs:
       # GitHub's upload endpoint sometimes answers a large file with a 500
       # ("Unicorn!") page, so each installer is retried a few times; --clobber
       # replaces whatever a failed attempt left behind.
+      #
+      # Creating the draft is retried too: GitHub has answered it with a passing
+      # "HTTP 403: Resource not accessible by integration" even though the token
+      # has contents: write (the same step passed minutes before and after). A
+      # draft that was made despite an error is reused, never duplicated.
       - name: Create draft release
         run: |
-          gh release create "v$VERSION" --draft --title "v$VERSION" --target "$SHA" --generate-notes
+          for attempt in 1 2 3 4 5; do
+            if [ "$(gh release view "v$VERSION" --json isDraft -q .isDraft 2>/dev/null)" = "true" ]; then
+              break
+            fi
+            if gh release create "v$VERSION" --draft --title "v$VERSION" --target "$SHA" --generate-notes; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo "::error::Creating the v$VERSION draft release failed $attempt times."
+              exit 1
+            fi
+            echo "::warning::Creating the v$VERSION draft release failed (attempt $attempt), retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
           for file in release/My-AI-Slaves-arm64.dmg release/My-AI-Slaves-x64.dmg release/My-AI-Slaves-Setup.exe; do
             for attempt in 1 2 3 4 5; do
               if gh release upload "v$VERSION" "$file" --clobber; then
