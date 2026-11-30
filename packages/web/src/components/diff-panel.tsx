@@ -6,6 +6,7 @@ import { ConfirmButton } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { normalizePatchPaths } from "@/lib/patch-paths";
 import { cn } from "@/lib/utils";
 
 export function filePath(file: FileData): string {
@@ -95,7 +96,7 @@ export function DiffPanel({ taskId, version, actions }: { taskId: string; versio
   const files = useMemo(() => {
     if (!data?.patch.trim()) return [];
     try {
-      return parseDiff(data.patch, { nearbySequences: "zip" });
+      return parseDiff(normalizePatchPaths(data.patch), { nearbySequences: "zip" });
     } catch {
       return null;
     }

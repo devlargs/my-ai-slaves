@@ -154,6 +154,45 @@ describe("RepoGit working changes (the graph's WIP row)", () => {
     });
   });
 
+  it("parses a working-tree rename (git add -N) as one file", () => {
+    expect(parseStatus(" R new.txt\0old.txt\0 M other.txt\0")).toEqual({
+      staged: [],
+      unstaged: [
+        { status: "R", path: "new.txt", oldPath: "old.txt" },
+        { status: "M", path: "other.txt", oldPath: null },
+      ],
+      conflicted: [],
+    });
+  });
+
+  it("names files with spaces and non-ASCII characters the same in the file list and the patch", async () => {
+    const path = await tempDir();
+    sh(path, "init", "-q", "-b", "main");
+    sh(path, "config", "user.email", "test@example.com");
+    sh(path, "config", "user.name", "Test");
+    const names = ["my file.txt", "café.txt", join("docs", "日本語", "読む.md")];
+    await mkdir(join(path, "docs", "日本語"), { recursive: true });
+    for (const name of names) await writeFile(join(path, name), "one\n");
+    sh(path, "add", ".");
+    sh(path, "commit", "-q", "-m", "init");
+    for (const name of names) await writeFile(join(path, name), "two\n");
+    sh(path, "commit", "-q", "-am", "change");
+    const repo = { path, host: null, defaultBranch: "main" } as unknown as Repo;
+    const git = new RepoGit();
+    const posix = ["my file.txt", "café.txt", "docs/日本語/読む.md"];
+
+    const detail = await git.commit(repo, sh(path, "rev-parse", "HEAD").trim());
+    expect(detail.files.map((f) => f.path).sort()).toEqual([...posix].sort());
+    for (const name of posix) expect(detail.patch).toContain(`+++ b/${name}`);
+
+    for (const name of names) await writeFile(join(path, name), "three\n");
+    const wip = await git.workingChanges(repo);
+    expect(wip.unstaged.map((f) => f.path).sort()).toEqual([...posix].sort());
+    for (const name of posix) expect(wip.unstagedPatch).toContain(`+++ b/${name}`);
+    const compare = await git.compare(repo, sh(path, "rev-parse", "HEAD~1").trim());
+    for (const name of posix) expect(compare.patch).toContain(`+++ b/${name}`);
+  });
+
   it("reads git's merge message, without its comment lines", () => {
     expect(parseMergeMessage("Merge branch 'feat' into dev\n\n# Conflicts:\n#\tf\n")).toEqual({
       summary: "Merge branch 'feat' into dev",

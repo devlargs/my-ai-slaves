@@ -37,7 +37,8 @@ const HASH = /^[0-9a-f]{4,64}$/i;
  */
 export class RepoGit {
   private async git(repo: Repo, args: string[], okExitCodes?: number[]): Promise<string> {
-    return (await runOn(repo.host, "git", args, repo.path, { okExitCodes })).stdout;
+    // Non-ASCII file names as they are (not C-quoted), so a patch names files like `--name-status -z` does.
+    return (await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...args], repo.path, { okExitCodes })).stdout;
   }
 
   /**
@@ -54,7 +55,7 @@ export class RepoGit {
     const diffArgs = ["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null"];
     if (repo.host) {
       // Exit code 1 = "the files differ", the normal answer here; anything above it is a real failure.
-      const script = `for f do git ${diffArgs.join(" ")} "$f"; s=$?; [ "$s" -le 1 ] || exit "$s"; done; exit 0`;
+      const script = `for f do git -c core.quotePath=false ${diffArgs.join(" ")} "$f"; s=$?; [ "$s" -le 1 ] || exit "$s"; done; exit 0`;
       return (await runOn(repo.host, "sh", ["-c", script, "sh", ...files], repo.path)).stdout;
     }
     const patches = new Array<string>(files.length);
@@ -403,7 +404,9 @@ export function parseStatus(out: string): { staged: CommitFile[]; unstaged: Comm
     const entry = parts[i]!;
     if (entry.length < 4) continue;
     const [x, y, path] = [entry[0]!, entry[1]!, entry.slice(3)];
-    const oldPath = x === "R" || x === "C" ? (parts[++i] ?? null) : null;
+    // A rename or copy prints its old path next, staged (X) or in the working tree (Y, after `git add -N`).
+    const renamed = x === "R" || x === "C" || y === "R" || y === "C";
+    const oldPath = renamed ? (parts[++i] ?? null) : null;
     if (x === "!") continue;
     if (x === "?") {
       unstaged.push({ status: "A", path, oldPath: null });
@@ -413,8 +416,8 @@ export function parseStatus(out: string): { staged: CommitFile[]; unstaged: Comm
       conflicted.push({ status: "M", path, oldPath: null });
       continue;
     }
-    if (x !== " ") staged.push({ status: statusLetter(x), path, oldPath });
-    if (y !== " ") unstaged.push({ status: statusLetter(y), path, oldPath: null });
+    if (x !== " ") staged.push({ status: statusLetter(x), path, oldPath: x === "R" || x === "C" ? oldPath : null });
+    if (y !== " ") unstaged.push({ status: statusLetter(y), path, oldPath: y === "R" || y === "C" ? oldPath : null });
   }
   return { staged, unstaged, conflicted };
 }

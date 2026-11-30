@@ -23,6 +23,7 @@ import { FileDiff, filePath } from "@/components/diff-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { normalizePatchPaths } from "@/lib/patch-paths";
 import { cn } from "@/lib/utils";
 import { type FileAction, type FileView, ViewToggle, FileList, CommitFiles } from "./files";
 import { initial, avatarUrl } from "./rows";
@@ -472,7 +473,7 @@ export function CommitFileView({
   const scroller = useRef<HTMLDivElement>(null);
   const parsed = useMemo(() => {
     try {
-      return parseDiff(patch, { nearbySequences: "zip" });
+      return parseDiff(normalizePatchPaths(patch), { nearbySequences: "zip" });
     } catch {
       return null;
     }
