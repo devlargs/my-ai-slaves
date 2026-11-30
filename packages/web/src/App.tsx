@@ -161,7 +161,7 @@ function Sidebar({ route }: { route: Route }) {
       <Mark />
       <span className="title-display min-w-0 truncate text-[15px]">{current?.label}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <QueueCounts running={running} review={review} />
+        <QueueCounts total={tasks.length} running={running} review={review} />
         <CloudSyncIndicator compact />
         {!connected && (
           <span role="status" aria-label="Reconnecting" title="Reconnecting…" className="size-1.5 rounded-full bg-danger" />
@@ -222,7 +222,7 @@ function Sidebar({ route }: { route: Route }) {
             >
               <Icon className={cn("size-4", active ? "text-ink" : "text-muted-foreground")} />
               {label}
-              {r === "queue" && <QueueCounts running={running} review={review} className="ml-auto" />}
+              {r === "queue" && <QueueCounts total={tasks.length} running={running} review={review} className="ml-auto" />}
             </a>
           );
         })}
@@ -238,9 +238,18 @@ function Sidebar({ route }: { route: Route }) {
   );
 }
 
-/** How many tasks are running (coral, live dot) and how many wait for review. Nothing when both are 0. */
-function QueueCounts({ running, review, className }: { running: number; review: number; className?: string }) {
-  if (running === 0 && review === 0) return null;
+/**
+ * How many tasks are running (coral, live dot) and how many are in the queue: the same number as the Queue
+ * pane's header, amber while any of them wait for review. Nothing when the queue is empty.
+ */
+function QueueCounts({
+  total,
+  running,
+  review,
+  className,
+}: { total: number; running: number; review: number; className?: string }) {
+  if (total === 0) return null;
+  const title = [`${total} in the queue`, review > 0 && `${review} waiting for review`].filter(Boolean).join(" · ");
   return (
     <span className={cn("flex items-center gap-1", className)}>
       {running > 0 && (
@@ -251,14 +260,15 @@ function QueueCounts({ running, review, className }: { running: number; review: 
           <LiveDot /> {running}
         </span>
       )}
-      {review > 0 && (
-        <span
-          title={`${review} waiting for review`}
-          className="num inline-flex h-4.5 items-center rounded-full bg-warning-soft px-1.5 text-[11px] font-medium text-warning-ink"
-        >
-          {review}
-        </span>
-      )}
+      <span
+        title={title}
+        className={cn(
+          "num inline-flex h-4.5 items-center rounded-full px-1.5 text-[11px] font-medium",
+          review > 0 ? "bg-warning-soft text-warning-ink" : "bg-paper-3 text-muted-foreground",
+        )}
+      >
+        {total}
+      </span>
     </span>
   );
 }
