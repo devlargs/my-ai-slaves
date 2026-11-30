@@ -53,6 +53,7 @@ const stores = await openDataStores({ dataDir: resolveDataDir(), activityFlushDe
 const adapters = createAdapters();
 const hub = new WsHub();
 const accounts = new AccountService(stores, adapters, hub);
+await accounts.loadUsageLimits();
 const repos = new RepoService(stores);
 const git = new RepoGit();
 const attachments = new AttachmentStore(stores.paths.attachmentsDir);

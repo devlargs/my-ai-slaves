@@ -59,6 +59,11 @@ process.stdin.on("end", async () => {
     while (!existsSync(process.env.FAKE_HOLD_FILE)) await new Promise((r) => setTimeout(r, 30));
   }
 
+  if (prompt.includes("USAGE")) {
+    // What every real run streams: the subscription's 5-hour and weekly windows.
+    const windows = { five_hour: { utilization: 0.06, resetsAt: 4102444800, status: "allowed" }, seven_day: { utilization: 0.41, resetsAt: 4102963200, status: "allowed" } };
+    out({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 4102444800, rateLimitType: "five_hour", unifiedWindows: windows }, session_id: session });
+  }
   if (prompt.includes(`LIMIT:${label}`)) {
     out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 4102444800 }, session_id: session });
     out({ type: "assistant", message: { content: [{ type: "text", text: "You've hit your session limit · resets 3:45pm" }] }, error: "rate_limit", parent_tool_use_id: null });

@@ -48,3 +48,32 @@ export const AccountsFile = z.object({
   accounts: z.array(Account).default([]),
 });
 export type AccountsFile = z.infer<typeof AccountsFile>;
+
+/** One of a subscription's usage windows, as the CLI last reported it. */
+export const UsageWindow = z.object({
+  /** Fraction of the window used (0–1; can pass 1 when usage runs past the cap). */
+  utilization: z.number().min(0),
+  resetsAt: Timestamp,
+});
+export type UsageWindow = z.infer<typeof UsageWindow>;
+
+/**
+ * A Claude subscription's usage, from the `rate_limit_event` every run streams (its `unifiedWindows`):
+ * the current 5-hour session and the week. No login or token is read to get it.
+ */
+export const UsageLimits = z.object({
+  session: UsageWindow.nullable(),
+  weekly: UsageWindow.nullable(),
+  /** When a run last reported it. */
+  updatedAt: Timestamp,
+});
+export type UsageLimits = z.infer<typeof UsageLimits>;
+
+/**
+ * `.data/usage-limits.json`: the last usage each account's runs reported, by account id. Written only
+ * once a run reports some (never created on load), never synced.
+ */
+export const UsageLimitsFile = z.object({
+  accounts: z.record(z.string(), UsageLimits).default({}),
+});
+export type UsageLimitsFile = z.infer<typeof UsageLimitsFile>;

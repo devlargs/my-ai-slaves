@@ -133,6 +133,31 @@ describe("ClaudeStreamParser", () => {
     expect(p.finish(exit1, "usage limit exceeded (429)").outcome).toBe("failed");
   });
 
+  it("passes on the subscription's 5-hour and weekly usage, never as live output", () => {
+    const now = new Date("2026-11-18T10:00:00+08:00");
+    const p = new ClaudeStreamParser("auto", () => now);
+    const events = lines(p, [
+      {
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "allowed",
+          unifiedWindows: { five_hour: { utilization: 0.02, resetsAt: 1795500000 }, seven_day: { utilization: 0, resetsAt: 1795900000 } },
+        },
+      },
+      { type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 1795500000 } },
+    ]);
+    expect(events).toEqual([
+      {
+        kind: "usage-limits",
+        limits: {
+          session: { utilization: 0.02, resetsAt: formatLocalIso(new Date(1795500000 * 1000)) },
+          weekly: { utilization: 0, resetsAt: formatLocalIso(new Date(1795900000 * 1000)) },
+          updatedAt: formatLocalIso(now),
+        },
+      },
+    ]);
+  });
+
   it("reports a limit", () => {
     const p = new ClaudeStreamParser("auto");
     lines(p, [

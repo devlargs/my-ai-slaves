@@ -25,6 +25,8 @@ export function dataPaths(dataDir: string, ownDir: string | null = null) {
     prompts: join(dataDir, "prompts.json"),
     /** Issues already queued per repo + the last issue list's ETag. */
     githubIssues: join(dataDir, "github-issues.json"),
+    /** The last 5-hour / weekly usage each account's runs reported (never synced). */
+    usageLimits: join(dataDir, "usage-limits.json"),
     /** Cloud sync: this machine's id, the Firebase config and what was last synced. */
     cloud: join(own, "cloud.json"),
     /** Firebase's saved login (refresh token): never read into logs or responses. */

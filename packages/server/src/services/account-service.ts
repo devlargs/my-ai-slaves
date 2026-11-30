@@ -6,6 +6,7 @@ import {
   type AccountView,
   formatLocalIso,
   type ProviderId,
+  type UsageLimits,
 } from "@my-ai-slaves/shared";
 import type { AdapterRegistry } from "../providers";
 import { runToCompletion } from "../providers/spawn";
@@ -33,6 +34,8 @@ export class AccountService {
   private readonly authInfo = new Map<string, { email: string | null; plan: string | null }>();
   /** Accounts being deleted right now: the scheduler doesn't start a run on them. */
   private readonly removing = new Set<string>();
+  /** Each account's last reported usage windows (usage-limits.json, loaded by loadUsageLimits). */
+  private readonly usageLimits = new Map<string, UsageLimits>();
   /** The task running (or starting) on an account, if any (set by the queue). */
   private taskUsing: (accountId: string) => string | null = () => null;
 
@@ -65,7 +68,37 @@ export class AccountService {
         ? Math.max(0, Math.round((new Date(account.limitedUntil).getTime() - now.getTime()) / 1000))
         : null;
     const info = this.authInfo.get(account.id);
-    return { ...account, status, secondsUntilAvailable: seconds, email: info?.email ?? null, plan: info?.plan ?? null };
+    return {
+      ...account,
+      status,
+      secondsUntilAvailable: seconds,
+      email: info?.email ?? null,
+      plan: info?.plan ?? null,
+      usageLimits: this.usageLimits.get(account.id) ?? null,
+    };
+  }
+
+  /** Reads `usage-limits.json` into memory (startup), so toView stays synchronous. */
+  async loadUsageLimits(): Promise<void> {
+    const { accounts } = await this.stores.usageLimits.read();
+    this.usageLimits.clear();
+    for (const [id, limits] of Object.entries(accounts)) this.usageLimits.set(id, limits);
+  }
+
+  /**
+   * A run reported the account's usage windows: kept (memory + usage-limits.json) and pushed to the page.
+   * An unchanged report (same percentages and reset times) writes nothing.
+   */
+  async recordUsageLimits(id: string, limits: UsageLimits): Promise<void> {
+    const before = this.usageLimits.get(id);
+    const same = (a: UsageLimits["session"], b: UsageLimits["session"]) =>
+      a?.utilization === b?.utilization && a?.resetsAt === b?.resetsAt;
+    this.usageLimits.set(id, limits);
+    if (before && same(before.session, limits.session) && same(before.weekly, limits.weekly)) return;
+    await this.stores.usageLimits.update((f) => {
+      f.accounts[id] = limits;
+    });
+    await this.publish();
   }
 
   /** accounts.json's accounts, each with `blocked` filled in from cloud.json (where sync keeps it). */
@@ -212,6 +245,11 @@ export class AccountService {
   /** Drops the account from accounts.json, every chain and every task override. Its login is not touched. */
   private async drop(id: string): Promise<void> {
     this.authInfo.delete(id);
+    if (this.usageLimits.delete(id)) {
+      await this.stores.usageLimits.update((f) => {
+        delete f.accounts[id];
+      });
+    }
     let unblocked: string | null = null;
     const before = await this.listRaw();
     const gone = before.find((a) => a.id === id);

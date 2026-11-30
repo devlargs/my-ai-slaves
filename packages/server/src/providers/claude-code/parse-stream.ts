@@ -1,4 +1,5 @@
-import type { StreamEvent, TokenUsage } from "@my-ai-slaves/shared";
+import { formatLocalIso, type StreamEvent, type TokenUsage, type UsageLimits, type UsageWindow } from "@my-ai-slaves/shared";
+import { epochToIso } from "../reset-time";
 import { type ExitInfo, preview, type StreamParser } from "../spawn";
 import type { RunResult } from "../types";
 import { addUsage, emptyUsage, fromAnthropicUsage, fromClaudeModelUsage, hasTokens } from "../usage";
@@ -23,6 +24,24 @@ function toolResultText(content: unknown): string {
     return content.map((c) => (typeof c?.text === "string" ? c.text : "")).join(" ");
   }
   return "";
+}
+
+function usageWindowOf(window: Json | undefined): UsageWindow | null {
+  if (typeof window?.utilization !== "number" || typeof window.resetsAt !== "number") return null;
+  if (!Number.isFinite(window.utilization) || window.utilization < 0) return null;
+  return { utilization: window.utilization, resetsAt: epochToIso(window.resetsAt) };
+}
+
+/**
+ * The 5-hour session and weekly windows of a `rate_limit_event` (`unifiedWindows`, read by the CLI
+ * from the API's rate-limit headers), or null when it carries neither.
+ */
+export function usageLimitsOf(info: Json | undefined, now: Date): UsageLimits | null {
+  const windows = info?.unifiedWindows as Json | undefined;
+  const session = usageWindowOf(windows?.five_hour);
+  const weekly = usageWindowOf(windows?.seven_day);
+  if (!session && !weekly) return null;
+  return { session, weekly, updatedAt: formatLocalIso(now) };
 }
 
 /**
@@ -137,15 +156,17 @@ export class ClaudeStreamParser implements StreamParser {
 
       case "rate_limit_event": {
         const info = msg.rate_limit_info as Json | undefined;
+        const limits = usageLimitsOf(info, this.now());
+        const usage: StreamEvent[] = limits ? [{ kind: "usage-limits", limits }] : [];
         if (info?.status === "rejected") {
           this.facts.rateLimitRejected = { resetsAt: info.resetsAt, errorCode: info.errorCode, rateLimitType: info.rateLimitType };
-          return [{ kind: "warning", text: "Usage limit reached for this account." }];
+          return [...usage, { kind: "warning", text: "Usage limit reached for this account." }];
         }
         if (info?.status === "allowed_warning") {
           const pct = typeof info.utilization === "number" ? ` (${Math.round(info.utilization * 100)}% used)` : "";
-          return [{ kind: "warning", text: `Approaching this account's usage limit${pct}.` }];
+          return [...usage, { kind: "warning", text: `Approaching this account's usage limit${pct}.` }];
         }
-        return [];
+        return usage;
       }
 
       case "result": {

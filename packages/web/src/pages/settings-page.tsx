@@ -32,6 +32,7 @@ import { SortableList } from "@/components/sortable-list";
 import { AccountStatusBadge, ProviderLabel } from "@/components/status";
 import { LoginDialog } from "@/components/login-dialog";
 import { PageHeader } from "@/components/page-header";
+import { UsageLimitBars } from "@/components/usage-limits";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -484,6 +485,11 @@ function AccountRow({
         <Trash2Icon />
       </ConfirmButton>
       </div>
+      {account.usageLimits && (account.usageLimits.session || account.usageLimits.weekly) && (
+        <div className="basis-full">
+          <UsageLimitBars limits={account.usageLimits} />
+        </div>
+      )}
     </div>
   );
 }

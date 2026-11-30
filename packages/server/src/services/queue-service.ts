@@ -1303,6 +1303,13 @@ export class QueueService {
   }
 
   private onEvent(run: LiveRun, event: StreamEvent, buffer: OutputBuffer): void {
+    if (event.kind === "usage-limits") {
+      // For the account's usage bars only: not part of the conversation.
+      void this.deps.accounts
+        .recordUsageLimits(run.account.id, event.limits)
+        .catch((error) => console.error(`[queue] usage of ${run.account.id}: ${(error as Error).message}`));
+      return;
+    }
     // Tokens of one reply are kept as a single text-delta, so a task's replay (sent when its view
     // opens) is a few hundred events rather than one per token, and the cap keeps far more history.
     const last = buffer.events.at(-1);

@@ -102,7 +102,9 @@ design.md         locked visual design system (Hallmark, Coral theme): read befo
 
 Plain pretty-printed JSON: `settings.json`, `accounts.json`, `repos.json`, `queue.json`,
 `prompts.json` (saved prompt library), `github-issues.json` (per repo: issue numbers already queued + the last
-issue list's ETag), `knowledge/<repo>.json` (the repo's prompts; repos also carry
+issue list's ETag), `usage-limits.json` (per account: the 5-hour session and weekly usage from the
+`rate_limit_event` `unifiedWindows` every Claude run streams, shown as bars on Settings → Subscriptions; no login is
+read for it; written only once a run reports it, never synced), `knowledge/<repo>.json` (the repo's prompts; repos also carry
 a display name and `labels` for filtering, renaming never touches the folder), `activity/NNNN_activity.jsonl` (JSON Lines, only ever appended to, 5 MB rotation;
 older `NNNN_activity.json` files are still read) + `activity/activity-index.json` (summaries + usage cache, so startup
 doesn't parse every file; rebuilt when it doesn't match), `attachments/<id>/`,

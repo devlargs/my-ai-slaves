@@ -171,6 +171,25 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(diff.patch).toContain("out-work_1-claude.txt");
   });
 
+  it("keeps the 5-hour and weekly usage a run reports on its account, out of the live output", async () => {
+    const { queue, stores, accounts, repo } = await setup();
+    expect((await accounts.list()).every((a) => a.usageLimits === null)).toBe(true);
+    const created = await queue.create({ repo: repo.id, message: "USAGE check" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+
+    const view = (await accounts.list()).find((a) => a.id === "work_1-claude");
+    expect(view?.usageLimits?.session?.utilization).toBe(0.06);
+    expect(view?.usageLimits?.weekly?.utilization).toBe(0.41);
+    expect((await stores.usageLimits.read()).accounts["work_1-claude"]).toEqual(view?.usageLimits);
+    expect((await accounts.list()).find((a) => a.id === "personal-claude")?.usageLimits).toBeNull();
+    expect(queue.replay(created.id).events.some((e) => (e.kind as string) === "usage-limits")).toBe(false);
+
+    // Read back after a restart.
+    const again = new AccountService(stores, createAdapters(), nullBroadcaster);
+    await again.loadUsageLimits();
+    expect((await again.list()).find((a) => a.id === "work_1-claude")?.usageLimits).toEqual(view?.usageLimits);
+  });
+
   it("stays on whatever branch you're on, and the diff follows commits the agent makes", async () => {
     const { queue, repo } = await setup();
     sh(repo.path, "checkout", "-q", "-b", "feature/mine");

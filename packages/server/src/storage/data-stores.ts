@@ -18,6 +18,7 @@ import {
   RepoSlug,
   ReposFile,
   SettingsFile,
+  UsageLimitsFile,
 } from "@my-ai-slaves/shared";
 import type { z } from "zod";
 import { type DataPaths, dataPaths } from "../paths";
@@ -39,6 +40,8 @@ export interface DataStores {
   prompts: JsonStore<PromptsFile>;
   /** `.data/github-issues.json`: issues already queued per repo, and the last list's ETag. */
   githubIssues: JsonStore<GithubIssuesFile>;
+  /** `.data/usage-limits.json`: each account's last reported usage windows. Only written once a run reports some. */
+  usageLimits: JsonStore<UsageLimitsFile>;
   activity: ActivityLog;
   /** `.data/cloud.json`: this machine's cloud sync state (machine id, Firebase config, what was synced). */
   cloud: JsonStore<CloudFile>;
@@ -148,6 +151,7 @@ export async function openDataStores(
   });
   const prompts = new JsonStore({ file: paths.prompts, schema: PromptsFile, ...synced });
   const githubIssues = new JsonStore({ file: paths.githubIssues, schema: GithubIssuesFile, ...common });
+  const usageLimits = new JsonStore({ file: paths.usageLimits, schema: UsageLimitsFile, optional: true, ...common });
   // Cloud sync's own files: only written once you use sync, so a data folder that never did stays as it is.
   const cloud = new JsonStore({ file: paths.cloud, schema: CloudFile, optional: true, ...common });
   const cloudSession = new JsonStore({ file: paths.cloudSession, schema: CloudSessionFile, optional: true, ...common });
@@ -169,7 +173,7 @@ export async function openDataStores(
   };
 
   const report: Record<string, LoadOutcome> = {};
-  for (const store of [settings, accounts, repos, queue, prompts, githubIssues, cloud, cloudSession]) {
+  for (const store of [settings, accounts, repos, queue, prompts, githubIssues, usageLimits, cloud, cloudSession]) {
     report[store.file] = await store.load();
   }
 
@@ -274,6 +278,7 @@ export async function openDataStores(
       queue,
       prompts,
       githubIssues,
+      usageLimits,
       activity,
       knowledge,
       cloud,

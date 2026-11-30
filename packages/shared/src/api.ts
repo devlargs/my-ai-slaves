@@ -3,7 +3,7 @@
  * schemas/requests.ts (validated by the server, their types used by the web app).
  * Errors: non-2xx status with body `ApiError`.
  */
-import type { Account, AccountStatus } from "./schemas/accounts";
+import type { Account, AccountStatus, UsageLimits } from "./schemas/accounts";
 import type { ActivityEntry, TokenUsage } from "./schemas/activity";
 import type { ProviderId } from "./schemas/common";
 import type { Task, TaskStatus } from "./schemas/queue";
@@ -57,6 +57,8 @@ export type AccountView = Account & {
   email: string | null;
   /** e.g. "max" (Claude) or "Team: Acme" (Cursor). */
   plan: string | null;
+  /** Claude: the 5-hour session and weekly usage its last run reported (null until one does). */
+  usageLimits?: UsageLimits | null;
 };
 /** GET /api/accounts → AccountView[] (in Settings-page order) */
 /** POST /api/accounts */
