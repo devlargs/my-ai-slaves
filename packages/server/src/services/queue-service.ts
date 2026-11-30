@@ -187,6 +187,10 @@ export class QueueService {
   private ticking = false;
   private tickAgain = false;
   private timer: NodeJS.Timeout | null = null;
+  /** Set by shutdown(): nothing new starts (queued tasks, replies, fallbacks), runs being started don't spawn. */
+  private stopping = false;
+  /** startRun calls in flight, so shutdown can wait for them to settle. */
+  private readonly launches = new Set<Promise<void>>();
   private readonly now: () => Date;
 
   constructor(private readonly deps: QueueDeps) {
@@ -360,7 +364,10 @@ export class QueueService {
 
   /** Stops every run. `resume`: they run again on the next start (the app is restarting for an update). */
   async shutdown(opts: { resume?: boolean } = {}): Promise<void> {
+    // First: a run ending below frees its repo and slot, and must not start the next queued task.
+    this.stopping = true;
     if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     if (opts.resume && this.live.size > 0) {
       const ids = new Set(this.live.keys());
       await this.stores.queue
@@ -369,7 +376,23 @@ export class QueueService {
         })
         .catch(() => {});
     }
-    await Promise.all([...this.live.values()].map((run) => run.handle.cancel().catch(() => {})));
+    // Until nothing is running or starting: a task still starting goes back to pending without spawning
+    // (launch checks `stopping`), and any run that attached meanwhile is stopped too.
+    const cancelled = new Set<LiveRun>();
+    const deadline = Date.now() + 30_000; // a run whose end never settles can't hold up quitting forever
+    while ((this.live.size > 0 || this.launches.size > 0) && Date.now() < deadline) {
+      const runs = [...this.live.values()].filter((run) => !cancelled.has(run));
+      for (const run of runs) {
+        cancelled.add(run);
+        run.cancelRequested = true;
+      }
+      await Promise.all([
+        ...runs.map((run) => run.handle.cancel().catch(() => {})),
+        ...[...this.launches].map((p) => p.catch(() => {})),
+      ]);
+      // finishRun deletes from `live` once the queue is written; give a settled run a moment to do that.
+      if (runs.length === 0 && this.launches.size === 0 && this.live.size > 0) await new Promise((r) => setTimeout(r, 20));
+    }
     await this.stores.activity.close().catch(() => {});
   }
 
@@ -984,6 +1007,7 @@ export class QueueService {
   // ── scheduler ────────────────────────────────────────────────────────────
 
   async tick(): Promise<void> {
+    if (this.stopping) return;
     if (this.ticking) {
       this.tickAgain = true;
       return;
@@ -1090,7 +1114,8 @@ export class QueueService {
         notes.set(task.id, "Waiting for an account being deleted.");
         continue;
       }
-      // Locked while this pass awaited something: stop here (nothing awaits between this and startRun).
+      // Quitting, or locked while this pass awaited something: stop here (nothing awaits between this and startRun).
+      if (this.stopping) break;
       if (this.machineLock()) {
         this.tickAgain = true;
         break;
@@ -1148,9 +1173,12 @@ export class QueueService {
     this.starting.set(task.id, taskRepos);
     this.heldAccounts.set(task.id, usedAccounts);
     this.runsChanged();
+    const launching = this.launch(task, repo, account, isReply);
+    this.launches.add(launching);
     try {
-      await this.launch(task, repo, account, isReply);
+      await launching;
     } finally {
+      this.launches.delete(launching);
       this.starting.delete(task.id);
       if (!this.live.has(task.id)) this.runsChanged(); // never spawned
       // Never spawned: free its accounts (unless a newer run of the task, e.g. a fallback, holds them now).
@@ -1248,6 +1276,16 @@ export class QueueService {
       const still = (await this.stores.queue.read()).tasks.find((t) => t.id === task.id);
       if (still?.status !== "running") {
         void this.tick(); // its repos are free again
+        return;
+      }
+      // The app is quitting: no CLI may start that nothing would watch or stop. It never ran, so it waits in the queue.
+      if (this.stopping) {
+        await this.updateTask(task.id, (t) => {
+          t.status = "pending";
+          t.currentAccount = null;
+          delete t.runningOn;
+        });
+        this.log({ taskId: task.id, repo: repo.id, account: account.id, event: "warning", detail: "Not started: the app was quitting. It runs when the app is back." });
         return;
       }
       const handle = adapter.run(

@@ -961,6 +961,36 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await fresh.shutdown();
   });
 
+  it("quitting with a backlog starts no queued task: no CLI is left running after shutdown", async () => {
+    const { queue, repo, received } = await setup();
+    const running = await queue.create({ repo: repo.id, message: "SLOW first job" });
+    const queued = await queue.create({ repo: repo.id, message: "second job" });
+    await waitFor(async () => queue.replay(running.id).events.length > 0);
+    await queue.shutdown({ resume: true });
+    const after = await queue.list();
+    expect(after.find((t) => t.id === running.id)?.status).toBe("interrupted");
+    expect(after.find((t) => t.id === running.id)?.resumeOnStart).toBe(true);
+    expect(after.find((t) => t.id === queued.id)?.status).toBe("pending");
+    // Nothing slips through late either.
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await received()).map((r) => r.prompt)).toEqual([FULL("SLOW first job")]);
+    expect((await queue.list()).find((t) => t.id === queued.id)?.status).toBe("pending");
+    await queue.tick();
+    expect(await received()).toHaveLength(1);
+  });
+
+  it("a task still starting when the app quits never spawns and waits in the queue", async () => {
+    const { queue, repo, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "just queued" });
+    // create() kicks the scheduler; shut down before its run attaches.
+    await queue.shutdown();
+    await new Promise((r) => setTimeout(r, 300));
+    const task = (await queue.list()).find((t) => t.id === created.id);
+    if ((await received()).length === 0) expect(task?.status).toBe("pending");
+    else expect(["interrupted", "needs-review"]).toContain(task?.status); // it had already spawned: it was stopped
+    expect(task?.status).not.toBe("running");
+  });
+
   it("discards tasks in any state, stopping a running one first", async () => {
     const { queue, repo, stores } = await setup();
     const running = await queue.create({ repo: repo.id, message: "SLOW long job" });

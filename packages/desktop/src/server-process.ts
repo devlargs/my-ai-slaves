@@ -130,7 +130,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         if (m?.type === "notify" && typeof m.title === "string") cb(m.title.slice(0, 200), typeof m.body === "string" ? m.body.slice(0, 500) : "");
       });
     },
-    async stop({ timeoutMs = 8000, resumeRunning = false } = {}) {
+    // Longer than a run's stop (SIGINT → SIGTERM 5 s → SIGKILL 10 s, 15 s fallback in providers/spawn.ts):
+    // killing the server first would leave that CLI running with nothing watching it.
+    async stop({ timeoutMs = 20_000, resumeRunning = false } = {}) {
       if (exited) return;
       if (child.connected) child.send({ type: "shutdown", resumeRunning });
       else child.kill();
