@@ -20,6 +20,7 @@ import { type GitIdentity, gitIdentityEnv } from "../providers/types";
 import { runOn } from "../remote/machine";
 import { childEnv } from "../security/child-env";
 import { avatarId } from "./avatar-proxy";
+import { gitRecords } from "./git-records";
 import { git, gitOk, run } from "./git";
 
 export type TaskCheckout = NonNullable<Task["checkout"]>;
@@ -173,8 +174,8 @@ export class RepoGit {
    */
   async graph(repo: Repo, limit: number): Promise<Omit<RepoGraph, "history">> {
     const head = await this.currentRef(repo).catch(() => null);
-    // Unit separator between fields, record separator between commits: neither appears in git output.
-    const format = `${["%H", "%P", "%an", "%ae", "%aI", "%s", "%D"].join("%x1f")}%x1e`;
+    // Per-call random separators: a commit message can contain any fixed one (gitRecords).
+    const records = gitRecords(["%H", "%P", "%an", "%ae", "%aI", "%s", "%D"]);
     const out = await this.git(repo, [
       "log",
       // Stashes come from `git stash list` (the web app draws each above its commit); their index / untracked commits aren't drawn.
@@ -183,17 +184,16 @@ export class RepoGit {
       "--date-order",
       "--no-color",
       `--max-count=${limit + 1}`,
-      `--format=${format}`,
+      `--format=${records.format}`,
     ]).catch((error: unknown) => {
       // A repo without commits has nothing to draw.
       if (head === null) return "";
       throw error;
     });
     const commits: GraphCommit[] = [];
-    for (const record of out.split("\x1e")) {
-      const fields = record.replace(/^\s+/, "").split("\x1f");
-      if (fields.length < 7 || !fields[0]) continue;
+    for (const fields of records.parse(out)) {
       const [hash, parents, author, email, date, subject, refs] = fields as [string, string, string, string, string, string, string];
+      if (!HASH.test(hash)) continue;
       commits.push({
         hash,
         parents: parents.split(" ").filter(Boolean),
@@ -234,7 +234,8 @@ export class RepoGit {
 
   /** `git stash list`, newest first. Read-only. */
   async stashes(repo: Repo): Promise<StashEntry[]> {
-    return parseStashList(await this.git(repo, ["stash", "list", "--no-color", `--format=${STASH_FORMAT}`]));
+    const query = stashListQuery();
+    return query.parse(await this.git(repo, query.args));
   }
 
   /** Staged and unstaged (incl. untracked) files, from `git status`. Read-only. */
@@ -317,9 +318,9 @@ export class RepoGit {
    */
   async commit(repo: Repo, hash: string): Promise<CommitDetail> {
     if (!HASH.test(hash)) throw new Error(`Not a commit hash: ${hash}`);
-    const format = ["%H", "%P", "%an", "%ae", "%aI", "%s", "%D", "%cn", "%cI", "%b"].join("%x1f");
-    const info = await this.git(repo, ["show", "-s", "--no-color", `--format=${format}`, hash, "--"]);
-    const [full, parents, author, email, date, subject, refs, committer, committerDate, body] = info.split("\x1f");
+    const records = gitRecords(["%H", "%P", "%an", "%ae", "%aI", "%s", "%D", "%cn", "%cI", "%b"]);
+    const info = await this.git(repo, ["show", "-s", "--no-color", `--format=${records.format}`, hash, "--"]);
+    const [full, parents, author, email, date, subject, refs, committer, committerDate, body] = records.parse(info)[0] ?? [];
     if (!full) throw new Error(`Commit not found: ${hash}`);
     const parentList = (parents ?? "").split(" ").filter(Boolean);
     const first = parentList[0];
@@ -367,7 +368,8 @@ export class RepoGit {
    */
   async rebasePlan(repo: Repo, onto: string): Promise<RebasePlan> {
     if (!onto || onto.startsWith("-") || /[\s\0]/.test(onto)) throw new Error(`Not a branch or commit: ${onto}`);
-    return { onto, commits: parseRebasePlan(await this.git(repo, rebasePlanArgs(await this.branchRef(repo, onto)))) };
+    const query = rebasePlanQuery(await this.branchRef(repo, onto));
+    return { onto, commits: query.parse(await this.git(repo, query.args)) };
   }
 
   /** A branch's full ref (`refs/heads/x`, else `refs/remotes/x`), so a same-named tag isn't used; else `name` as is. */
@@ -452,39 +454,42 @@ export function capPatch(patch: string, max: number, cut: boolean): Patch {
   return { patch: kept + entry, truncated: true };
 }
 
-/** `git stash list --format`: one record per stash, fields split by unit separators. */
-export const STASH_FORMAT = `${["%gd", "%H", "%P", "%gs", "%aI", "%an", "%ae"].join("%x1f")}%x1e`;
-export function parseStashList(out: string): StashEntry[] {
-  const list: StashEntry[] = [];
-  for (const record of out.split("\x1e")) {
-    const [selector, hash, parents, message, date, author, email] = record.replace(/^\s+/, "").split("\x1f");
-    const index = /^stash@\{(\d+)\}$/.exec(selector ?? "");
-    if (!index || !hash) continue;
-    list.push({
-      index: Number(index[1]),
-      hash,
-      base: (parents ?? "").split(" ")[0] ?? "",
-      message: message ?? "",
-      date: date ?? "",
-      author: author ?? "",
-      email: email ?? "",
-      avatar: avatarId(email ?? ""),
-    });
-  }
-  return list;
+/** `git stash list` and its parser: one record per stash. */
+export function stashListQuery(): { args: string[]; parse(out: string): StashEntry[] } {
+  const records = gitRecords(["%gd", "%H", "%P", "%gs", "%aI", "%an", "%ae"]);
+  return {
+    args: ["stash", "list", "--no-color", `--format=${records.format}`],
+    parse(out) {
+      const list: StashEntry[] = [];
+      for (const [selector, hash, parents, message, date, author, email] of records.parse(out)) {
+        const index = /^stash@\{(\d+)\}$/.exec(selector ?? "");
+        if (!index || !hash) continue;
+        list.push({
+          index: Number(index[1]),
+          hash,
+          base: (parents ?? "").split(" ")[0] ?? "",
+          message: message ?? "",
+          date: date ?? "",
+          author: author ?? "",
+          email: email ?? "",
+          avatar: avatarId(email ?? ""),
+        });
+      }
+      return list;
+    },
+  };
 }
 
-/** `git log` of the commits `git rebase -i <onto>` lists for the checked-out branch, oldest first. */
-export const rebasePlanArgs = (onto: string) => [
-  "log", "--no-color", "--reverse", "--right-only", "--topo-order", "--cherry-pick", "--no-merges",
-  "--format=%H%x1f%s%x1e", `${onto}...HEAD`, "--",
-];
-export function parseRebasePlan(out: string): RebasePlan["commits"] {
-  return out
-    .split("\x1e")
-    .map((r) => r.replace(/^\s+/, "").split("\x1f"))
-    .filter((f) => f.length >= 2 && f[0])
-    .map(([hash, subject]) => ({ hash: hash!, subject: subject ?? "" }));
+/** `git log` of the commits `git rebase -i <onto>` lists for the checked-out branch (oldest first), and its parser. */
+export function rebasePlanQuery(onto: string): { args: string[]; parse(out: string): RebasePlan["commits"] } {
+  const records = gitRecords(["%H", "%s"]);
+  return {
+    args: [
+      "log", "--no-color", "--reverse", "--right-only", "--topo-order", "--cherry-pick", "--no-merges",
+      `--format=${records.format}`, `${onto}...HEAD`, "--",
+    ],
+    parse: (out) => records.parse(out).filter(([hash]) => hash).map(([hash, subject]) => ({ hash: hash!, subject: subject ?? "" })),
+  };
 }
 
 /** `git diff --name-status -z` output → files. `diff-tree` (root commits) prints the commit hash first. */

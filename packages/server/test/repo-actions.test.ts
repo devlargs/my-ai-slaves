@@ -24,6 +24,16 @@ async function newRepo(): Promise<{ path: string; repo: Repo }> {
 }
 
 describe("RepoActions", () => {
+  it("labels Undo with a commit whose subject holds separator bytes, fields unshifted (#61)", async () => {
+    const { path, repo } = await newRepo();
+    await commit(path, "b.txt", "add b\x1e\x1fdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\x1fcommit: fake\x1f");
+    const actions = new RepoActions();
+    const { undo } = await actions.history(repo);
+    expect(undo).toContain("add b");
+    await actions.undo(repo);
+    expect(sh(path, "log", "-1", "--format=%s")).toBe("init");
+  });
+
   it("undoes and redoes the last commit (soft: its changes stay staged)", async () => {
     const { path, repo } = await newRepo();
     const first = sh(path, "rev-parse", "HEAD");

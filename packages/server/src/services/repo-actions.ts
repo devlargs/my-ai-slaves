@@ -5,7 +5,8 @@ import { type GitIdentity, gitIdentityEnv } from "../providers/types";
 import { runOn } from "../remote/machine";
 import { badRequest, conflict } from "./common";
 import { CommandError } from "./git";
-import { parseRebasePlan, parseStashList, rebasePlanArgs, STASH_FORMAT } from "./repo-git";
+import { gitRecords } from "./git-records";
+import { rebasePlanQuery, stashListQuery } from "./repo-git";
 
 /**
  * The graph toolbar (Undo, Redo, Pull, Push, Branch), the WIP panel (stage, unstage, commit), the right-click
@@ -141,12 +142,13 @@ export class RepoActions {
   }
 
   private async reflog(repo: Repo, n: number): Promise<ReflogEntry[]> {
-    const out = await this.git(repo, ["log", "-g", "--date=raw", `-n${n}`, "--format=%H%x1f%gs%x1f%gd%x1e", "HEAD", "--"]).catch(() => "");
-    return out
-      .split("\x1e")
-      .map((r) => r.replace(/^\s+/, "").split("\x1f"))
-      .filter((f) => f.length >= 3 && f[0])
-      .map(([hash, subject, selector]) => ({ hash: hash!, subject: subject!, id: `${selector}|${hash}|${subject}` }));
+    // Selector before the free-text reflog message; per-call separators, so the message can't shift fields (gitRecords).
+    const records = gitRecords(["%H", "%gd", "%gs"]);
+    const out = await this.git(repo, ["log", "-g", "--date=raw", `-n${n}`, `--format=${records.format}`, "HEAD", "--"]).catch(() => "");
+    return records
+      .parse(out)
+      .filter((f) => f[0])
+      .map(([hash, selector, subject]) => ({ hash: hash!, subject: subject!, id: `${selector}|${hash}|${subject}` }));
   }
 
   private async marker(repo: Repo): Promise<string> {
@@ -386,7 +388,8 @@ export class RepoActions {
 
   /** `stash@{n}`, once it's checked that it still is the stash that was clicked. */
   private async stashRef(repo: Repo, index: number, hash: string): Promise<string> {
-    const list = parseStashList(await this.git(repo, ["stash", "list", "--no-color", `--format=${STASH_FORMAT}`]));
+    const stashQuery = stashListQuery();
+    const list = stashQuery.parse(await this.git(repo, stashQuery.args));
     if (list.find((s) => s.index === index)?.hash !== hash) throw conflict("The stash list changed. Refresh and try again.");
     return `stash@{${index}}`;
   }
@@ -554,7 +557,8 @@ export class RepoActions {
           const rebaseEnv: Record<string, string> = { ...env, GIT_EDITOR: "true" };
           const args = ["-c", "rebase.missingCommitsCheck=error", "rebase", "--no-autosquash"];
           if (action.op === "interactive-rebase") {
-            const plan = parseRebasePlan(await this.git(repo, rebasePlanArgs(full)));
+            const planQuery = rebasePlanQuery(full);
+            const plan = planQuery.parse(await this.git(repo, planQuery.args));
             Object.assign(rebaseEnv, rebaseTodoEnv(action.steps, plan.map((c) => c.hash)));
             args.push("-i");
           }

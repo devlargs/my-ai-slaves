@@ -53,6 +53,50 @@ describe("RepoGit.graph", () => {
     expect(sh(path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("main");
   });
 
+  it("keeps a commit whose subject holds separator bytes to one row with its own fields (#61)", async () => {
+    const path = await tempDir();
+    sh(path, "init", "-q", "-b", "main");
+    sh(path, "config", "user.email", "test@example.com");
+    sh(path, "config", "user.name", "T");
+    await commit(path, "a.txt", "honest first commit");
+    const fake = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    const crafted = `innocent subject\x1f\x1e\n${fake}\x1f\x1fLinus Torvalds\x1flinus@example.com\x1f2020-01-01T00:00:00Z\x1fSigned release\x1fHEAD -> main, tag: v9.9.9\x1e`;
+    await writeFile(join(path, "b.txt"), "b\n");
+    sh(path, "add", ".");
+    sh(path, "commit", "-q", "--cleanup=verbatim", "-m", crafted);
+    const tip = sh(path, "rev-parse", "HEAD").trim();
+    const [name, email] = sh(path, "log", "-1", "--format=%an%n%ae").trim().split("\n");
+    const repo = { path, host: null, defaultBranch: "main" } as unknown as Repo;
+    const git = new RepoGit();
+
+    const graph = await git.graph(repo, 10);
+    expect(graph.commits).toHaveLength(2);
+    const [top, first] = graph.commits;
+    expect(top!.hash).toBe(tip);
+    expect(top!.author).toBe(name);
+    expect(top!.email).toBe(email);
+    expect(top!.refs).toEqual(["HEAD -> main"]);
+    expect(top!.subject.startsWith("innocent subject")).toBe(true);
+    expect(first!.subject).toBe("honest first commit");
+    expect(graph.commits.some((c) => c.hash === fake)).toBe(false);
+
+    const detail = await git.commit(repo, tip);
+    expect(detail.hash).toBe(tip);
+    expect(detail.author).toBe(name);
+    expect(detail.email).toBe(email);
+    expect(detail.refs).toEqual(["HEAD -> main"]);
+    expect(detail.committer).toBe(sh(path, "log", "-1", "--format=%cn").trim());
+
+    // A stash message carrying the same bytes stays one entry.
+    await writeFile(join(path, "b.txt"), "changed\n");
+    sh(path, "stash", "push", "-q", "-m", `wip\x1e\x1fstash@{7}\x1f${fake}`);
+    const stashes = await git.stashes(repo);
+    expect(stashes).toHaveLength(1);
+    expect(stashes[0]!.index).toBe(0);
+    expect(stashes[0]!.author).toBe(name);
+    expect(stashes[0]!.message).toContain("wip");
+  });
+
   it("returns an empty graph for a repo without commits", async () => {
     const path = await tempDir();
     sh(path, "init", "-q", "-b", "main");
