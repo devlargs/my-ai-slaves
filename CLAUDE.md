@@ -185,6 +185,11 @@ desktop app also uses 3005 and refuses to start if it's taken).
   `RunInput.plan` (Claude `--permission-mode plan`, Cursor `--mode plan`), Auto = the provider's Settings permission mode.
   The reply box has the same Mode picker (starts on Auto for a Plan task, else the task's mode); the picked mode
   becomes the task's `mode` from that reply on, so an approved plan is carried out in Auto.
+- **No repository (Ask only):** the composer's repo picker has "No repository" (`NO_REPO` = `"_none"` as the task's
+  `repo`, never a valid repo slug). Such a task needs a picked subscription (`accountOverride`, local accounts only:
+  there is no chain), is always `mode: "ask"` (replies too), runs in an empty scratch folder (`noRepo()` in
+  queue-service.ts: `<tmp>/my-ai-slaves-ask`, `SLAVES_ASK_DIR` overrides it), gets no repo prompts, no other repos and
+  no git (no checkout recorded, no diff). Its prompt is the global base prompt → bound saved prompts → message.
 - **Repo skills and commands** (`services/repo-skills.ts`, `GET /api/repos/:id/skills`, web
   `components/skill-picker.tsx`, `pages/queue/message-input.tsx`): typing `/` in the composer's or reply box's message
   (or its Skills button, which types it) opens a menu of the main repo's own

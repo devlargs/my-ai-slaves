@@ -7,9 +7,11 @@ import {
   type HistoryItem,
   type HistoryPage,
   matchesSearch,
+  NO_REPO,
+  NO_REPO_NAME,
   QueuedTaskStatus,
   type RawLine,
-  type Repo,
+  Repo,
   type SettingsFile,
   skillRefs,
   type StreamEvent,
@@ -19,6 +21,9 @@ import {
   type TaskSource,
   type TaskView,
 } from "@my-ai-slaves/shared";
+import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AdapterRegistry } from "../providers";
 import { preview } from "../providers/spawn";
 import type { RunHandle, RunResult } from "../providers/types";
@@ -43,6 +48,15 @@ const RAW_BUFFER_MAX_CHARS = 4_000_000;
 const MAX_TIMER_MS = 60 * 60 * 1000;
 /** Usage-limit / logged-out runs allowed per account in a task's chain before the task stops re-queueing. */
 const MAX_FALLBACKS_PER_ACCOUNT = 2;
+
+/**
+ * The stand-in repo of a task with no repository (Ask only): an empty scratch folder on this computer,
+ * no account chain (the task's picked subscription runs it), no repo prompts, nothing to diff.
+ * `SLAVES_ASK_DIR` overrides the folder (the tests point it at a temp one).
+ */
+export function noRepo(): Repo {
+  return { ...Repo.parse({ id: "none", name: NO_REPO_NAME, path: process.env.SLAVES_ASK_DIR || join(tmpdir(), "my-ai-slaves-ask"), defaultBranch: "main" }), id: NO_REPO };
+}
 
 interface LiveRun {
   taskId: string;
@@ -536,10 +550,13 @@ export class QueueService {
   async create(req: CreateTaskRequest, internal: { source?: TaskSource } = {}): Promise<TaskView> {
     const message = req.message ?? "";
     if (!message.trim() && !req.attachmentIds?.length) throw badRequest("The task message is empty. Type a message or attach a file.");
-    const repo = await this.deps.repos.get(req.repo);
+    const bare = req.repo === NO_REPO;
+    const repo = bare ? noRepo() : await this.deps.repos.get(req.repo);
     const override = req.accountOverride || null;
     const draft = req.draft === true;
     if (override && (await this.deps.accounts.get(override)).hidden) throw notFound(`No account "${override}".`);
+    // No repository: there is no chain to fall back on, so the subscription is picked with the task.
+    if (bare && !draft && !override) throw badRequest("Pick the subscription to ask with: a task with no repository has no account chain.");
     if (req.replacesDraft !== undefined && (await this.getTask(req.replacesDraft)).status !== "draft") {
       throw conflict(`Task "${req.replacesDraft}" is not a draft.`);
     }
@@ -550,10 +567,10 @@ export class QueueService {
     const attachments = await this.deps.attachments.resolve(req.attachmentIds);
     const promptIds = await this.deps.prompts.validate(req.promptIds);
     // Not given (API, scripts) = the repo's default prompts, as the composer pre-ticks them.
-    const repoPrompts = await this.deps.repos.prompts(repo.id);
-    const repoPromptIds = req.repoPromptIds === undefined ? await repoPrompts.defaultIds() : await repoPrompts.validate(req.repoPromptIds);
+    const repoPrompts = bare ? null : await this.deps.repos.prompts(repo.id);
+    const repoPromptIds = !repoPrompts ? [] : req.repoPromptIds === undefined ? await repoPrompts.defaultIds() : await repoPrompts.validate(req.repoPromptIds);
     const extraRepos: Task["extraRepos"] = [];
-    for (const extra of await this.deps.repos.extras(repo, req.extraRepos)) {
+    for (const extra of bare ? [] : await this.deps.repos.extras(repo, req.extraRepos)) {
       const list = await this.deps.repos.prompts(extra.id);
       const ticked = req.extraRepoPromptIds?.[extra.id];
       extraRepos.push({ repo: extra.id, promptIds: ticked === undefined ? await list.defaultIds() : await list.validate(ticked) });
@@ -590,7 +607,8 @@ export class QueueService {
         accountOverride: override,
         model: req.model ?? null,
         effort: req.effort ?? null,
-        mode: req.mode ?? "auto",
+        // No repository = Ask only (read-only), whatever was picked.
+        mode: bare ? "ask" : (req.mode ?? "auto"),
         ...(skills.length ? { skills } : {}),
         currentAccount: null,
         checkout: null,
@@ -720,8 +738,8 @@ export class QueueService {
     const task = await this.updateTask(id, (t) => {
       if (!canReply(t)) throw refused();
       // A mode picked with the reply becomes the task's mode, so a planned task can go on in Auto.
-      if (mode) t.mode = mode;
-      t.replies.push({ at: this.stamp(), message, attachments, promptIds, ...(mode ? { mode } : {}), ...(skills.length ? { skills } : {}) });
+      if (mode) t.mode = t.repo === NO_REPO ? "ask" : mode;
+      t.replies.push({ at: this.stamp(), message, attachments, promptIds, ...(mode ? { mode: t.mode } : {}), ...(skills.length ? { skills } : {}) });
       t.pendingReply = message;
       t.status = "pending";
     });
@@ -746,12 +764,12 @@ export class QueueService {
   ): Promise<void> {
     const { task, entries, repo, session, override } = await this.rebuildFromHistory(id);
     const withSkills = skills.length ? { skills } : {};
-    if (mode) task.mode = mode;
+    if (mode) task.mode = task.repo === NO_REPO ? "ask" : mode;
     const stamp = task.updatedAt;
     if (session) {
       // Resumes the session with only the reply, like a reply in the queue.
       task.session = session;
-      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode } : {}), ...withSkills }];
+      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode: task.mode } : {}), ...withSkills }];
       task.pendingReply = message;
     } else {
       // Nothing to resume: a first run of the reply, with its own files and saved prompts.
@@ -826,7 +844,7 @@ export class QueueService {
     const summary = this.stores.activity.taskSummaries().find((s) => s.taskId === id);
     if (entries.length === 0 || !summary?.terminal) throw notFound(`Task "${id}" is not in the queue or History.`);
     const queuedData = entries.find((e) => e.event === "queued" && e.data?.title !== undefined)?.data ?? {};
-    const repo = await this.deps.repos.get(String(summary.terminal.repo));
+    const repo = summary.terminal.repo === NO_REPO ? noRepo() : await this.deps.repos.get(String(summary.terminal.repo));
     if (hiddenRepoOf({ repo: repo.id, extraRepos: [] }, await readHidden(this.stores))) throw notFound(`No repo "${repo.id}".`);
     const session = [...entries].reverse().map((e) => TaskSession.safeParse(e.data?.session)).find((r) => r.success)?.data ?? null;
     const started = entries.find((e) => e.event === "started" && typeof e.data?.commit === "string" && typeof e.data?.ref === "string");
@@ -856,7 +874,7 @@ export class QueueService {
       accountOverride: override,
       model: field(Task.shape.model, queuedData.model, null),
       effort: field(Task.shape.effort, queuedData.effort, null),
-      mode: field(Task.shape.mode, queuedData.mode, "auto"),
+      mode: repo.id === NO_REPO ? "ask" : field(Task.shape.mode, queuedData.mode, "auto"),
       ...(Array.isArray(queuedData.skills) && queuedData.skills.length ? { skills: field(Task.shape.skills, queuedData.skills, undefined) } : {}),
       checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
     };
@@ -868,6 +886,7 @@ export class QueueService {
   /** What changed in the checkout since the task started. Read-only. */
   async diff(id: string): Promise<DiffResponse> {
     const task = (await this.stores.queue.read()).tasks.find((t) => t.id === id) ?? (await this.endedTaskCheckout(id));
+    if (task.repo === NO_REPO) throw conflict("This task has no repository, so there is nothing to diff.");
     const repo = await this.deps.repos.get(task.repo);
     if (task.checkout) {
       const changes = await this.deps.git.changesSince(repo, task.checkout);
@@ -1022,6 +1041,7 @@ export class QueueService {
     let all = await this.history();
     if (search.trim()) {
       const names = new Map((await this.deps.repos.list()).map((r) => [r.id, r.name]));
+      names.set(NO_REPO, NO_REPO_NAME);
       all = all.filter((h) =>
         matchesSearch(search, [h.title, h.message, h.repo, names.get(h.repo), h.lastAccount, h.branch, h.taskId, h.outcome]),
       );
@@ -1096,7 +1116,7 @@ export class QueueService {
         notes.set(task.id, missingExtra);
         continue;
       }
-      const repo = repos.find((r) => r.id === task.repo);
+      const repo = task.repo === NO_REPO ? noRepo() : repos.find((r) => r.id === task.repo);
       if (!repo) {
         notes.set(task.id, `Repo "${task.repo}" is no longer registered.`);
         continue;
@@ -1278,7 +1298,8 @@ export class QueueService {
       const buffer: OutputBuffer = isReply ? (this.buffers.get(task.id) ?? newBuffer()) : newBuffer();
       this.buffers.set(task.id, buffer);
       // Where the checkout is (read only, never switched): the diff shows what changed since the first run.
-      const where = await this.deps.git.where(repo).catch(() => null);
+      const bare = repo.id === NO_REPO;
+      const where = bare ? null : await this.deps.git.where(repo).catch(() => null);
       if (!task.checkout && where) {
         await this.updateTask(task.id, (t) => {
           t.checkout = where;
@@ -1288,10 +1309,11 @@ export class QueueService {
       // The prompts' current text, read now (like the base prompts). A reply's session already has the
       // repo prompts: they're still read for their attached files, which stay readable.
       const boundIds = isReply ? (task.replies.at(-1)?.promptIds ?? []) : task.promptIds;
-      const repoPromptList = await this.deps.repos.prompts(repo.id);
-      const repoPrompts: ResolvedRepoPrompts[] = [
-        { repo: repo.id, ...(await repoPromptList.resolve(task.repoPromptIds ?? (await repoPromptList.defaultIds()))) },
-      ];
+      const repoPrompts: ResolvedRepoPrompts[] = [];
+      if (!bare) {
+        const repoPromptList = await this.deps.repos.prompts(repo.id);
+        repoPrompts.push({ repo: repo.id, ...(await repoPromptList.resolve(task.repoPromptIds ?? (await repoPromptList.defaultIds()))) });
+      }
       for (const x of extras) {
         repoPrompts.push({ repo: x.repo.id, ...(await (await this.deps.repos.prompts(x.repo.id)).resolve(x.promptIds)) });
       }
@@ -1363,6 +1385,8 @@ export class QueueService {
         this.log({ taskId: task.id, repo: repo.id, account: account.id, event: "warning", detail: "Not started: the app was quitting. It runs when the app is back." });
         return;
       }
+      // The scratch folder a task with no repository runs in (Windows won't start a process in a missing one).
+      if (bare) await mkdir(repo.path, { recursive: true });
       const handle = adapter.run(
         {
           ...accountContext,
@@ -1373,8 +1397,8 @@ export class QueueService {
           gitIdentity: identityOf(repo, settings),
           model: task.model,
           effort: task.effort,
-          readOnly: task.mode === "ask",
-          plan: task.mode === "plan",
+          readOnly: bare || task.mode === "ask",
+          plan: !bare && task.mode === "plan",
         },
         settings,
       );

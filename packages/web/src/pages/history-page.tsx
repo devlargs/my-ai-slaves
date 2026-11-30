@@ -1,4 +1,4 @@
-import { type HistoryItem, type HistoryPage as HistoryPageData, TASK_MODES, type TaskMode } from "@my-ai-slaves/shared";
+import { type HistoryItem, type HistoryPage as HistoryPageData, NO_REPO, TASK_MODES, type TaskMode } from "@my-ai-slaves/shared";
 import { ActivityIcon, FileDiffIcon, GitBranchIcon, HistoryIcon, RefreshCwIcon, Undo2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DiffPanel } from "@/components/diff-panel";
@@ -194,7 +194,7 @@ function HistoryDetail({ item }: { item: HistoryItem }) {
             <TabsTrigger value="live">
               <ActivityIcon /> Live
             </TabsTrigger>
-            <TabsTrigger value="diff">
+            <TabsTrigger value="diff" disabled={item.repo === NO_REPO} title={item.repo === NO_REPO ? "No repository, so nothing to diff" : undefined}>
               <FileDiffIcon /> Diff
             </TabsTrigger>
             <TabsTrigger value="history">

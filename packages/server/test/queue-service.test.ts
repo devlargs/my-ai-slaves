@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ActivityEntry, type Attachment, CreateTaskRequest } from "@my-ai-slaves/shared";
+import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO } from "@my-ai-slaves/shared";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { RepoGit } from "../src/services/repo-git";
@@ -550,6 +550,43 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
       await cursor.queue.markFinished(t.id);
     }
     expect(CreateTaskRequest.safeParse({ repo: "r", message: "x", mode: "yolo" }).success).toBe(false);
+  });
+
+  it("asks without a repository: on the picked subscription, read-only, in an empty folder, nothing but the base prompt and message", async () => {
+    const { dir, queue, stores, received } = await setup(["work_1-claude"]);
+    const askDir = join(dir, "ask");
+    process.env.SLAVES_ASK_DIR = askDir;
+    try {
+      // There's no chain to fall back on: the subscription must be picked.
+      await expect(queue.create({ repo: NO_REPO, message: "what is a monad?" })).rejects.toThrow(/Pick the subscription/);
+      // Whatever mode is asked for, it's Ask; other repos and repo prompts are dropped.
+      const t = await queue.create({ repo: NO_REPO, message: "what is a monad?", accountOverride: "personal-claude", mode: "auto", repoPromptIds: ["x"], extraRepos: ["nope"] });
+      expect(t).toMatchObject({ repo: NO_REPO, mode: "ask", extraRepos: [], repoPromptIds: [] });
+      const done = await waitFor(taskWith(queue, t.id, "needs-review"));
+      expect(done.currentAccount).toBe("personal-claude");
+      expect(done.checkout).toBeNull();
+      const call = (await received()).at(-1)!;
+      expect(call.label).toBe("personal-claude");
+      expect(realpathSync(call.cwd)).toBe(realpathSync(askDir));
+      expect(call.prompt).toBe("GLOBAL RULES\n\nwhat is a monad?");
+      expect(call.args[call.args.indexOf("--permission-mode") + 1]).toBe("plan");
+      expect(call.args).toContain("Edit");
+      const started = (await stores.activity.forTask(t.id)).find((e) => e.event === "started");
+      expect(started?.data?.prompt).toBe("GLOBAL RULES\n\nwhat is a monad?");
+      await expect(queue.diff(t.id)).rejects.toThrow(/no repository/);
+
+      // A reply stays Ask, even when another mode is picked.
+      await queue.reply(t.id, "and a functor?", [], [], "auto");
+      const replied = await waitFor(async () => {
+        const x = (await queue.list()).find((q) => q.id === t.id);
+        return x?.status === "needs-review" && x.replies.length === 1 && x;
+      });
+      expect(replied.mode).toBe("ask");
+      const replyArgs = (await received()).at(-1)!.args;
+      expect(replyArgs[replyArgs.indexOf("--permission-mode") + 1]).toBe("plan");
+    } finally {
+      delete process.env.SLAVES_ASK_DIR;
+    }
   });
 
   it("refuses a model that could be read as a flag", () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { LabelColor, LabelColors } from "@my-ai-slaves/shared";
+import { type LabelColor, type LabelColors, NO_REPO, NO_REPO_NAME } from "@my-ai-slaves/shared";
 import { api } from "./api";
 import { onCloudPulled, ws } from "./store";
 
@@ -145,7 +145,7 @@ export function useRepoName(): (id: string) => string {
   useEffect(() => {
     if (!repoNamesLoading) void refreshRepoNames();
   }, []);
-  return (id) => names[id] ?? id;
+  return (id) => names[id] ?? (id === NO_REPO ? NO_REPO_NAME : id);
 }
 
 // ── Repo label colours (one per label, shared by every repo; keyed by lowercased label) ──

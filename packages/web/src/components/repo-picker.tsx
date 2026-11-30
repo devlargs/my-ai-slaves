@@ -1,5 +1,5 @@
-import type { RepoView } from "@my-ai-slaves/shared";
-import { CheckIcon, ChevronDownIcon, TagIcon } from "lucide-react";
+import { NO_REPO, NO_REPO_NAME, type RepoView } from "@my-ai-slaves/shared";
+import { CheckIcon, ChevronDownIcon, MessageCircleQuestionIcon, TagIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { LabelColorsButton, labelColorAttr } from "@/components/label-badge";
 import { Button } from "@/components/ui/button";
@@ -52,6 +52,8 @@ export function RepoPicker({
   const main = repos.find((r) => r.id === value.main);
   const extras = value.extras.map((id) => repos.find((r) => r.id === id)).filter((r): r is RepoView => Boolean(r));
   const selected = new Set([value.main, ...value.extras]);
+  // No repository: an Ask-only question on a picked subscription.
+  const bare = value.main === NO_REPO;
 
   // Filter the list by label (remembered across visits). Ticked repos always stay visible so they can be unticked.
   const [filter, setFilter] = useState<string | null>(() => storageGet(FILTER_KEY) || null);
@@ -71,7 +73,7 @@ export function RepoPicker({
     setFilter(next);
     storageSet(FILTER_KEY, next ?? "");
     if (next === activeFilter) return;
-    if (main || value.extras.length > 0) onChange({ main: undefined, extras: [] });
+    if (main || bare || value.extras.length > 0) onChange({ main: undefined, extras: [] });
   };
 
   const toggle = (repo: RepoView) => {
@@ -103,7 +105,7 @@ export function RepoPicker({
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate">
-              {main ? `${main.name}${main.host ? ` · ${main.host}` : ""}` : "Repository"}
+              {main ? `${main.name}${main.host ? ` · ${main.host}` : ""}` : bare ? NO_REPO_NAME : "Repository"}
             </span>
             {extras.length > 0 && (
               <span
@@ -145,6 +147,34 @@ export function RepoPicker({
           </div>
         )}
         <ul className="scroll-quiet max-h-72 overflow-auto p-1" role="listbox" aria-multiselectable aria-label="Repositories">
+          <li>
+            <button
+              type="button"
+              role="option"
+              aria-selected={bare}
+              onClick={() => {
+                onChange({ main: NO_REPO, extras: [] });
+                setOpen(false);
+              }}
+              title="Ask a question that needs no repository: it runs read-only in an empty folder, on the subscription you pick"
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md py-1.5 pr-2 pl-2 text-left transition-colors hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-(--color-focus)"
+            >
+              <span
+                className={cn(
+                  "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                  bare ? "border-ink bg-ink text-paper" : "border-rule-strong bg-surface",
+                )}
+                aria-hidden
+              >
+                {bare ? <CheckIcon className="size-3" /> : <MessageCircleQuestionIcon className="size-3 text-muted-foreground" />}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
+                {NO_REPO_NAME}
+                <span className="text-[11px] text-muted-foreground"> · Ask only</span>
+              </span>
+            </button>
+          </li>
+          {shown.length > 0 && <li aria-hidden className="mx-2 my-1 border-t border-rule" />}
           {shown.map((repo) => {
             const on = selected.has(repo.id);
             const isMain = repo.id === main?.id;
@@ -216,13 +246,13 @@ export function RepoPicker({
         </ul>
         <div className="flex items-center justify-between border-t border-rule py-1.5 pr-1.5 pl-3">
           <span className="num text-[11px] text-muted-foreground">
-            {main ? `${1 + extras.length} selected` : "None selected"}
+            {main ? `${1 + extras.length} selected` : bare ? NO_REPO_NAME : "None selected"}
           </span>
           <Button
             variant="ghost"
             size="sm"
             className="h-6 px-2 text-[11px]"
-            disabled={!main}
+            disabled={!main && !bare}
             onClick={() => onChange({ main: undefined, extras: [] })}
           >
             Clear

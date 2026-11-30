@@ -14,8 +14,10 @@ import {
   GitPullRequest,
   GitRefAction,
   LoginCodeRequest,
+  NO_REPO,
   PREVIEWABLE_IMAGE_TYPES,
   PromptPreviewRequest,
+  type RepoPrompt,
   RegisterRepoRequest,
   ReorderRequest,
   ReplyRequest,
@@ -44,7 +46,7 @@ import type { PromptLibrary } from "../services/prompt-library";
 import type { QueueService } from "../services/queue-service";
 import type { RepoActions } from "../services/repo-actions";
 import type { RepoGit } from "../services/repo-git";
-import { identityOf } from "../services/queue-service";
+import { identityOf, noRepo } from "../services/queue-service";
 import type { RepoService } from "../services/repo-service";
 import { listRepoSkills } from "../services/repo-skills";
 import { readSshHosts, setSshAlias } from "../services/ssh-hosts";
@@ -120,6 +122,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const route = req.routeOptions.url ?? "";
     const id = (req.params as { id?: string } | undefined)?.id;
     if (!id) return;
+    // A task with no repository still gets your personal skills in the composer's `/` menu.
+    if (id === NO_REPO && route === "/api/repos/:id/skills") return;
     if (route === "/api/repos/:id" || route.startsWith("/api/repos/:id/")) await repos.getShown(id);
     else if (route.startsWith("/api/tasks/:id/") && !(await queue.isShown(id))) throw notFound(`Task "${id}" is not in the queue or History.`);
   });
@@ -308,7 +312,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   // The repo's own Claude Code skills / custom commands (.claude/skills, .claude/commands), read-only.
   app.get("/api/repos/:id/skills", async (req) => {
-    return listRepoSkills(await repos.get(params(req).id));
+    const id = params(req).id;
+    return listRepoSkills(id === NO_REPO ? noRepo() : await repos.get(id));
   });
   app.get("/api/repos/:id/scripts", async (req) => scripts.list(await repos.get(params(req).id)));
   app.post("/api/repos/:id/scripts/run", async (req) => {
@@ -387,14 +392,19 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/prompt/preview", async (req) => {
     const body = parseBody(PromptPreviewRequest, req.body);
     if (!body.message.trim() && !body.attachmentIds?.length) return { prompt: "", layers: [] };
-    const extras = await repos.extras(await repos.getShown(body.repo), body.extraRepos);
+    // No repository: the global base prompt, the bound prompts and the message, nothing else.
+    const bare = body.repo === NO_REPO;
+    const extras = bare ? [] : await repos.extras(await repos.getShown(body.repo), body.extraRepos);
     const files = await attachments.resolve(body.attachmentIds);
     const bound = await prompts.resolve(await prompts.validate(body.promptIds));
-    const repoPrompts = await repos.prompts(body.repo);
-    const repoBound = await repoPrompts.resolve(
-      body.repoPromptIds === undefined ? await repoPrompts.defaultIds() : await repoPrompts.validate(body.repoPromptIds),
-    );
-    const repoTicked = [...repoBound.prompts];
+    const repoTicked: RepoPrompt[] = [];
+    if (!bare) {
+      const repoPrompts = await repos.prompts(body.repo);
+      const repoBound = await repoPrompts.resolve(
+        body.repoPromptIds === undefined ? await repoPrompts.defaultIds() : await repoPrompts.validate(body.repoPromptIds),
+      );
+      repoTicked.push(...repoBound.prompts);
+    }
     for (const extra of extras) {
       const list = await repos.prompts(extra.id);
       const ticked = body.extraRepoPromptIds?.[extra.id];

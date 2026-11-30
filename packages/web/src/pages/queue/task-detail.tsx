@@ -1,4 +1,4 @@
-import { skillRefs, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
+import { NO_REPO, skillRefs, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import {
   ActivityIcon,
   CheckIcon,
@@ -36,7 +36,7 @@ import { useApi, useRepoName, useTaskSubscription } from "@/lib/hooks";
 import { cn, storageGet } from "@/lib/utils";
 import { draftKey, forgetDraft, replyDraft, readMessage, unsendableReason } from "./drafts";
 import { MessageInput, SendBlockedNote } from "./message-input";
-import { MODE_OPTIONS, MODE_TITLE, replyModeDefault } from "./modes";
+import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE, replyModeDefault } from "./modes";
 
 export function TaskDetail({ task }: { task: TaskView }) {
   const repoName = useRepoName();
@@ -264,10 +264,11 @@ export function ReplyBox({
               footer={`Sent before your reply. ${hint}`}
             />
             <SkillsButton inputRef={input} used={skillUse.refs} />
-            <span className="flex max-w-full min-w-0" title={MODE_TITLE}>
+            <span className="flex max-w-full min-w-0" title={repo === NO_REPO ? NO_REPO_MODE_TITLE : MODE_TITLE}>
               <Select
                 aria-label="Mode"
-                value={mode}
+                value={repo === NO_REPO ? "ask" : mode}
+                disabled={repo === NO_REPO}
                 onValueChange={(v) => setMode(v as TaskMode)}
                 className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
                 options={MODE_OPTIONS}

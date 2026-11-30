@@ -4,6 +4,14 @@ import { SavedPrompt } from "./prompts";
 
 export const RepoSlug = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
 
+/**
+ * A task's `repo` when it has no repository: an Ask-only question on the subscription you pick. It runs
+ * read-only in an empty scratch folder, with no repo prompts and nothing to diff. Never a repo slug
+ * (those can't start with "_"), so it can't clash with a registered repo.
+ */
+export const NO_REPO = "_none";
+export const NO_REPO_NAME = "No repository";
+
 /** The task message a new GitHub issue becomes (Repos page; {number} {title} {body} {url} are filled in). */
 export const DEFAULT_ISSUE_TEMPLATE = `#{number} {title}
 

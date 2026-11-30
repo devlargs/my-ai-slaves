@@ -1,4 +1,4 @@
-import { CLAUDE_MODEL_ALIASES, type PromptPreviewResponse, type RepoView, skillRefs, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
+import { CLAUDE_MODEL_ALIASES, NO_REPO, type PromptPreviewResponse, type RepoView, skillRefs, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import { AlertTriangleIcon, CheckIcon, FilePenLineIcon, SaveIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttachButton, AttachmentTray, DropZone, useAttachments } from "@/components/attachments";
@@ -38,7 +38,7 @@ import {
   unsendableReason,
 } from "./drafts";
 import { MessageInput, SendBlockedNote } from "./message-input";
-import { MODE_OPTIONS, MODE_TITLE } from "./modes";
+import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE } from "./modes";
 
 const EFFORT_LABELS: Record<TaskEffort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -61,8 +61,12 @@ export function Composer({
     () => allRepos?.filter((r) => !(r.needsPath || (!r.host && r.availability.state === "path-missing"))),
     [allRepos],
   );
-  const accounts = useStore((s) => s.accounts);
+  const allAccounts = useStore((s) => s.accounts);
   const [repo, setRepo] = useState<string | undefined>(() => storageGet(REPO_KEY) ?? undefined);
+  // No repository: an Ask-only question, run in an empty scratch folder on this computer, on the subscription you pick.
+  const bare = repo === NO_REPO;
+  // Such a task runs here, so only this computer's subscriptions can take it.
+  const accounts = useMemo(() => (bare ? allAccounts.filter((a) => !a.host) : allAccounts), [allAccounts, bare]);
   // Cross-repo work: other repos (same machine) opened alongside the main one.
   const [extras, setExtras] = useState<string[]>(storedExtras);
   // Set by the picker's Clear button: no repo ticked until one is picked again (no fallback to the first).
@@ -103,7 +107,7 @@ export function Composer({
   const repoSkills = useRepoSkills(repo);
   const skillUse = useSkillRefs(repoSkills.skills, input);
   // Each ticked repo's prompts (main first); a repo's defaults come pre-ticked when it's added.
-  const taskRepos = repo ? [repo, ...extras] : [];
+  const taskRepos = repo && !bare ? [repo, ...extras] : [];
   const repoSets = useRepoPromptSets(taskRepos);
   const sections = [...taskRepos.map((r) => repoSection(r, repoSets.source(r), repoSets.bound(r))), librarySection(library, bound)];
   const extraRepoPromptIds = Object.fromEntries(
@@ -116,6 +120,10 @@ export function Composer({
   // Fall back to the first repo when the remembered one is gone; drop other repos that can't go with it.
   useEffect(() => {
     if (!repos || cleared) return;
+    if (bare) {
+      if (extras.length > 0) setExtras([]);
+      return;
+    }
     const main = repos.find((r) => r.id === repo) ?? repos[0];
     if (main?.id !== repo) setRepo(main?.id);
     const valid = extras.filter((id) => {
@@ -123,7 +131,11 @@ export function Composer({
       return r && r.id !== main?.id && (r.host ?? null) === (main?.host ?? null);
     });
     if (valid.length !== extras.length) setExtras(valid);
-  }, [repos, repo, extras, cleared]);
+  }, [repos, repo, extras, cleared, bare]);
+  // A subscription that can't take a no-repo task (on an SSH host): pick again.
+  useEffect(() => {
+    if (account !== CHAIN && !accounts.some((a) => a.id === account)) setAccount(CHAIN);
+  }, [accounts, account]);
 
   const currentRepo = repos?.find((r) => r.id === repo);
   const downRepo = repos?.find((r) => (r.id === repo || extras.includes(r.id)) && r.availability.state === "unreachable");
@@ -138,7 +150,9 @@ export function Composer({
   const chainEmpty = currentRepo && currentRepo.accountChain.length === 0 && account === CHAIN;
   // A pasted image (or any attached file) on its own is a valid task.
   const hasContent = hasText || files.files.length > 0;
-  const canSend = Boolean(repo && hasContent) && !busy && !files.uploading && !files.failed;
+  // A task with no repository has no account chain: its subscription must be picked.
+  const needsAccount = bare && account === CHAIN;
+  const canSend = Boolean(repo && hasContent) && !needsAccount && !busy && !files.uploading && !files.failed;
 
   const setMessage = (text: string) => {
     if (input.current) input.current.value = text;
@@ -190,13 +204,13 @@ export function Composer({
         accountOverride: account === CHAIN ? null : account,
         model: cursorOnly || model === DEFAULT_PICK ? null : model,
         effort: cursorOnly || effort === DEFAULT_PICK ? null : (effort as TaskEffort),
-        mode,
+        mode: bare ? "ask" : mode,
         skills: skillRefs(message, repoSkills.skills.map((s) => s.name)),
         attachmentIds: files.ids,
         promptIds: bound.ids,
-        repoPromptIds: repoSets.tickedFor(repo),
-        extraRepos: extras,
-        extraRepoPromptIds,
+        repoPromptIds: bare ? undefined : repoSets.tickedFor(repo),
+        extraRepos: bare ? [] : extras,
+        extraRepoPromptIds: bare ? {} : extraRepoPromptIds,
         draft: asDraft,
         replacesDraft: editingDraft?.id,
       }),
@@ -212,14 +226,22 @@ export function Composer({
     }
   };
 
-  if (repos && repos.length === 0) {
+  if (repos && repos.length === 0 && !bare) {
     return (
       <div className="m-3 rounded-lg border border-dashed border-rule-strong p-4 text-[13px] text-muted-foreground">
         {allRepos && allRepos.length > 0 ? `Set your repos' paths on ${thisMachine} first, on the` : "Register a repository first on the"}{" "}
         <a href="#/repos" className="font-medium text-signal-ink underline-offset-4 hover:underline">
           Repos
         </a>{" "}
-        page.
+        page, or{" "}
+        <button
+          type="button"
+          className="cursor-pointer font-medium text-signal-ink underline-offset-4 hover:underline"
+          onClick={() => selectRepos({ main: NO_REPO, extras: [] })}
+        >
+          ask without a repository
+        </button>
+        .
       </div>
     );
   }
@@ -232,11 +254,12 @@ export function Composer({
             <RepoPicker repos={repos ?? []} value={{ main: repo, extras }} onChange={selectRepos} />
             <Select
               aria-label="Account"
-              value={account}
+              value={needsAccount ? "" : account}
+              placeholder="Pick a subscription"
               onValueChange={setAccount}
               className="h-7 w-auto max-w-full min-w-0 flex-auto border-transparent bg-transparent text-xs hover:bg-paper-2"
               options={[
-                { value: CHAIN, label: "Repo's account chain" },
+                ...(bare ? [] : [{ value: CHAIN, label: "Repo's account chain" }]),
                 ...accounts.map((a) => ({ value: a.id, label: `${a.label} · ${a.status}` })),
               ]}
             />
@@ -271,11 +294,12 @@ export function Composer({
             </span>
             <span
               className="flex max-w-full min-w-0"
-              title={MODE_TITLE}
+              title={bare ? NO_REPO_MODE_TITLE : MODE_TITLE}
             >
               <Select
                 aria-label="Mode"
-                value={mode}
+                value={bare ? "ask" : mode}
+                disabled={bare}
                 onValueChange={(v) => setMode(v as TaskMode)}
                 className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
                 options={MODE_OPTIONS}
@@ -317,7 +341,11 @@ export function Composer({
             }}
             onPaste={files.onPaste}
             onSubmit={() => void submit()}
-            placeholder="Describe the task. Type / for skills. Paste or drop screenshots and files."
+            placeholder={
+              bare
+                ? "Ask anything: no repository, read-only. Type / for skills. Paste or drop screenshots and files."
+                : "Describe the task. Type / for skills. Paste or drop screenshots and files."
+            }
             className="max-h-72 min-h-24 max-lg:max-h-40 max-lg:min-h-16"
           />
           <SendBlockedNote reason={blocked} />
@@ -330,7 +358,11 @@ export function Composer({
             <AttachButton attachments={files} />
             <PromptPicker
               sections={sections}
-              footer="Sent in order: global base prompt, the ticked repo prompts, the ticked saved prompts, then your message."
+              footer={
+                bare
+                  ? "Sent in order: global base prompt, the ticked saved prompts, then your message."
+                  : "Sent in order: global base prompt, the ticked repo prompts, the ticked saved prompts, then your message."
+              }
             />
             <SkillsButton inputRef={input} used={skillUse.refs} />
             <label className="ml-1 flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-muted-foreground select-none">
@@ -374,6 +406,11 @@ export function Composer({
           </span>
         </div>
       )}
+      {needsAccount && (
+        <div className="flex items-start gap-1.5 rounded-md bg-paper-2 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <span>No repository: pick the subscription to ask with. It runs read-only (Ask) in an empty folder.</span>
+        </div>
+      )}
       {chainEmpty && (
         <div className="flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-xs text-warning-ink">
           <AlertTriangleIcon className="mt-px size-3.5 shrink-0" />
@@ -392,9 +429,9 @@ export function Composer({
           message={previewText}
           attachmentIds={files.ids}
           promptIds={bound.ids}
-          repoPromptIds={repoSets.tickedFor(repo)}
-          extraRepos={extras}
-          extraRepoPromptIds={extraRepoPromptIds}
+          repoPromptIds={bare ? undefined : repoSets.tickedFor(repo)}
+          extraRepos={bare ? [] : extras}
+          extraRepoPromptIds={bare ? {} : extraRepoPromptIds}
         />
       )}
     </div>
