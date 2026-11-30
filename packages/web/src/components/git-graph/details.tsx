@@ -454,6 +454,7 @@ export function CommitPanel({
 export function CommitFileView({
   files,
   patch,
+  truncated,
   path,
   label,
   action,
@@ -462,6 +463,8 @@ export function CommitFileView({
 }: {
   files: CommitFile[];
   patch: string;
+  /** Part of the patch was over the size limit and left out. */
+  truncated?: boolean;
   path: string;
   /** Shown before the path, e.g. "Unstaged". */
   label?: string;
@@ -516,7 +519,11 @@ export function CommitFileView({
           <FileDiff key={path} file={file} eager scroller={scroller} />
         ) : (
           <p className="p-3 text-xs text-muted-foreground">
-            {parsed === null ? "This diff couldn't be read." : "No text changes in this file (mode change or empty file)."}
+            {parsed === null
+              ? "This diff couldn't be read."
+              : truncated
+                ? "Too large to show: the diff is over the size limit."
+                : "No text changes in this file (mode change or empty file)."}
           </p>
         )}
       </div>

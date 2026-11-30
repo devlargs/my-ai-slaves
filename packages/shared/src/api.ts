@@ -251,6 +251,8 @@ export interface WorkingChanges {
   conflictedPatch: string;
   /** The merge in progress (it stopped on conflicts), or null. */
   merge: MergeState | null;
+  /** Part of the diff was over the size limit and left out (each patch stops at about 8 MB; see repo-git.ts). */
+  truncated?: boolean;
 }
 
 /** A merge that stopped on conflicts: resolve the files, then commit it, or abort it. */
@@ -294,6 +296,8 @@ export interface CompareResult {
   hash: string;
   files: CommitFile[];
   patch: string;
+  /** Part of the diff was over the size limit and left out (each patch stops at about 8 MB; see repo-git.ts). */
+  truncated?: boolean;
 }
 export interface LocalBranch {
   /** "main", "fix/announce-notice-banner". */
@@ -337,6 +341,8 @@ export interface CommitDetail extends GraphCommit {
   files: CommitFile[];
   /** Unified diff against the first parent (or against nothing, for a root commit). */
   patch: string;
+  /** Part of the diff was over the size limit and left out (each patch stops at about 8 MB; see repo-git.ts). */
+  truncated?: boolean;
 }
 
 /** GET /api/fs/browse?path=<abs>&host=<ssh host> (defaults to home; host omitted = this Mac) */
@@ -406,6 +412,8 @@ export interface DiffResponse {
   /** Where the checkout was when the task started; null for a task from an older version (legacy ai/ branch). */
   startedOn: { ref: string; commit: string } | null;
   repoPath: string;
+  /** Part of the diff was over the size limit and left out (each patch stops at about 8 MB; see repo-git.ts). */
+  truncated?: boolean;
 }
 /** POST /api/tasks/:id/finish → { ok: true } — off the queue, into History as done; nothing in the repo is touched */
 /** POST /api/tasks/:id/discard (body { confirm: true }) → { ok: true } — stops it if running, off the queue; nothing in the repo is touched */

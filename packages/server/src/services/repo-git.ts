@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { lstat, readFile, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type {
   CommitDetail,
@@ -27,6 +27,23 @@ export type LegacyTaskBranch = NonNullable<Task["branch"]>;
 
 /** At most this many untracked files are shown in a task's diff. */
 const UNTRACKED_LIMIT = 200;
+/** An untracked file bigger than this (a log, a dump) is listed as too large to show instead of diffed. */
+export const UNTRACKED_FILE_MAX_BYTES = 2 * 1024 * 1024;
+/** Each patch sent to the page stops at about this size (whole files kept; the one it stops in is listed as too large). */
+export const PATCH_MAX_BYTES = 8 * 1024 * 1024;
+/** The `index` revision a too-large placeholder carries; the diff view shows it as "too large to show". */
+export const TOO_LARGE_REVISION = "too-large";
+
+export interface RepoGitLimits {
+  fileMaxBytes?: number;
+  patchMaxBytes?: number;
+}
+
+/** A capped patch: `truncated` when something in it was left out for size. */
+interface Patch {
+  patch: string;
+  truncated: boolean;
+}
 /** Full or abbreviated commit hash: the only thing `commit()` accepts, so it can never be read as an option. */
 const HASH = /^[0-9a-f]{4,64}$/i;
 
@@ -36,38 +53,76 @@ const HASH = /^[0-9a-f]{4,64}$/i;
  * reads where the checkout is and what changed, so you can review it.
  */
 export class RepoGit {
+  private readonly fileMax: number;
+  private readonly patchMax: number;
+
+  constructor(limits: RepoGitLimits = {}) {
+    this.fileMax = limits.fileMaxBytes ?? UNTRACKED_FILE_MAX_BYTES;
+    this.patchMax = limits.patchMaxBytes ?? PATCH_MAX_BYTES;
+  }
+
   private async git(repo: Repo, args: string[], okExitCodes?: number[]): Promise<string> {
     // Non-ASCII file names as they are (not C-quoted), so a patch names files like `--name-status -z` does.
     return (await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...args], repo.path, { okExitCodes })).stdout;
   }
 
+  /** A diff read with a byte cap: past `max` git is stopped and the patch ends at a whole file (see `capPatch`). */
+  private async patch(repo: Repo, args: string[], max = this.patchMax): Promise<Patch> {
+    const out = await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...args], repo.path, { capBytes: max + 1 });
+    return capPatch(out.stdout, max, out.truncated === true);
+  }
+
   /**
-   * New untracked files (up to UNTRACKED_LIMIT) as one "new file" patch. On an SSH host that's a
-   * single remote command (a shell loop) instead of one connection per file; on this machine (which
-   * may be Windows, without `sh`) the per-file diffs run a few at a time.
+   * New untracked files (up to UNTRACKED_LIMIT) as one "new file" patch, in at most `max` bytes. A file
+   * over the size limit, or past the patch's budget, gets a "too large to show" entry instead of its
+   * contents, and a file that can't be read is left out, so one file never hides the others. On an SSH
+   * host that's a single remote command (a shell loop) instead of one connection per file; on this
+   * machine (which may be Windows, without `sh`) the per-file diffs run a few at a time.
    */
-  private async untrackedPatch(repo: Repo): Promise<string> {
+  private async untrackedPatch(repo: Repo, max = this.patchMax): Promise<Patch> {
     const files = (await this.git(repo, ["ls-files", "--others", "--exclude-standard", "-z"]))
       .split("\0")
       .filter(Boolean)
       .slice(0, UNTRACKED_LIMIT);
-    if (files.length === 0) return "";
+    if (files.length === 0) return { patch: "", truncated: false };
     const diffArgs = ["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null"];
     if (repo.host) {
-      // Exit code 1 = "the files differ", the normal answer here; anything above it is a real failure.
-      const script = `for f do git -c core.quotePath=false ${diffArgs.join(" ")} "$f"; s=$?; [ "$s" -le 1 ] || exit "$s"; done; exit 0`;
-      return (await runOn(repo.host, "sh", ["-c", script, "sh", ...files], repo.path)).stdout;
+      // Exit code 1 = "the files differ", the normal answer here; a file git can't diff is skipped.
+      // A big regular file prints a NUL-framed marker instead (NUL never appears in a text patch).
+      const script =
+        `for f do if [ -f "$f" ] && [ ! -L "$f" ]; then n=$(wc -c < "$f" 2>/dev/null | tr -d ' '); ` +
+        `if [ "\${n:-0}" -gt ${this.fileMax} ]; then printf '\\000${MARKER}\\000%s\\000' "$f"; continue; fi; fi; ` +
+        `git -c core.quotePath=false ${diffArgs.join(" ")} "$f"; done; exit 0`;
+      const out = await runOn(repo.host, "sh", ["-c", script, "sh", ...files], repo.path, { capBytes: max + 1 });
+      const patch = out.stdout.replace(new RegExp(`\0${MARKER}\0([^\0]*)\0`, "g"), (_, path: string) => tooLargeEntry(path));
+      return capPatch(patch, max, out.truncated === true);
     }
-    const patches = new Array<string>(files.length);
+    const patches = new Array<string>(files.length).fill("");
     let next = 0;
+    let used = 0;
+    let truncated = false;
     const worker = async () => {
       while (next < files.length) {
         const i = next++;
-        patches[i] = await this.git(repo, [...diffArgs, files[i]!], [1]);
+        const file = files[i]!;
+        const stat = await lstat(join(repo.path, file)).catch(() => null);
+        if (!stat) continue;
+        if (stat.isFile() && (stat.size > this.fileMax || used + stat.size > max)) {
+          if (stat.size <= this.fileMax) truncated = true;
+          patches[i] = tooLargeEntry(file);
+          continue;
+        }
+        used += stat.size;
+        const part = await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...diffArgs, file], repo.path, {
+          okExitCodes: [1],
+          capBytes: this.fileMax * 4,
+        }).catch(() => null);
+        if (part) patches[i] = part.truncated ? tooLargeEntry(file) : part.stdout;
       }
     };
     await Promise.all(Array.from({ length: Math.min(8, files.length) }, worker));
-    return patches.join("");
+    const capped = capPatch(patches.join(""), max, false);
+    return { patch: capped.patch, truncated: truncated || capped.truncated };
   }
 
   /** The checked-out branch name, or the commit when HEAD is detached. */
@@ -94,7 +149,7 @@ export class RepoGit {
    * untracked files. Compared to the commit it started on; if the agent moved to a branch that doesn't
    * contain that commit, to where that branch forked from the repo's base branch.
    */
-  async changesSince(repo: Repo, start: TaskCheckout): Promise<{ patch: string; ref: string; from: string }> {
+  async changesSince(repo: Repo, start: TaskCheckout): Promise<{ patch: string; ref: string; from: string; truncated?: boolean }> {
     const ref = await this.currentRef(repo);
     let from = start.commit;
     const descends = await this.git(repo, ["merge-base", "--is-ancestor", start.commit, "HEAD"]).then(
@@ -105,9 +160,11 @@ export class RepoGit {
       const fork = await this.git(repo, ["merge-base", "HEAD", repo.defaultBranch]).catch(() => "");
       if (fork.trim()) from = fork.trim();
     }
-    const tracked = await this.git(repo, ["diff", "--no-color", "--no-ext-diff", from, "--"]);
-    const added = await this.untrackedPatch(repo);
-    return { patch: [tracked, added].filter((p) => p.trim()).join(""), ref, from };
+    const tracked = await this.patch(repo, ["diff", "--no-color", "--no-ext-diff", from, "--"]);
+    // New files get what the tracked changes left of the budget.
+    const added = await this.untrackedPatch(repo, Math.max(0, this.patchMax - Buffer.byteLength(tracked.patch)));
+    const truncated = tracked.truncated || added.truncated;
+    return { patch: [tracked.patch, added.patch].filter((p) => p.trim()).join(""), ref, from, ...(truncated ? { truncated } : {}) };
   }
 
   /**
@@ -192,22 +249,25 @@ export class RepoGit {
     const [head, { staged, unstaged, conflicted }, stagedPatch, trackedPatch, merge] = await Promise.all([
       this.currentRef(repo).catch(() => null),
       this.status(repo),
-      this.git(repo, ["diff", "--cached", ...diffArgs, "--"]),
-      this.git(repo, ["diff", ...diffArgs, "--"]),
+      this.patch(repo, ["diff", "--cached", ...diffArgs, "--"]),
+      this.patch(repo, ["diff", ...diffArgs, "--"]),
       this.mergeState(repo).catch(() => null),
     ]);
-    const added = await this.untrackedPatch(repo);
+    const added = await this.untrackedPatch(repo, Math.max(0, this.patchMax - Buffer.byteLength(trackedPatch.patch)));
     // A conflicted file's plain diff is a three-way one ("diff --cc"); against HEAD it reads like any other.
-    const conflictedPatch = conflicted.length > 0 ? await this.git(repo, ["diff", "HEAD", ...diffArgs, "--"]).catch(() => "") : "";
+    const conflictedPatch =
+      conflicted.length > 0 ? await this.patch(repo, ["diff", "HEAD", ...diffArgs, "--"]).catch(() => ({ patch: "", truncated: false })) : { patch: "", truncated: false };
+    const truncated = stagedPatch.truncated || trackedPatch.truncated || added.truncated || conflictedPatch.truncated;
     return {
       head,
       staged,
       unstaged,
       conflicted,
-      stagedPatch,
-      unstagedPatch: [withoutUnmerged(trackedPatch), added].filter((p) => p.trim()).join(""),
-      conflictedPatch,
+      stagedPatch: stagedPatch.patch,
+      unstagedPatch: [withoutUnmerged(trackedPatch.patch), added.patch].filter((p) => p.trim()).join(""),
+      conflictedPatch: conflictedPatch.patch,
       merge,
+      ...(truncated ? { truncated } : {}),
     };
   }
 
@@ -266,9 +326,9 @@ export class RepoGit {
     // Against the first parent, or the empty tree for a root commit.
     const base = first ? [first, full] : ["--root", full];
     const diffArgs = ["--no-color", "--no-ext-diff", "-M"];
-    const [names, patch] = await Promise.all([
+    const [names, { patch, truncated }] = await Promise.all([
       this.git(repo, first ? ["diff", ...diffArgs, "--name-status", "-z", ...base, "--"] : ["diff-tree", "-r", ...diffArgs, "--name-status", "-z", ...base, "--"]),
-      this.git(repo, first ? ["diff", ...diffArgs, ...base, "--"] : ["diff-tree", "-r", "-p", ...diffArgs, ...base, "--"]),
+      this.patch(repo, first ? ["diff", ...diffArgs, ...base, "--"] : ["diff-tree", "-r", "-p", ...diffArgs, ...base, "--"]),
     ]);
     return {
       hash: full,
@@ -286,6 +346,7 @@ export class RepoGit {
       files: parseNameStatus(names, full),
       // diff-tree prints the commit hash first; the patch starts at the first "diff --git".
       patch: first ? patch : patch.slice(Math.max(0, patch.indexOf("diff --git"))),
+      ...(truncated ? { truncated } : {}),
     };
   }
 
@@ -293,11 +354,11 @@ export class RepoGit {
   async compare(repo: Repo, hash: string): Promise<CompareResult> {
     if (!HASH.test(hash)) throw new Error(`Not a commit hash: ${hash}`);
     const diffArgs = ["--no-color", "--no-ext-diff", "-M"];
-    const [names, patch] = await Promise.all([
+    const [names, { patch, truncated }] = await Promise.all([
       this.git(repo, ["diff", ...diffArgs, "--name-status", "-z", hash, "--"]),
-      this.git(repo, ["diff", ...diffArgs, hash, "--"]),
+      this.patch(repo, ["diff", ...diffArgs, hash, "--"]),
     ]);
-    return { hash, files: parseNameStatus(names, hash), patch };
+    return { hash, files: parseNameStatus(names, hash), patch, ...(truncated ? { truncated } : {}) };
   }
 
   /**
@@ -310,8 +371,8 @@ export class RepoGit {
   }
 
   /** Read-only diff of a branch made by an older version of the app (`ai/<task-id>`), for tasks still queued. */
-  async legacyDiff(repo: Repo, br: LegacyTaskBranch): Promise<string> {
-    return this.git(repo, ["diff", "--no-color", "--no-ext-diff", br.baseCommit, br.name, "--"]);
+  async legacyDiff(repo: Repo, br: LegacyTaskBranch): Promise<Patch> {
+    return this.patch(repo, ["diff", "--no-color", "--no-ext-diff", br.baseCommit, br.name, "--"]);
   }
 
   /**
@@ -331,6 +392,56 @@ export class RepoGit {
     await rm(path, { recursive: true, force: true });
     await gitOk(["worktree", "prune"], repo.path);
   }
+}
+
+/** Frames a too-large file's name in the remote untracked loop's output. */
+const MARKER = "SLAVES_TOO_LARGE";
+
+/** A name as git writes it in a `diff --git` header: C-quoted (UTF-8 octal escapes) when it holds a quote, backslash or control character. */
+function headerName(name: string): string {
+  const special = (c: string) => c === '"' || c === "\\" || c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f;
+  if (![...name].some(special)) return `"${name}"`;
+  const named: Record<number, string> = { 7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 34: '"', 92: "\\" };
+  let out = "";
+  for (const byte of Buffer.from(name, "utf8")) {
+    if (named[byte]) out += `\\${named[byte]}`;
+    else if (byte < 0x20 || byte >= 0x7f) out += `\\${byte.toString(8).padStart(3, "0")}`;
+    else out += String.fromCharCode(byte);
+  }
+  return `"${out}"`;
+}
+
+/** A new file listed without its contents: the diff view shows it as too large to show. */
+export function tooLargeEntry(path: string): string {
+  const name = path.replaceAll("\\", "/");
+  const b = headerName(`b/${name}`);
+  return `diff --git ${headerName(`a/${name}`)} ${b}\nnew file mode 100644\nindex 0000000..${TOO_LARGE_REVISION}\n--- /dev/null\n+++ ${b}\n`;
+}
+
+/**
+ * A patch cut to at most `max` bytes at a file boundary: the files before the cut stay whole, the one
+ * the cut falls in keeps its header as a "too large to show" entry, and the rest are left out
+ * (`truncated`). `cut` = the reader already stopped early, so the last file is incomplete. Pure.
+ */
+export function capPatch(patch: string, max: number, cut: boolean): Patch {
+  if (!cut && Buffer.byteLength(patch) <= max) return { patch, truncated: false };
+  const bytes = Buffer.from(patch, "utf8");
+  // Whole characters only: back off to the last line end within the limit.
+  const head = bytes.subarray(0, Math.min(bytes.length, max)).toString("utf8");
+  const starts = [...head.matchAll(/^diff --git /gm)].map((m) => m.index);
+  const last = starts.at(-1);
+  if (last === undefined) return { patch: "", truncated: true };
+  const kept = head.slice(0, last);
+  // The file the cut fell in: its header (up to its first hunk), marked too large.
+  const rest = patch.slice(last);
+  const firstLine = rest.slice(0, rest.indexOf("\n") + 1 || rest.length);
+  const header = rest.slice(firstLine.length).split(/^(?=@@ |diff --git |Binary files )/m)[0] ?? "";
+  const info = header
+    .split("\n")
+    .filter((l) => /^(new|deleted|old|similarity|rename|copy) /.test(l))
+    .join("\n");
+  const entry = `${firstLine.endsWith("\n") ? firstLine : `${firstLine}\n`}index 0000000..${TOO_LARGE_REVISION}\n${info ? `${info}\n` : ""}`;
+  return { patch: kept + entry, truncated: true };
 }
 
 /** `git stash list --format`: one record per stash, fields split by unit separators. */

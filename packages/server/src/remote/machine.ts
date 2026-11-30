@@ -141,8 +141,14 @@ export function runOn(
   command: string,
   args: string[],
   cwd: string | null,
-  options: { timeoutMs?: number; extraEnv?: Record<string, string>; okExitCodes?: number[] } = {},
-): Promise<{ stdout: string; stderr: string }> {
+  options: {
+    timeoutMs?: number;
+    extraEnv?: Record<string, string>;
+    okExitCodes?: number[];
+    /** Keep at most this many bytes of stdout: past it the command is stopped and `truncated` is set (instead of failing). */
+    capBytes?: number;
+  } = {},
+): Promise<{ stdout: string; stderr: string; truncated?: boolean }> {
   const inv = localInvocation(host, { command, args, cwd, env: options.extraEnv });
   return new Promise((resolve, reject) => {
     execFile(
@@ -152,10 +158,15 @@ export function runOn(
         cwd: host ? undefined : (cwd ?? undefined),
         env: localEnv(host, options.extraEnv),
         timeout: options.timeoutMs ?? 120_000,
-        maxBuffer: 64 * 1024 * 1024,
+        maxBuffer: options.capBytes ?? 64 * 1024 * 1024,
         windowsHide: true,
       },
       (error, stdout, stderr) => {
+        // Over the cap, Node stops the command and hands over what it read so far (whole characters).
+        if (options.capBytes && error && (error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          resolve({ stdout: String(stdout), stderr: String(stderr), truncated: true });
+          return;
+        }
         const code = error && typeof error.code === "number" ? error.code : null;
         // Some commands use a non-zero exit for a normal answer (e.g. `git diff --no-index` = "differs").
         if (error && code !== null && options.okExitCodes?.includes(code)) {

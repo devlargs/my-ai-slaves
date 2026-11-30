@@ -590,6 +590,7 @@ export function GitGraphDialog({
               <CommitFileView
                 files={compare.files}
                 patch={compare.patch}
+                truncated={compare.truncated}
                 path={compareFile}
                 label={`${compare.hash.slice(0, 7)} ↔ working directory`}
                 onBack={() => setCompareFile(null)}
@@ -599,6 +600,7 @@ export function GitGraphDialog({
               <CommitFileView
                 files={wip[wipFile.section]}
                 patch={wipFile.section === "staged" ? wip.stagedPatch : wipFile.section === "unstaged" ? wip.unstagedPatch : wip.conflictedPatch}
+                truncated={wip.truncated}
                 path={wipFile.path}
                 label={WIP_LABEL[wipFile.section]}
                 action={{
@@ -610,7 +612,7 @@ export function GitGraphDialog({
                 onOpen={(path) => setWipFile({ section: wipFile.section, path })}
               />
             ) : openFile && detail ? (
-              <CommitFileView files={detail.files} patch={detail.patch} path={openFile} onBack={() => jump(detail.hash)} onOpen={setOpenFile} />
+              <CommitFileView files={detail.files} patch={detail.patch} truncated={detail.truncated} path={openFile} onBack={() => jump(detail.hash)} onOpen={setOpenFile} />
             ) : (
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-rule bg-surface">
                 <GraphHeader widths={cols} graphWidth={graphWidth} onResize={resizeColumn} />

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Repo } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
-import { parseMergeMessage, parseStatus, RepoGit, withoutUnmerged } from "../src/services/repo-git";
+import { capPatch, parseMergeMessage, parseStatus, RepoGit, TOO_LARGE_REVISION, tooLargeEntry, UNTRACKED_FILE_MAX_BYTES, withoutUnmerged } from "../src/services/repo-git";
 import { tempDir } from "./helpers";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -204,5 +204,60 @@ describe("RepoGit working changes (the graph's WIP row)", () => {
     const plain = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
     expect(withoutUnmerged(plain)).toBe(plain);
     expect(withoutUnmerged(`diff --cc f\nindex 1,2..0\n--- a/f\n+++ b/f\n@@@ -1,1 -1,1 +1,5 @@@\n++x\n${plain}* Unmerged path g\n`)).toBe(plain);
+  });
+});
+
+describe("RepoGit patch size limits", () => {
+  async function repoWithChange() {
+    const path = await tempDir();
+    sh(path, "init", "-q", "-b", "main");
+    sh(path, "config", "user.email", "test@example.com");
+    sh(path, "config", "user.name", "Test");
+    await commit(path, "a.txt", "init");
+    await writeFile(join(path, "a.txt"), "one line changed\n");
+    return { path, repo: { path, host: null, defaultBranch: "main" } as unknown as Repo };
+  }
+
+  it("lists an untracked file over the limit as too large and still shows the other files", async () => {
+    const { path, repo } = await repoWithChange();
+    // Over the default limit: a dump that isn't gitignored.
+    await writeFile(join(path, "dump.sql"), "INSERT INTO t VALUES (1);\n".repeat(Math.ceil((UNTRACKED_FILE_MAX_BYTES + 1024) / 26)));
+    await writeFile(join(path, "small.txt"), "small\n");
+    const git = new RepoGit();
+    const start = { ref: "main", commit: sh(path, "rev-parse", "HEAD").trim() };
+
+    for (const patch of [(await git.changesSince(repo, start)).patch, (await git.workingChanges(repo)).unstagedPatch]) {
+      expect(patch).toContain("+one line changed\n");
+      expect(patch).toContain("+small\n");
+      expect(patch).toContain(`diff --git "a/dump.sql" "b/dump.sql"\nnew file mode 100644\nindex 0000000..${TOO_LARGE_REVISION}\n--- /dev/null\n+++ "b/dump.sql"\n`);
+      expect(patch).not.toContain("INSERT INTO");
+    }
+    expect((await git.changesSince(repo, start)).truncated).toBeUndefined();
+  });
+
+  it("caps every patch, keeping whole files and marking the one it stops in", async () => {
+    const { path, repo } = await repoWithChange();
+    for (const n of [1, 2, 3]) await writeFile(join(path, `f${n}.txt`), `${"x".repeat(60)}\n`.repeat(100));
+    sh(path, "add", ".");
+    const git = new RepoGit({ patchMaxBytes: 10_000 });
+
+    const wip = await git.workingChanges(repo);
+    expect(wip.truncated).toBe(true);
+    expect(Buffer.byteLength(wip.stagedPatch)).toBeLessThanOrEqual(10_000);
+    expect(wip.stagedPatch).toContain("+one line changed\n");
+    expect(wip.stagedPatch).toContain(`index 0000000..${TOO_LARGE_REVISION}`);
+    const detail = await git.commit(repo, sh(path, "rev-parse", "HEAD").trim());
+    expect(detail.truncated).toBeUndefined();
+  });
+
+  it("cuts a patch at a file boundary (pure)", () => {
+    const a = "diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n";
+    const b = `diff --git a/b b/b\nnew file mode 100644\nindex 0..3\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+${"y".repeat(100)}\n`;
+    expect(capPatch(a + b, 1000, false)).toEqual({ patch: a + b, truncated: false });
+    expect(capPatch(a + b, a.length + 20, false)).toEqual({
+      patch: `${a}diff --git a/b b/b\nindex 0000000..${TOO_LARGE_REVISION}\nnew file mode 100644\n`,
+      truncated: true,
+    });
+    expect(tooLargeEntry('we"ird.txt')).toContain('diff --git "a/we\\"ird.txt" "b/we\\"ird.txt"');
   });
 });

@@ -855,7 +855,8 @@ export class QueueService {
     }
     if (task.branch) {
       // A task from an older version that still has its ai/ branch: shown, never touched.
-      return { patch: await this.deps.git.legacyDiff(repo, task.branch), ref: task.branch.name, from: task.branch.baseCommit, startedOn: null, repoPath: repo.path };
+      const { patch, truncated } = await this.deps.git.legacyDiff(repo, task.branch);
+      return { patch, ...(truncated ? { truncated } : {}), ref: task.branch.name, from: task.branch.baseCommit, startedOn: null, repoPath: repo.path };
     }
     throw conflict("This task hasn't run yet.");
   }

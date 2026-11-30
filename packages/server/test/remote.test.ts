@@ -197,6 +197,18 @@ describe.skipIf(process.platform === "win32")("repos on an SSH host", () => {
     expect((await git.workingChanges(repo)).unstagedPatch).toContain("+with space.txt");
   });
 
+  it("lists a remote repo's untracked file over the limit as too large, in the same command", async () => {
+    const { repos, repoPath } = await setup();
+    const repo = await repos.register(repoPath, "testhost");
+    await writeFile(join(repoPath, "big file.log"), "x".repeat(5000));
+    await writeFile(join(repoPath, "small.txt"), "small\n");
+    const git = new RepoGit({ fileMaxBytes: 1000 });
+    const { patch } = await git.changesSince(repo, (await git.where(repo))!);
+    expect(patch).toContain("+small\n");
+    expect(patch).toContain('diff --git "a/big file.log" "b/big file.log"\nnew file mode 100644\nindex 0000000..too-large\n--- /dev/null\n+++ "b/big file.log"\n');
+    expect(patch).not.toContain("xxxx");
+  });
+
   it("copies an attachment to a host only once", async () => {
     const { attachments } = await setup();
     const file = await attachments.save(Buffer.from("hello"), "notes.txt", "text/plain");

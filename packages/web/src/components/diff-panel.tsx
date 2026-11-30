@@ -25,6 +25,8 @@ export function fileStats(file: FileData) {
   return { add, del };
 }
 
+/** The `index` revision the server gives a file it left out for size (repo-git.ts, TOO_LARGE_REVISION). */
+const TOO_LARGE = "too-large";
 const fileKey = (file: FileData) => `${file.oldPath}->${file.newPath}`;
 const lineCount = (file: FileData) => file.hunks.reduce((n, hunk) => n + hunk.changes.length, 0);
 
@@ -70,7 +72,9 @@ export const FileDiff = memo(function FileDiff({
         <span className="label-mono">{file.type}</span>
         {file.type === "rename" ? `${file.oldPath} → ${file.newPath}` : filePath(file)}
       </div>
-      {file.isBinary ? (
+      {file.newRevision === TOO_LARGE ? (
+        <p className="p-2 text-xs text-muted-foreground">Too large to show</p>
+      ) : file.isBinary ? (
         <p className="p-2 text-xs text-muted-foreground">Binary file</p>
       ) : lines > LARGE_FILE_LINES && !showLarge ? (
         <p className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
@@ -151,6 +155,9 @@ export function DiffPanel({ taskId, version, actions }: { taskId: string; versio
                 All files ({files.length})
               </button>
             </li>
+            {data?.truncated && (
+              <li className="px-2 py-1.5 text-muted-foreground">Some files aren't listed: the diff is over the size limit.</li>
+            )}
             {files.map((f) => {
               const path = filePath(f);
               const { add, del } = stats.get(fileKey(f)) ?? { add: 0, del: 0 };
