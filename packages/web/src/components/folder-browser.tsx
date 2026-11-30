@@ -7,6 +7,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { api, attempt } from "@/lib/api";
 import { thisMachine } from "@/lib/machine";
+import { storageGet, storageSet } from "@/lib/utils";
+
+/** Where the last picked repo sits (per machine / SSH host), so the next pick starts next to it. */
+const lastFolderKey = (host: string | null) => `slaves.folderBrowser.last.${host ?? "local"}`;
 
 export function FolderBrowserDialog({
   open,
@@ -24,9 +28,11 @@ export function FolderBrowserDialog({
   const [pathInput, setPathInput] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const load = async (path?: string) => {
+  const load = async (path?: string, fallbackHome = false) => {
     setLoading(true);
-    const res = await attempt(api.browse(path, host));
+    let res = await attempt(api.browse(path, host));
+    // The remembered folder may be gone (or on a drive that isn't there): start at home instead.
+    if (!res && fallbackHome && path) res = await attempt(api.browse(undefined, host));
     setLoading(false);
     if (res) {
       setData(res);
@@ -42,7 +48,7 @@ export function FolderBrowserDialog({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: load on open
   useEffect(() => {
-    if (open && !data) void load();
+    if (open && !data) void load(storageGet(lastFolderKey(host)) ?? undefined, true);
   }, [open, data]);
 
   return (
@@ -100,7 +106,12 @@ export function FolderBrowserDialog({
           <Button
             disabled={!data?.isGitRepo}
             onClick={() => {
-              if (data) onPick(data.path);
+              if (data) {
+                if (data.parent) storageSet(lastFolderKey(host), data.parent);
+                onPick(data.path);
+                // Reopen next time in the folder that holds this repo, not inside it.
+                setData(null);
+              }
               onOpenChange(false);
             }}
           >
