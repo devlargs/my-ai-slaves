@@ -7,7 +7,7 @@ import { type ActivityEntry, type Attachment, CreateTaskRequest } from "@my-ai-s
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { RepoGit } from "../src/services/repo-git";
-import { nullBroadcaster } from "../src/services/common";
+import { type Broadcaster, nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
 import { eventsFromActivity, QueueService, statusBeforeEnd } from "../src/services/queue-service";
@@ -44,7 +44,7 @@ interface Received {
   prompt: string;
 }
 
-async function setup(chain = ["work_1-claude", "work_2-cursor"]) {
+async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Broadcaster = nullBroadcaster) {
   await chmod(FAKE_CLAUDE, 0o755);
   await chmod(FAKE_CURSOR, 0o755);
   const dir = await tempDir();
@@ -84,7 +84,7 @@ async function setup(chain = ["work_1-claude", "work_2-cursor"]) {
     git: new RepoGit(),
     assembler,
     adapters,
-    broadcaster: nullBroadcaster,
+    broadcaster,
     attachments,
     prompts,
   });
@@ -1283,5 +1283,63 @@ describe("QueueService: a CLI that can't start", () => {
     const waiting = await waitFor(async () => (await queue.list()).find((t) => t.id === created.id && t.status === "pending" && t.waitingNote));
     expect(waiting.waitingNote).toMatch(/Unable to load .*Folder not found/);
     expect(waiting.waitingNote).not.toMatch(/Command not found/);
+  });
+});
+
+describe("QueueService: run bookkeeping survives an I/O error", () => {
+  it("a throw right after the spawn neither orphans the CLI nor frees its repo", async () => {
+    const dir = await tempDir();
+    const hold = join(dir, "release");
+    process.env.FAKE_HOLD_FILE = hold;
+    const throwing: Broadcaster = {
+      ...nullBroadcaster,
+      taskStatus: (id, status, detail) => {
+        if (status === "running") throw new Error("EPERM: operation not permitted, open 'queue.json'");
+        nullBroadcaster.taskStatus(id, status, detail);
+      },
+    };
+    const { queue, repo, received } = await setup(["work_1-claude"], throwing);
+    const first = await queue.create({ repo: repo.id, message: "HOLD first" });
+    await waitFor(async () => (await received()).length === 1);
+    const second = await queue.create({ repo: repo.id, message: "second" });
+    await new Promise((r) => setTimeout(r, 400));
+    // Still tracked as running, and its repo still held: the second task waits.
+    const list = await queue.list();
+    expect(list.find((t) => t.id === first.id)?.status).toBe("running");
+    expect(list.find((t) => t.id === second.id)?.status).toBe("pending");
+    expect(await received()).toHaveLength(1);
+    await writeFile(hold, "");
+    await waitFor(taskWith(queue, first.id, "needs-review"));
+    await waitFor(taskWith(queue, second.id, "needs-review"));
+    expect(await received()).toHaveLength(2);
+  });
+
+  it("a failed queue write when a run ends leaves the task interrupted, not running", async () => {
+    const dir = await tempDir();
+    const hold = join(dir, "release");
+    process.env.FAKE_HOLD_FILE = hold;
+    const { queue, stores, repo, received } = await setup(["work_1-claude"]);
+    const task = await queue.create({ repo: repo.id, message: "HOLD job" });
+    await waitFor(async () => (await received()).length === 1);
+    await waitFor(taskWith(queue, task.id, "running"));
+
+    const update = stores.queue.update.bind(stores.queue);
+    let failures = 1;
+    stores.queue.update = ((change) => {
+      if (failures-- > 0) {
+        return Promise.reject(Object.assign(new Error("EPERM: operation not permitted, rename 'queue.json.tmp' -> 'queue.json'"), { code: "EPERM" }));
+      }
+      return update(change);
+    }) as typeof stores.queue.update;
+
+    await writeFile(hold, "");
+    const ended = await waitFor(taskWith(queue, task.id, "interrupted"));
+    expect(ended.currentAccount).toBeNull();
+    const log = await stores.activity.forTask(task.id);
+    expect(log.at(-1)?.event).toBe("interrupted");
+    expect(log.at(-1)?.detail).toMatch(/couldn't be recorded \(EPERM/);
+    // Nothing is attached and nothing is running: it can be retried.
+    await queue.retry(task.id);
+    await waitFor(taskWith(queue, task.id, "needs-review"));
   });
 });

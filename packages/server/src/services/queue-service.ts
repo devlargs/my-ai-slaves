@@ -1236,6 +1236,8 @@ export class QueueService {
       return r ? [{ repo: r, promptIds: x.promptIds }] : [];
     });
     const heldRepos = [repo.id, ...extras.map((x) => x.repo.id)];
+    // Set once the CLI runs and its end is watched: finishRun records it, never the catch below.
+    let launched = false;
     try {
       await this.updateTask(task.id, (t) => {
         t.status = "running";
@@ -1352,24 +1354,35 @@ export class QueueService {
         cancelRequested: false,
       };
       this.live.set(task.id, run);
-
-      // Your side of the conversation, shown in the live output right where this run starts.
-      const sent = plan.sent;
-      pushCapped(buffer.events, sent);
-      this.deps.broadcaster.taskEvent(task.id, sent);
-      handle.onStream((event) => this.onEvent(run, event, buffer));
-      handle.onRaw((raw) => {
-        pushRawCapped(buffer, raw);
-        this.deps.broadcaster.taskRaw(task.id, raw);
-      });
-      if (!(await this.quiet(task))) this.deps.broadcaster.taskStatus(task.id, "running", `Running on ${account.id}`);
-      await this.publish();
-
+      // Watched from the moment it exists: whatever goes wrong below, its end is recorded and its repo
+      // stays held until the CLI has really stopped.
       handle.done
         .catch((error): RunResult => ({ outcome: "failed", exitCode: null, message: String(error), stderrTail: "" }))
         .then((result) => this.finishRun(run, result))
         .catch((error) => console.error(`[queue] finishing ${task.id}: ${(error as Error).stack ?? error}`));
+      launched = true;
+
+      // Only what the page sees from here on: a failure (a store read, a broadcast) must not end a CLI that runs.
+      try {
+        // Your side of the conversation, shown in the live output right where this run starts.
+        const sent = plan.sent;
+        pushCapped(buffer.events, sent);
+        this.deps.broadcaster.taskEvent(task.id, sent);
+        handle.onStream((event) => this.onEvent(run, event, buffer));
+        handle.onRaw((raw) => {
+          pushRawCapped(buffer, raw);
+          this.deps.broadcaster.taskRaw(task.id, raw);
+        });
+        if (!(await this.quiet(task))) this.deps.broadcaster.taskStatus(task.id, "running", `Running on ${account.id}`);
+        await this.publish();
+      } catch (error) {
+        console.error(`[queue] after starting ${task.id}: ${(error as Error).stack ?? error}`);
+      }
     } catch (error) {
+      if (launched) {
+        console.error(`[queue] after starting ${task.id}: ${(error as Error).stack ?? error}`);
+        return;
+      }
       const spawned = this.live.has(task.id);
       this.live.delete(task.id);
       const liveRun = { taskId: task.id, repo: repo.id, repos: heldRepos, account, handle: null as never, isReply, cancelRequested: false };
@@ -1420,7 +1433,57 @@ export class QueueService {
     }
   }
 
+  /**
+   * Records how a run ended. If that fails (the queue can't be written: a sync client or antivirus
+   * holding queue.json on Windows), the task is still taken off "running", so it never looks busy
+   * with nothing attached.
+   */
   private async finishRun(run: LiveRun, result: RunResult): Promise<void> {
+    try {
+      await this.recordRunEnd(run, result);
+    } catch (error) {
+      console.error(`[queue] finishing ${run.taskId}: ${(error as Error).stack ?? error}`);
+      await this.settleUnrecorded(run, error as Error);
+    }
+  }
+
+  /** A run whose end couldn't be recorded: marked interrupted (retried a few times), so you can retry or discard it. */
+  private async settleUnrecorded(run: LiveRun, cause: Error): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 200 * attempt));
+      // A newer run of the task (a retry, a fallback) owns it now.
+      if (this.live.has(run.taskId) || this.starting.has(run.taskId)) return;
+      try {
+        let changed: Task | null = null;
+        await this.stores.queue.update((q) => {
+          const t = q.tasks.find((x) => x.id === run.taskId);
+          if (t?.status !== "running") return;
+          t.status = "interrupted";
+          t.currentAccount = null;
+          delete t.runningOn;
+          t.updatedAt = this.stamp();
+          changed = t;
+        });
+        if (changed) {
+          this.log({
+            taskId: run.taskId,
+            repo: run.repo,
+            account: run.account.id,
+            event: "interrupted",
+            detail: `The run ended but couldn't be recorded (${cause.message}). Retry it or discard it.`,
+          });
+          if (!(await this.quiet(changed).catch(() => true))) this.deps.broadcaster.taskStatus(run.taskId, "interrupted", "Interrupted");
+        }
+        break;
+      } catch (error) {
+        console.error(`[queue] marking ${run.taskId} interrupted: ${(error as Error).message}`);
+      }
+    }
+    await this.publish().catch(() => {});
+    void this.tick();
+  }
+
+  private async recordRunEnd(run: LiveRun, result: RunResult): Promise<void> {
     this.live.delete(run.taskId);
     this.heldAccounts.delete(run.taskId);
     for (const listener of this.runEndedListeners) listener();

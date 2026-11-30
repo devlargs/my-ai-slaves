@@ -28,7 +28,29 @@ export async function writeFileAtomic(file: string, content: string): Promise<vo
   } finally {
     await handle.close();
   }
-  await rename(tmp, file);
+  await renameRetrying(tmp, file);
+}
+
+/** Codes Windows gives a rename while another program (a sync client, antivirus, an editor) holds the target open. */
+const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_TRIES = 10;
+
+/** `rename`, retried with a short backoff (about 1.5 s in all) while the target is held open by another program. */
+export async function renameRetrying(
+  from: string,
+  to: string,
+  tries = RENAME_TRIES,
+  doRename: (from: string, to: string) => Promise<void> = rename,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await doRename(from, to);
+      return;
+    } catch (error) {
+      if (attempt >= tries || !BUSY_CODES.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** (attempt - 1), 250)));
+    }
+  }
 }
 
 /** Remove a `<file>.tmp` left behind by a crash mid-write. */
