@@ -1082,6 +1082,10 @@ export class CloudSync {
       }
       case "repoPrompts": {
         if (!(await this.deps.repos.list()).some((r) => r.id === id)) return gone;
+        // Deleted elsewhere while the repo is still kept here (tasks queued for it): its prompts stay
+        // until the repo itself goes (removing it deletes them), so those tasks still send them.
+        const repoDoc = this.remote.get(`repos/${id}`);
+        if (gone && repoDoc && isTombstone(repoDoc)) return false;
         const list = z.array(RepoPrompt).parse(gone ? [] : (data.prompts ?? []));
         await (await this.deps.repos.prompts(id)).replaceAll(list);
         return true;

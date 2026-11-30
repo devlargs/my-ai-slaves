@@ -365,6 +365,42 @@ describe("cloud sync", () => {
     expect((await mac.sync.status()).state).toBe("synced");
   });
 
+  it("a repo deleted elsewhere keeps its prompts here while tasks for it are queued", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    const repo = await mac.repos.register(await makeGitRepo(mac.dir, "app"));
+    await mac.accounts.create("work", "claude-code");
+    await mac.repos.update(repo.id, { accountChain: ["work"] });
+    const rule = await (await mac.repos.prompts(repo.id)).create("how-to-commit", "COMMIT RULES", { default: true });
+    await mac.signIn(true);
+
+    const pc = await machine(cloud, "pc");
+    await pc.signIn();
+    await pc.queue.init();
+    expect((await (await pc.repos.prompts(repo.id)).list()).map((p) => p.name)).toEqual(["how-to-commit"]);
+    const task = await pc.queue.create({ repo: repo.id, message: "do it" });
+
+    await mac.repos.remove(repo.id);
+    await settle();
+    await settle();
+    expect(cloud.all()[`repos/${repo.id}`]).toMatchObject({ deleted: true });
+    expect(cloud.all()[`repoPrompts/${repo.id}`]).toMatchObject({ deleted: true });
+    // Kept here (a task is queued), and so are its prompts: the waiting task still sends them.
+    expect((await pc.repos.list()).map((r) => r.id)).toEqual([repo.id]);
+    const kept = await (await pc.repos.prompts(repo.id)).resolve([rule.id]);
+    expect(kept.prompts.map((p) => p.body)).toEqual(["COMMIT RULES"]);
+    expect(kept.missing).toEqual([]);
+
+    // Once the repo can go, its prompts go with it.
+    await pc.queue.discard(task.id);
+    pc.sync.runEnded();
+    await settle();
+    await settle();
+    expect(await pc.repos.list()).toEqual([]);
+    expect(existsSync(join(pc.stores.paths.knowledgeDir, `${repo.id}.json`))).toBe(false);
+    expect((await pc.sync.status()).state).toBe("synced");
+  });
+
   it("keeps hidden repos and subscriptions hidden after a pull, out of every response", async () => {
     const cloud = new MemoryCloud();
     const mac = await machine(cloud, "mac");
