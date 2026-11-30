@@ -53,17 +53,18 @@ jobs:
 
   # The tests on every platform the app runs on: the installers are macOS and Windows,
   # and much of the code is platform-specific (process groups, taskkill, node-pty, paths).
+  # Linux isn't a supported platform yet, so its tests are skipped.
   test:
     name: test (${{ matrix.os }})
     strategy:
       # Let every platform finish, so one run shows every platform's problem.
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # The server suite starts its fake CLIs (test/fixtures/*.mjs) directly, which Windows
     # can't do yet, so Windows reports its results without holding a release back until
-    # the suite is ported. Linux and macOS must pass.
+    # the suite is ported. macOS must pass.
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

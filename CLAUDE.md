@@ -90,8 +90,8 @@ packages/landing  the marketing site: static Vite + React page (no Tailwind; sty
                   data folder + demo git repos in /tmp (never .data), runs a second server on 3115 with scripts/demo-cli.mjs
                   standing in for claude/agent (no AI is called), queues real tasks through the API and screenshots
                   every page with headless Chrome (scripts/chrome.mjs, DevTools protocol, no extra dependency).
-.github/workflows checks.yml (audit, typecheck, lint on Linux; tests on Linux, macOS and Windows,
-                  Windows not yet blocking) runs on pull requests and other branches, and from release.yml:
+.github/workflows checks.yml (audit, typecheck, lint on Linux; tests on macOS and Windows,
+                  Windows not yet blocking; Linux tests skipped, not supported yet) runs on pull requests and other branches, and from release.yml:
                   every push to main (except *.md / .github/** only) runs checks.yml, builds arm64 + x64 DMGs and a Windows NSIS .exe, commits
                   `chore: bump version to vX.Y.Z` and publishes a GitHub Release.
 docs/history/DESIGN.md  original architecture proposal (history: its worktree/branch parts are gone)
