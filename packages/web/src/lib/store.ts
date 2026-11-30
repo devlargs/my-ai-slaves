@@ -9,6 +9,7 @@ import type {
   TaskView,
 } from "@my-ai-slaves/shared";
 import { startTransition, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { forgetDraft, replyDraft } from "@/pages/queue/drafts";
 import { isWindowActive, onWindowActive } from "./window-active";
 
 // ── Live task output model ──────────────────────────────────────────────────
@@ -164,6 +165,10 @@ export function setCloudStatus(cloud: CloudStatus) {
 }
 
 export function setTasks(tasks: TaskView[]) {
+  // A task that left the queue (finished, discarded…) no longer has a queue reply box: drop its unsent
+  // reply draft and pastes so they don't pile up in localStorage.
+  const ids = new Set(tasks.map((t) => t.id));
+  for (const t of state.tasks) if (!ids.has(t.id)) forgetDraft(replyDraft(t.id));
   setState({ tasks, tasksLoaded: true });
 }
 

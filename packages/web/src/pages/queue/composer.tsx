@@ -35,8 +35,9 @@ import {
   fullText,
   readMessage,
   storedExtras,
+  unsendableReason,
 } from "./drafts";
-import { MessageInput } from "./message-input";
+import { MessageInput, SendBlockedNote } from "./message-input";
 import { MODE_OPTIONS, MODE_TITLE } from "./modes";
 
 const EFFORT_LABELS: Record<TaskEffort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
@@ -94,6 +95,7 @@ export function Composer({
   const [previewText, setPreviewText] = useState("");
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const files = useAttachments();
   const library = usePromptLibrary();
   const bound = useBoundPrompts();
@@ -144,6 +146,7 @@ export function Composer({
     if (text) storageSet(draftKey(COMPOSER_DRAFT), text);
     else storageRemove(draftKey(COMPOSER_DRAFT));
     setHasText(text.trim().length > 0);
+    setBlocked(null);
     setPreviewText(text);
     skillUse.track(text);
   };
@@ -176,6 +179,9 @@ export function Composer({
   const submit = async (asDraft = false) => {
     const message = readMessage(input, COMPOSER_DRAFT);
     if (!repo || !canSend || (!message.trim() && files.ids.length === 0)) return;
+    const reason = unsendableReason(input, COMPOSER_DRAFT);
+    setBlocked(reason);
+    if (reason) return;
     setBusy(true);
     const task = await attempt(
       api.createTask({
@@ -305,6 +311,7 @@ export function Composer({
             aria-label="Task message"
             onHasText={setHasText}
             onText={(text) => {
+              setBlocked(null);
               skillUse.track(text);
               if (preview) setPreviewText(fullText(text, COMPOSER_DRAFT));
             }}
@@ -313,6 +320,7 @@ export function Composer({
             placeholder="Describe the task. Paste or drop screenshots and files."
             className="max-h-72 min-h-24 max-lg:max-h-40 max-lg:min-h-16"
           />
+          <SendBlockedNote reason={blocked} />
           {files.files.length > 0 && (
             <div className="px-2.5 pb-2">
               <AttachmentTray attachments={files} />

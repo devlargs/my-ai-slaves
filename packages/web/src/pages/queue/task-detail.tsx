@@ -33,10 +33,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, attempt } from "@/lib/api";
 import { useApi, useRepoName, useTaskSubscription } from "@/lib/hooks";
-import { clearPastes } from "@/lib/pasted-text";
-import { cn, storageGet, storageRemove } from "@/lib/utils";
-import { draftKey, replyDraft, readMessage } from "./drafts";
-import { MessageInput } from "./message-input";
+import { cn, storageGet } from "@/lib/utils";
+import { draftKey, forgetDraft, replyDraft, readMessage, unsendableReason } from "./drafts";
+import { MessageInput, SendBlockedNote } from "./message-input";
 import { MODE_OPTIONS, MODE_TITLE, replyModeDefault } from "./modes";
 
 export function TaskDetail({ task }: { task: TaskView }) {
@@ -195,6 +194,7 @@ export function ReplyBox({
   useEffect(() => setMode(replyModeDefault(taskMode)), [taskMode]);
   const [hasText, setHasText] = useState(() => Boolean(storageGet(draftKey(replyDraft(taskId)))?.trim()));
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const files = useAttachments();
   const library = usePromptLibrary();
   const bound = useBoundPrompts();
@@ -204,13 +204,15 @@ export function ReplyBox({
   const send = async () => {
     const message = readMessage(input, replyDraft(taskId));
     if (!canSend || (!message.trim() && files.ids.length === 0)) return;
+    const reason = unsendableReason(input, replyDraft(taskId));
+    setBlocked(reason);
+    if (reason) return;
     setBusy(true);
     const ok = await attempt(api.replyTask(taskId, message, files.ids, bound.ids, mode, skillRefs(message, repoSkills.skills.map((s) => s.name))));
     setBusy(false);
     if (ok !== undefined) {
       if (input.current) input.current.value = "";
-      storageRemove(draftKey(replyDraft(taskId)));
-      clearPastes(draftKey(replyDraft(taskId)));
+      forgetDraft(replyDraft(taskId));
       setHasText(false);
       skillUse.track("");
       files.clear();
@@ -236,7 +238,10 @@ export function ReplyBox({
             draft={replyDraft(taskId)}
             aria-label="Reply"
             onHasText={setHasText}
-            onText={skillUse.track}
+            onText={(text) => {
+              setBlocked(null);
+              skillUse.track(text);
+            }}
             onPaste={files.onPaste}
             onSubmit={() => void send()}
             placeholder={
@@ -246,6 +251,7 @@ export function ReplyBox({
             }
             className="max-h-56 min-h-16"
           />
+          <SendBlockedNote reason={blocked} />
           {files.files.length > 0 && (
             <div className="px-2.5 pb-2">
               <AttachmentTray attachments={files} />

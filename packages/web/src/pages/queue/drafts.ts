@@ -1,6 +1,6 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { expandPastes, loadPastes } from "@/lib/pasted-text";
-import { storageGet } from "@/lib/utils";
+import { clearPastes, expandPastes, loadPastes, missingPastes } from "@/lib/pasted-text";
+import { storageGet, storageRemove } from "@/lib/utils";
 
 export const CHAIN = "__chain__";
 export const REPO_KEY = "slaves.lastRepo";
@@ -18,6 +18,20 @@ export const replyDraft = (taskId: string) => `reply.${taskId}`;
 export const fullText = (text: string, box: string) => expandPastes(text, loadPastes(draftKey(box)));
 export const readMessage = (input: React.RefObject<HTMLTextAreaElement | null>, box: string) =>
   fullText(input.current?.value ?? "", box);
+/**
+ * Why the box can't be sent yet, or null: a paste marker whose text is gone would reach the CLI as
+ * the literal "[Pasted text #1 …]" instead of what was pasted.
+ */
+export function unsendableReason(input: React.RefObject<HTMLTextAreaElement | null>, box: string): string | null {
+  const missing = missingPastes(input.current?.value ?? "", loadPastes(draftKey(box)));
+  if (missing.length === 0) return null;
+  return `The text behind ${missing.join(", ")} is gone. Paste it again or remove the marker.`;
+}
+/** Remove a box's saved draft and its pastes. */
+export function forgetDraft(box: string) {
+  storageRemove(draftKey(box));
+  clearPastes(draftKey(box));
+}
 
 export const promptCount = (task: TaskView) =>
   task.promptIds.length + (task.repoPromptIds?.length ?? 0) + task.extraRepos.reduce((n, x) => n + x.promptIds.length, 0);

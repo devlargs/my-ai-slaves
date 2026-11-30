@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { addPaste, clearPastes, shouldCollapse } from "@/lib/pasted-text";
+import { addPaste, shouldCollapse } from "@/lib/pasted-text";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
 import { draftKey } from "./drafts";
 
@@ -39,11 +39,10 @@ export function MessageInput({
       defaultValue={initial}
       onInput={(e) => {
         const text = e.currentTarget.value;
+        // An empty box keeps its pastes: cut + paste back or undo can bring the markers back.
+        // The sender clears them once the message is sent.
         if (text) storageSet(draftKey(draft), text);
-        else {
-          storageRemove(draftKey(draft));
-          clearPastes(draftKey(draft));
-        }
+        else storageRemove(draftKey(draft));
         onHasText(text.trim().length > 0);
         onText?.(text);
       }}
@@ -68,6 +67,16 @@ export function MessageInput({
         className,
       )}
     />
+  );
+}
+
+/** Why the box above wasn't sent (a paste marker whose text is gone), shown right under it. */
+export function SendBlockedNote({ reason }: { reason: string | null }) {
+  if (!reason) return null;
+  return (
+    <p aria-live="polite" className="px-3 pb-2 text-[11px] text-danger-ink">
+      {reason}
+    </p>
   );
 }
 
