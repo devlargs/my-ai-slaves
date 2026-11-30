@@ -36,6 +36,10 @@ export interface HubSources {
   /** A task's live output when its view opens (rebuilt from the activity log once the run's buffer is gone). */
   replay(taskId: string): { events: StreamEvent[]; raw: RawLine[] } | Promise<{ events: StreamEvent[]; raw: RawLine[] }>;
   scriptRuns(repoId: string): ScriptRun[];
+  /** False for a task on a hidden repo (Settings → Security): its output is never sent. */
+  taskShown?(taskId: string): Promise<boolean>;
+  /** False for a hidden repo: its script runs are never sent. */
+  repoShown?(repoId: string): Promise<boolean>;
   /** Cloud sync's status, sent when a client subscribes to `cloud`. */
   cloudStatus?(): Promise<CloudStatus>;
 }
@@ -116,6 +120,7 @@ export class WsHub implements Broadcaster, ScriptListener {
       return;
     }
     if (msg.type === "subscribe" && msg.topic === "repo-scripts") {
+      if (sources.repoShown && !(await sources.repoShown(msg.repoId))) return;
       client.scriptRepos.add(msg.repoId);
       this.send(client, { type: "scripts.replay", repoId: msg.repoId, runs: sources.scriptRuns(msg.repoId) });
       return;
@@ -135,6 +140,8 @@ export class WsHub implements Broadcaster, ScriptListener {
     } else if (msg.topic === "cloud") {
       client.cloud = true;
       if (sources.cloudStatus) this.send(client, { type: "cloud.status", status: await sources.cloudStatus() });
+    } else if ((msg.topic === "task" || msg.topic === "task-raw") && sources.taskShown && !(await sources.taskShown(msg.taskId))) {
+      // A hidden repo's task: refused, as if it didn't exist.
     } else if (msg.topic === "task") {
       client.tasks.add(msg.taskId);
       this.send(client, { type: "task.replay", taskId: msg.taskId, events: (await sources.replay(msg.taskId)).events });

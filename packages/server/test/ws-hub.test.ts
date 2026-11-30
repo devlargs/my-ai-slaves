@@ -129,3 +129,27 @@ describe("window focus", () => {
     expect(focused).toBe(3);
   });
 });
+
+describe("hidden repos over the socket", () => {
+  it("refuses a hidden repo's task output and script runs", async () => {
+    const browser = fakeSocket();
+    const hub = new WsHub();
+    hub.setSources({
+      listQueue: async () => [],
+      listAccounts: async () => [],
+      replay: () => ({ events, raw: kept }),
+      scriptRuns: () => [],
+      taskShown: async (id) => id !== "hidden-task",
+      repoShown: async (id) => id !== "hidden-repo",
+    });
+    hub.handle(browser.socket);
+    await browser.say({ type: "subscribe", topic: "task", taskId: "hidden-task" });
+    await browser.say({ type: "subscribe", topic: "task-raw", taskId: "hidden-task" });
+    await browser.say({ type: "subscribe", topic: "repo-scripts", repoId: "hidden-repo" });
+    hub.taskEvent("hidden-task", events[0] as StreamEvent);
+    hub.taskRaw("hidden-task", kept[0] as RawLine);
+    expect(browser.sent).toEqual([]);
+    await browser.say({ type: "subscribe", topic: "task", taskId: "t1" });
+    expect(browser.types()).toEqual(["task.replay"]);
+  });
+});

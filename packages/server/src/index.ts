@@ -123,6 +123,8 @@ hub.setSources({
   listAccounts: () => accounts.list(),
   replay: (taskId) => queue.replayForView(taskId),
   scriptRuns: (repoId) => scripts.replay(repoId),
+  taskShown: (taskId) => queue.isShown(taskId),
+  repoShown: async (repoId) => !(await repos.list()).find((r) => r.id === repoId)?.hidden,
 });
 
 // ── http ────────────────────────────────────────────────────────────────────

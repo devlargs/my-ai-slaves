@@ -34,7 +34,7 @@ import type { PromptLibrary } from "./prompt-library";
 import type { RepoService } from "./repo-service";
 import type { RepoGit } from "./repo-git";
 import { planRun, type ResolvedRepoPrompts, type RunInputs, runFiles } from "./run-plan";
-import { hiddenRepoOf, readHidden, reorderWithin, shownHistory, shownTask } from "./visibility";
+import { activityOnHiddenRepo, hiddenRepoOf, readHidden, reorderWithin, shownActivity, shownHistory, shownTask } from "./visibility";
 
 const LIVE_BUFFER_LIMIT = 5000;
 // Raw lines can be huge (a tool result carrying a whole file), and every task in the queue keeps
@@ -477,11 +477,30 @@ export class QueueService {
     return this.buffers.get(taskId) ?? newBuffer();
   }
 
+  /**
+   * Whether the app may show this task (Settings → Security): not when it is on a hidden repo, in
+   * the queue or in its activity log. A task that is in neither is left to the caller's own 404.
+   */
+  async isShown(taskId: string): Promise<boolean> {
+    const hidden = await readHidden(this.stores);
+    if (hidden.repos.size === 0) return true;
+    const task = (await this.stores.queue.read()).tasks.find((t) => t.id === taskId);
+    if (task && hiddenRepoOf(task, hidden)) return false;
+    return !activityOnHiddenRepo(await this.stores.activity.forTask(taskId), hidden);
+  }
+
+  /** A task's activity log as its History tab shows it: 404 on a hidden repo, hidden subscriptions unnamed. */
+  async activityForView(taskId: string): Promise<ActivityEntry[]> {
+    if (!(await this.isShown(taskId))) throw notFound(`Task "${taskId}" is not in the queue or History.`);
+    return shownActivity(await this.stores.activity.forTask(taskId), await readHidden(this.stores));
+  }
+
   /** What a task view shows on opening: the live buffer, else the output rebuilt from the activity log. */
   async replayForView(taskId: string): Promise<OutputBuffer> {
+    if (!(await this.isShown(taskId))) return newBuffer();
     const buffer = this.buffers.get(taskId);
     if (buffer) return buffer;
-    return { ...newBuffer(), events: eventsFromActivity(await this.stores.activity.forTask(taskId)) };
+    return { ...newBuffer(), events: eventsFromActivity(await this.activityForView(taskId)) };
   }
 
   async publish(): Promise<void> {

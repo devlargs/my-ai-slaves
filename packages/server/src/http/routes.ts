@@ -112,6 +112,16 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     if (reason) return reply.code(423).send({ error: reason, locked: true });
   });
 
+  // Hidden repos and their tasks (Settings → Security) don't exist for the page: every route that
+  // takes a repo or task id answers 404 for them (one hook, so a new route can't forget it).
+  app.addHook("preHandler", async (req) => {
+    const route = req.routeOptions.url ?? "";
+    const id = (req.params as { id?: string } | undefined)?.id;
+    if (!id) return;
+    if (route === "/api/repos/:id" || route.startsWith("/api/repos/:id/")) await repos.getShown(id);
+    else if (route.startsWith("/api/tasks/:id/") && !(await queue.isShown(id))) throw notFound(`Task "${id}" is not in the queue or History.`);
+  });
+
   app.get("/api/session", async () => ({ ok: true, dataDir: stores.paths.root }));
 
   app.get("/api/data/recoveries", () => stores.recoveries);
@@ -198,7 +208,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/repos/:id/path", async (req) => {
     const { path } = parseBody(SetRepoPathRequest, req.body);
     const id = params(req).id;
-    if ((await repos.get(id)).hidden) throw notFound(`No repo "${id}".`);
     if (queue.busyRepoIds().has(id)) throw conflict("A task is running in this repo. Let it finish first.");
     const view = await repos.setPath(id, path);
     void queue.tick();
@@ -283,9 +292,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   // The repo's own Claude Code skills / custom commands (.claude/skills, .claude/commands), read-only.
   app.get("/api/repos/:id/skills", async (req) => {
-    const repo = await repos.get(params(req).id);
-    if (repo.hidden) throw notFound(`No repo "${repo.id}".`);
-    return listRepoSkills(repo);
+    return listRepoSkills(await repos.get(params(req).id));
   });
   app.get("/api/repos/:id/scripts", async (req) => scripts.list(await repos.get(params(req).id)));
   app.post("/api/repos/:id/scripts/run", async (req) => {
@@ -312,8 +319,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   app.get("/api/repos/:id/github-issues", async (req) => {
     const id = params(req).id;
-    const repo = (await repos.list()).find((r) => r.id === id);
-    if (!repo || repo.hidden) throw notFound(`No repo "${id}".`);
     const { githubIssuePolling } = await stores.settings.read();
     return { polling: githubIssuePolling, ...issues.status(id) };
   });
@@ -366,7 +371,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/prompt/preview", async (req) => {
     const body = parseBody(PromptPreviewRequest, req.body);
     if (!body.message.trim() && !body.attachmentIds?.length) return { prompt: "", layers: [] };
-    const extras = await repos.extras(await repos.get(body.repo), body.extraRepos);
+    const extras = await repos.extras(await repos.getShown(body.repo), body.extraRepos);
     const files = await attachments.resolve(body.attachmentIds);
     const bound = await prompts.resolve(await prompts.validate(body.promptIds));
     const repoPrompts = await repos.prompts(body.repo);
@@ -415,7 +420,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     await queue.reply(params(req).id, body.message, body.attachmentIds, body.promptIds, body.mode, body.skills);
     return { ok: true };
   });
-  app.get("/api/tasks/:id/history", (req) => stores.activity.forTask(params(req).id));
+  app.get("/api/tasks/:id/history", (req) => queue.activityForView(params(req).id));
   app.get("/api/tasks/:id/diff", (req) => queue.diff(params(req).id));
   app.post("/api/tasks/:id/finish", async (req) => {
     await queue.markFinished(params(req).id);

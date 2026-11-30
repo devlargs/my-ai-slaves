@@ -1,4 +1,4 @@
-import type { HistoryItem, Task, UsageRecord, Visibility } from "@my-ai-slaves/shared";
+import type { ActivityEntry, HistoryItem, Task, UsageRecord, Visibility } from "@my-ai-slaves/shared";
 import type { DataStores } from "../storage/data-stores";
 
 /**
@@ -45,6 +45,47 @@ export function shownTask<T extends Pick<Task, "currentAccount" | "accountOverri
     accountOverride: gone(task.accountOverride) ? null : task.accountOverride,
     session: task.session && gone(task.session.account) ? { ...task.session, account: "" } : task.session,
   };
+}
+
+/**
+ * Whether a task's activity puts it on a hidden repo: an entry's repo, or one of the other repos it
+ * was queued with (`queued` data's `extraRepos`). Such a task is answered like one that doesn't exist.
+ */
+export function activityOnHiddenRepo(entries: readonly ActivityEntry[], hidden: Hidden): boolean {
+  if (hidden.repos.size === 0) return false;
+  return entries.some((e) => {
+    if (hidden.repos.has(e.repo)) return true;
+    const extras = e.data?.extraRepos;
+    return Array.isArray(extras) && extras.some((x) => hidden.repos.has(String((x as { repo?: unknown })?.repo ?? "")));
+  });
+}
+
+const HIDDEN_ACCOUNT = "a hidden subscription";
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A task's activity as the app may show it: a hidden subscription's id is blanked (`account: null`,
+ * "" wherever data holds it) and written as "a hidden subscription" in the text.
+ */
+export function shownActivity(entries: ActivityEntry[], hidden: Hidden): ActivityEntry[] {
+  if (hidden.accounts.size === 0) return entries;
+  const ids = [...hidden.accounts].sort((a, b) => b.length - a.length).map(escapeRegExp);
+  const pattern = new RegExp(`(?<![\\w-])(?:${ids.join("|")})(?![\\w-])`, "g");
+  const names = (text: string) => text.replace(pattern, HIDDEN_ACCOUNT);
+  const scrub = (value: unknown): unknown => {
+    if (typeof value === "string") return hidden.accounts.has(value) ? "" : value;
+    if (Array.isArray(value)) return value.map(scrub);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrub(v)]));
+    return value;
+  };
+  return entries.map((e) => {
+    return {
+      ...e,
+      account: e.account !== null && hidden.accounts.has(e.account) ? null : e.account,
+      detail: names(e.detail),
+      ...(e.data !== undefined ? { data: scrub(e.data) as Record<string, unknown> } : {}),
+    };
+  });
 }
 
 export function shownHistory(items: HistoryItem[], hidden: Hidden): HistoryItem[] {

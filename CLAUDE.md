@@ -210,7 +210,9 @@ desktop app also uses 3005 and refuses to start if it's taken).
 - **Hidden repos and subscriptions (Settings → Security, a collapsed accordion below Desktop app):** `hidden` on a
   repo (`repos.json`) or account (`accounts.json`). The server leaves hidden ones out of every response
   (`services/visibility.ts`: repo and account lists, chains, tasks, history, usage, notifications); only
-  `GET/PUT /api/visibility` lists them. A hidden subscription stays logged in and is skipped by every chain; a hidden repo's queued tasks wait until it is shown again. Chain and order edits keep hidden ones in
+  `GET/PUT /api/visibility` lists them. Every `/api/repos/:id/*` and `/api/tasks/:id/*` route answers 404 for a hidden
+  repo (one `preHandler` hook in routes.ts; the WS hub refuses its `task` / `task-raw` / `repo-scripts` subscriptions), and
+  a task's activity names a hidden subscription nowhere (`shownActivity`). A hidden subscription stays logged in and is skipped by every chain; a hidden repo's queued tasks wait until it is shown again. Chain and order edits keep hidden ones in
   place. New lists or endpoints that name a repo or account must filter the same way.
 - **GitHub issues → tasks** (`services/github-issues.ts`): only through the `gh` CLI's own login (no token is
   stored or read), only while the app is open and Settings → General "Allow issue polling" is on: every `githubIssuePollMinutes` (Settings, default 2),

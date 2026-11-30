@@ -91,6 +91,13 @@ export class RepoService {
     return repo;
   }
 
+  /** A repo the app may show: a hidden one (Settings → Security) answers like one that doesn't exist. */
+  async getShown(id: string): Promise<Repo> {
+    const repo = await this.get(id);
+    if (repo.hidden) throw notFound(`No repo "${id}".`);
+    return repo;
+  }
+
   /**
    * The other repos of a cross-repo task: registered, not the main one, and on the same machine
    * (one CLI run reaches them all). Returned in the order given, duplicates dropped.

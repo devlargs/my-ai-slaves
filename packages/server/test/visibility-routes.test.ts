@@ -1,0 +1,200 @@
+/**
+ * Hidden repos and subscriptions (Settings → Security) through the real routes: every route that takes
+ * a repo or task id answers 404 for a hidden repo, and no response names a hidden subscription.
+ */
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { ActivityEntry, TaskView } from "@my-ai-slaves/shared";
+import Fastify, { type FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { registerRoutes } from "../src/http/routes";
+import { LoginService } from "../src/login/login-service";
+import { createAdapters } from "../src/providers";
+import { AccountService } from "../src/services/account-service";
+import { CloudSync } from "../src/services/cloud/cloud-sync";
+import { GithubIssueWatcher } from "../src/services/github-issues";
+import { PromptAssembler } from "../src/services/prompt-assembler";
+import { PromptLibrary } from "../src/services/prompt-library";
+import { QueueService } from "../src/services/queue-service";
+import { RepoActions } from "../src/services/repo-actions";
+import { RepoGit } from "../src/services/repo-git";
+import { RepoService } from "../src/services/repo-service";
+import { ScriptService } from "../src/services/script-service";
+import { AttachmentStore } from "../src/storage/attachment-store";
+import { openDataStores } from "../src/storage/data-stores";
+import { WsHub } from "../src/ws/hub";
+import { fakeCli, memoryLogger, tempDir } from "./helpers";
+
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+
+async function makeGitRepo(parent: string, name: string): Promise<string> {
+  const repo = join(parent, name);
+  await mkdir(repo, { recursive: true });
+  sh(repo, "init", "-q", "-b", "main");
+  sh(repo, "config", "user.email", "t@example.com");
+  sh(repo, "config", "user.name", "T");
+  await writeFile(join(repo, "README.md"), "hi\n");
+  sh(repo, "add", ".");
+  sh(repo, "commit", "-q", "-m", "init");
+  return realpath(repo);
+}
+
+async function waitFor(fn: () => Promise<boolean>, timeoutMs = 15000): Promise<void> {
+  const start = Date.now();
+  while (!(await fn())) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const apps: FastifyInstance[] = [];
+const queues: QueueService[] = [];
+afterEach(async () => {
+  for (const q of queues.splice(0)) await q.shutdown();
+  for (const a of apps.splice(0)) await a.close();
+});
+
+async function app() {
+  const claude = fakeCli("fake-claude");
+  if (process.platform !== "win32") await chmod(claude, 0o755);
+  const dir = await tempDir();
+  const { stores } = await openDataStores({ dataDir: join(dir, "data"), logger: memoryLogger() });
+  await stores.settings.update((st) => {
+    st.providers["claude-code"].binary = claude;
+  });
+  const adapters = createAdapters();
+  const hub = new WsHub();
+  const accounts = new AccountService(stores, adapters, hub);
+  const repos = new RepoService(stores);
+  const git = new RepoGit();
+  const attachments = new AttachmentStore(stores.paths.attachmentsDir);
+  const prompts = new PromptLibrary(stores);
+  const scripts = new ScriptService(hub);
+  const assembler = new PromptAssembler({ globalBasePrompt: async () => (await stores.settings.read()).basePrompt });
+  const queue = new QueueService({ stores, accounts, repos, git, assembler, adapters, broadcaster: hub, attachments, prompts });
+  const issues = new GithubIssueWatcher({ stores, repos, queue });
+  const actions = new RepoActions((repoId) => queue.busyRepoIds().has(repoId));
+  const logins = new LoginService(stores, accounts, adapters, { loginUpdated: () => {}, onLoggedIn: () => {} });
+  const cloud = new CloudSync({
+    stores,
+    accounts,
+    repos,
+    prompts,
+    storeFactory: () => {
+      throw new Error("no cloud in this test");
+    },
+    busyRepoIds: () => queue.busyRepoIds(),
+    runningTasks: () => queue.runningTasks(),
+    onStatus: () => {},
+    env: {},
+  });
+  const server = Fastify({ logger: false });
+  registerRoutes(server, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud });
+  await server.ready();
+  apps.push(server);
+  queues.push(queue);
+  await cloud.prepare();
+  await queue.init();
+  const api = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: unknown) => {
+    const res = await server.inject({ method, url, payload: payload as object | undefined });
+    return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+  };
+  return { dir, stores, accounts, repos, queue, api };
+}
+
+describe("hidden repos and subscriptions through the routes", () => {
+  it("404 for every per-repo and per-task route of a hidden repo; a hidden subscription is never named", async () => {
+    const t = await app();
+    await t.accounts.create("work", "claude-code");
+    await t.accounts.create("spare", "claude-code");
+    const shown = await t.repos.register(await makeGitRepo(t.dir, "shown-repo"));
+    const secret = await t.repos.register(await makeGitRepo(t.dir, "secret-repo"));
+    for (const r of [shown, secret]) await t.repos.update(r.id, { accountChain: ["work", "spare"] });
+    const visible = await t.queue.create({ repo: shown.id, message: "visible task" });
+    const hiddenTask = await t.queue.create({ repo: secret.id, message: "SECRET task" });
+    const status = async (id: string) => (await t.stores.queue.read()).tasks.find((x) => x.id === id)?.status;
+    await waitFor(async () => (await status(visible.id)) === "needs-review" && (await status(hiddenTask.id)) === "needs-review");
+    const prompt = await t.api("POST", `/api/repos/${secret.id}/prompts`, { name: "p", body: "b" });
+    expect(prompt.status).toBe(201);
+
+    expect((await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: true })).status).toBe(200);
+    expect((await t.api("PUT", "/api/visibility", { kind: "account", id: "work", hidden: true })).status).toBe(200);
+
+    const repoRoutes: [method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown][] = [
+      ["PATCH", "", { name: "renamed" }],
+      ["DELETE", ""],
+      ["POST", "/path", { path: t.dir }],
+      ["POST", "/check"],
+      ["GET", "/graph"],
+      ["GET", "/pulls"],
+      ["POST", "/git/undo"],
+      ["POST", "/git/redo"],
+      ["POST", "/git/pull", { mode: "merge" }],
+      ["POST", "/git/branch", { name: "x" }],
+      ["POST", "/git/stage", { paths: ["README.md"] }],
+      ["POST", "/git/unstage", { paths: ["README.md"] }],
+      ["POST", "/git/commit", { summary: "x" }],
+      ["POST", "/git/ref", { action: "checkout", ref: "main" }],
+      ["GET", "/rebase-plan?onto=main"],
+      ["GET", "/compare/abcdef1"],
+      ["GET", "/wip"],
+      ["GET", "/commits/abcdef1"],
+      ["GET", "/skills"],
+      ["GET", "/scripts"],
+      ["POST", "/scripts/run", { script: "build" }],
+      ["POST", "/scripts/stop", { script: "build" }],
+      ["GET", "/github-issues"],
+      ["GET", "/prompts"],
+      ["POST", "/prompts", { name: "p", body: "b" }],
+      ["PUT", "/prompts/order", { ids: [] }],
+      ["PATCH", `/prompts/${prompt.body.id}`, { name: "q" }],
+      ["DELETE", `/prompts/${prompt.body.id}`],
+    ];
+    for (const [method, path, body] of repoRoutes) {
+      const res = await t.api(method, `/api/repos/${secret.id}${path}`, body);
+      expect({ route: `${method} ${path}`, status: res.status }).toEqual({ route: `${method} ${path}`, status: 404 });
+    }
+    // The shown repo still answers.
+    expect((await t.api("GET", `/api/repos/${shown.id}/graph`)).status).toBe(200);
+    expect((await t.api("GET", `/api/repos/${shown.id}/prompts`)).status).toBe(200);
+    expect((await t.api("POST", "/api/prompt/preview", { repo: secret.id, message: "hi" })).status).toBe(404);
+
+    const taskRoutes: [method: "GET" | "POST", path: string, body?: unknown][] = [
+      ["GET", "/history"],
+      ["GET", "/diff"],
+      ["POST", "/cancel"],
+      ["POST", "/retry"],
+      ["POST", "/restore"],
+      ["POST", "/reply", { message: "more" }],
+      ["POST", "/finish"],
+      ["POST", "/discard", {}],
+    ];
+    for (const [method, path, body] of taskRoutes) {
+      const res = await t.api(method, `/api/tasks/${hiddenTask.id}${path}`, body);
+      expect({ route: `${method} ${path}`, status: res.status }).toEqual({ route: `${method} ${path}`, status: 404 });
+    }
+    expect(await t.queue.replayForView(hiddenTask.id)).toEqual({ events: [], raw: [], rawChars: 0 });
+    expect(await t.queue.isShown(hiddenTask.id)).toBe(false);
+    // Still on disk, untouched.
+    expect(await status(hiddenTask.id)).toBe("needs-review");
+
+    // The visible task ran on the hidden "work": its history never names it.
+    expect((await t.api("GET", `/api/tasks/${visible.id}/diff`)).status).toBe(200);
+    const history = await t.api("GET", `/api/tasks/${visible.id}/history`);
+    expect(history.status).toBe(200);
+    const entries = history.body as ActivityEntry[];
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.some((e) => e.event === "started" && e.account === null)).toBe(true);
+    expect(JSON.stringify(entries)).not.toMatch(/(?<![\w-])work(?![\w-])/);
+    expect(entries.find((e) => e.event === "started")?.detail).toContain("a hidden subscription");
+    const tasks = (await t.api("GET", "/api/tasks")).body as TaskView[];
+    expect(tasks.map((x) => x.id)).toEqual([visible.id]);
+    expect(JSON.stringify(tasks)).not.toMatch(/(?<![\w-])work(?![\w-])/);
+
+    // Shown again: everything answers as before.
+    await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: false });
+    expect((await t.api("GET", `/api/repos/${secret.id}/prompts`)).status).toBe(200);
+    expect((await t.api("GET", `/api/tasks/${hiddenTask.id}/history`)).status).toBe(200);
+  });
+});
