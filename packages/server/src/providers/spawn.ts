@@ -246,6 +246,19 @@ export function runToCompletion(
   });
 }
 
+/** Most of a tool's input or output a live event carries (the live output's full view). */
+export const TOOL_TEXT_MAX = 6000;
+
+/**
+ * The full text of a tool input/output, line breaks kept, capped at `max`. Undefined when it adds
+ * nothing to the one-line `summary` already sent.
+ */
+export function fullText(value: unknown, summary: string, max = TOOL_TEXT_MAX): string | undefined {
+  const text = (typeof value === "string" ? value : value == null ? "" : (JSON.stringify(value, null, 2) ?? "")).trim();
+  if (!text || text === summary) return undefined;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /** Short, single-line preview of a value for activity/tool summaries. */
 export function preview(value: unknown, max = 160): string {
   const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";

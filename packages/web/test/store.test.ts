@@ -64,6 +64,14 @@ describe("live output reduction", () => {
     ]);
   });
 
+  it("keeps a tool's whole input and output for the full view", () => {
+    const live = reduce([
+      { kind: "tool-start", callId: "t", tool: "Bash", summary: "long…", detail: "long command\nline 2" },
+      { kind: "tool-end", callId: "t", ok: true, summary: "out…", output: "out\nmore" },
+    ]);
+    expect(live.items[0]).toMatchObject({ detail: "long command\nline 2", output: "out\nmore", result: "out…", ok: true });
+  });
+
   it("replaces a finished tool's item instead of mutating it, so memoized rows re-render", () => {
     const live = reduce([{ kind: "tool-start", callId: "t", tool: "Read", summary: "" }]);
     const before = live.items[0];

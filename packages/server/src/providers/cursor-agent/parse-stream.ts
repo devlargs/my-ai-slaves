@@ -1,5 +1,5 @@
 import type { StreamEvent, TokenUsage } from "@my-ai-slaves/shared";
-import { type ExitInfo, preview, type StreamParser } from "../spawn";
+import { type ExitInfo, fullText, preview, type StreamParser } from "../spawn";
 import type { RunResult } from "../types";
 import { fromCamelUsage } from "../usage";
 import { detectCursorLimit, detectCursorLoggedOut } from "./detect-limit";
@@ -88,8 +88,10 @@ export class CursorStreamParser implements StreamParser {
         const tool = describeTool((msg.tool_call ?? {}) as Json);
         if (msg.subtype === "started") {
           const events = this.flushText();
-          const summary = preview(tool.args.path ?? tool.args.command ?? tool.args.pattern ?? tool.args.query ?? tool.args, 140);
-          events.push({ kind: "tool-start", callId: String(msg.call_id), tool: tool.name, summary });
+          const input = tool.args.path ?? tool.args.command ?? tool.args.pattern ?? tool.args.query ?? tool.args;
+          const summary = preview(input, 140);
+          const detail = fullText(input, summary);
+          events.push({ kind: "tool-start", callId: String(msg.call_id), tool: tool.name, summary, ...(detail ? { detail } : {}) });
           if (FILE_EDIT_KEYS.has(tool.key) && typeof tool.args.path === "string") {
             events.push({ kind: "file-edit", path: tool.args.path });
           }
@@ -97,10 +99,10 @@ export class CursorStreamParser implements StreamParser {
         }
         if (msg.subtype === "completed") {
           const ok = tool.result ? "success" in tool.result : true;
-          const detail = ok
-            ? preview(tool.result?.success?.path ?? tool.result?.success ?? "", 160)
-            : preview(tool.result?.error ?? tool.result ?? "", 160);
-          return [{ kind: "tool-end", callId: String(msg.call_id), ok, summary: detail }];
+          const result = ok ? (tool.result?.success?.path ?? tool.result?.success ?? "") : (tool.result?.error ?? tool.result ?? "");
+          const summary = preview(result, 160);
+          const output = fullText(result, summary);
+          return [{ kind: "tool-end", callId: String(msg.call_id), ok, summary, ...(output ? { output } : {}) }];
         }
         return [];
       }

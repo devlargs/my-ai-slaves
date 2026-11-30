@@ -81,6 +81,21 @@ describe("ClaudeStreamParser", () => {
     expect(p.finish(ok, "")).toEqual({ outcome: "success", sessionId: "s1", resultText: "Done", costUsd: 0.5 });
   });
 
+  it("keeps a tool's whole command and output for the full view, only when longer than the preview", () => {
+    const p = new ClaudeStreamParser("auto");
+    const command = `for r in 1 2 3; do\n  echo "== $r"; ${"x".repeat(200)}\ndone`;
+    const output = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
+    const events = lines(p, [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }, { type: "tool_use", id: "t2", name: "Read", input: { file_path: "a.ts" } }] }, parent_tool_use_id: null },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: false, content: output }, { type: "tool_result", tool_use_id: "t2", is_error: false, content: "ok" }] }, parent_tool_use_id: null },
+    ]);
+    expect(events[0]).toMatchObject({ kind: "tool-start", detail: command });
+    expect((events[0] as any).summary.length).toBeLessThanOrEqual(140);
+    expect(events[1]).not.toHaveProperty("detail");
+    expect(events[2]).toMatchObject({ kind: "tool-end", output });
+    expect(events[3]).not.toHaveProperty("output");
+  });
+
   it("takes token usage from the result's modelUsage (subagents included), else its usage", () => {
     const p = new ClaudeStreamParser("auto");
     lines(p, [

@@ -17,7 +17,17 @@ import { isWindowActive, onWindowActive } from "./window-active";
 export type LiveItem =
   | { type: "init"; model: string; permissionMode: string; sessionId: string }
   | { type: "message"; text: string }
-  | { type: "tool"; callId: string; tool: string; summary: string; ok: boolean | null; result: string | null }
+  | {
+      type: "tool";
+      callId: string;
+      tool: string;
+      summary: string;
+      ok: boolean | null;
+      result: string | null;
+      /** The whole input / result, for the full view (only when longer than the one-line previews). */
+      detail?: string;
+      output?: string;
+    }
   | { type: "file-edit"; path: string }
   | { type: "warning"; text: string }
   | { type: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[]; skills?: string[] };
@@ -54,12 +64,22 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
       break;
     case "tool-start":
       flushStreaming();
-      items.push({ type: "tool", callId: event.callId, tool: event.tool, summary: event.summary, ok: null, result: null });
+      items.push({
+        type: "tool",
+        callId: event.callId,
+        tool: event.tool,
+        summary: event.summary,
+        ok: null,
+        result: null,
+        ...(event.detail ? { detail: event.detail } : {}),
+      });
       break;
     case "tool-end": {
       const index = items.findLastIndex((i) => i.type === "tool" && i.callId === event.callId);
       const item = items[index];
-      if (item && item.type === "tool") items[index] = { ...item, ok: event.ok, result: event.summary || null };
+      if (item && item.type === "tool") {
+        items[index] = { ...item, ok: event.ok, result: event.summary || null, ...(event.output ? { output: event.output } : {}) };
+      }
       break;
     }
     case "file-edit":

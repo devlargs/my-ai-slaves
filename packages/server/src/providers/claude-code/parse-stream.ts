@@ -1,6 +1,6 @@
 import { formatLocalIso, type StreamEvent, type TokenUsage, type UsageLimits, type UsageWindow } from "@my-ai-slaves/shared";
 import { epochToIso } from "../reset-time";
-import { type ExitInfo, preview, type StreamParser } from "../spawn";
+import { type ExitInfo, fullText, preview, type StreamParser } from "../spawn";
 import type { RunResult } from "../types";
 import { addUsage, emptyUsage, fromAnthropicUsage, fromClaudeModelUsage, hasTokens } from "../usage";
 import { type ClaudeRunFacts, detectClaudeLimit, detectClaudeLoggedOut } from "./detect-limit";
@@ -9,13 +9,18 @@ const FILE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 type Json = Record<string, any>;
 
-function summarizeToolInput(name: string, input: Json | undefined): string {
+/** What a tool call is shown as: the field that says what it does (a path, a command…), else its arguments. */
+function toolInputText(name: string, input: Json | undefined): unknown {
   if (!input) return "";
   // A repo skill / command being used: shown as `/<name> <args>`, like you'd type it.
-  if (name === "Skill" && typeof input.skill === "string") return preview(`/${input.skill}${input.args ? ` ${input.args}` : ""}`, 140);
+  if (name === "Skill" && typeof input.skill === "string") return `/${input.skill}${input.args ? ` ${input.args}` : ""}`;
   const pick = input.file_path ?? input.notebook_path ?? input.path ?? input.command ?? input.pattern ?? input.url ??
     input.description ?? input.prompt;
-  return preview(pick ?? input, 140);
+  return pick ?? input;
+}
+
+function summarizeToolInput(name: string, input: Json | undefined): string {
+  return preview(toolInputText(name, input), 140);
 }
 
 function toolResultText(content: unknown): string {
@@ -127,12 +132,9 @@ export class ClaudeStreamParser implements StreamParser {
         for (const block of content) {
           if (block.type === "text" && block.text) events.push({ kind: "message", text: block.text });
           if (block.type === "tool_use") {
-            events.push({
-              kind: "tool-start",
-              callId: block.id,
-              tool: block.name,
-              summary: summarizeToolInput(block.name, block.input),
-            });
+            const summary = summarizeToolInput(block.name, block.input);
+            const detail = fullText(toolInputText(block.name, block.input), summary);
+            events.push({ kind: "tool-start", callId: block.id, tool: block.name, summary, ...(detail ? { detail } : {}) });
             const path = block.input?.file_path ?? block.input?.notebook_path;
             if (FILE_EDIT_TOOLS.has(block.name) && path) events.push({ kind: "file-edit", path });
           }
@@ -146,12 +148,12 @@ export class ClaudeStreamParser implements StreamParser {
         if (!Array.isArray(content)) return [];
         return content
           .filter((b: Json) => b.type === "tool_result")
-          .map((b: Json) => ({
-            kind: "tool-end" as const,
-            callId: b.tool_use_id,
-            ok: !b.is_error,
-            summary: preview(toolResultText(b.content), 160),
-          }));
+          .map((b: Json) => {
+            const text = toolResultText(b.content);
+            const summary = preview(text, 160);
+            const output = fullText(text, summary);
+            return { kind: "tool-end" as const, callId: b.tool_use_id, ok: !b.is_error, summary, ...(output ? { output } : {}) };
+          });
       }
 
       case "rate_limit_event": {

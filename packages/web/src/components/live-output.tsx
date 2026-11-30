@@ -1,6 +1,7 @@
 import {
   AlertTriangleIcon,
   CheckIcon,
+  ChevronRightIcon,
   CpuIcon,
   FilePenIcon,
   LibraryBigIcon,
@@ -17,7 +18,7 @@ import { Markdown } from "@/components/markdown";
 import { SkillMark } from "@/components/skill-picker";
 import { Switch } from "@/components/ui/switch";
 import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/store";
-import { cn } from "@/lib/utils";
+import { cn, storageGet, storageSet } from "@/lib/utils";
 
 const NO_ITEMS: LiveItem[] = [];
 const NO_RAW: LiveState["raw"] = [];
@@ -32,6 +33,9 @@ export interface UserLabels {
 }
 const TASK_LABELS: UserLabels = { first: "Your task", reply: "Your reply" };
 
+/** The "Full view" switch is remembered across tasks and reloads. */
+const FULL_VIEW_KEY = "live-output-full-view";
+
 export function LiveOutput({
   taskId,
   labels = TASK_LABELS,
@@ -42,6 +46,11 @@ export function LiveOutput({
   emptyText?: string;
 }) {
   const [raw, setRaw] = useState(false);
+  const [full, setFullState] = useState(() => storageGet(FULL_VIEW_KEY) === "1");
+  const setFull = (on: boolean) => {
+    setFullState(on);
+    storageSet(FULL_VIEW_KEY, on ? "1" : "0");
+  };
   const [itemLimit, setItemLimit] = useState(ITEM_WINDOW);
   const [rawLimit, setRawLimit] = useState(RAW_WINDOW);
   // The CLI's raw lines are most of what a run sends, and only this view shows them: they are
@@ -66,7 +75,7 @@ export function LiveOutput({
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [itemCount, rawCount, streamingLength, raw]);
+  }, [itemCount, rawCount, streamingLength, raw, full]);
 
   const showEarlier = (hidden: number, step: number, more: (step: number) => void) =>
     hidden > 0 && (
@@ -84,8 +93,17 @@ export function LiveOutput({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-end gap-2 pb-2.5">
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none">
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 pb-2.5">
+        {!raw && (
+          <label
+            className="flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-muted-foreground select-none"
+            title="Show every command and tool output in full, instead of one line each"
+          >
+            Full view
+            <Switch checked={full} onCheckedChange={setFull} />
+          </label>
+        )}
+        <label className="flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-muted-foreground select-none">
           Raw output
           <Switch checked={raw} onCheckedChange={setRaw} />
         </label>
@@ -111,12 +129,12 @@ export function LiveOutput({
             ))}
           </pre>
         ) : (
-          <div className="flex max-w-3xl flex-col gap-2 px-4 py-3.5">
+          <div className={cn("flex flex-col gap-2 px-4 py-3.5", !full && "max-w-3xl")}>
             {showEarlier(hiddenItems, ITEM_WINDOW * 2, (step) => setItemLimit((n) => n + step))}
             {shownItems.map((item, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: append-only
               <div key={hiddenItems + i} className="offscreen-skip">
-                <LiveRow item={item} labels={labels} />
+                <LiveRow item={item} labels={labels} full={full} />
               </div>
             ))}
             {streaming && (
@@ -172,7 +190,7 @@ const RawRow = memo(function RawRow({ line }: { line: LiveState["raw"][number] }
 
 // Items never change once added (a finished tool call is replaced by a new object), so a row
 // re-renders only when its own item does, and old messages aren't re-parsed on every token.
-const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels: UserLabels }) {
+const LiveRow = memo(function LiveRow({ item, labels, full }: { item: LiveItem; labels: UserLabels; full: boolean }) {
   switch (item.type) {
     case "user":
       return (
@@ -185,13 +203,13 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
               {item.prompts.length > 0 && (
                 <span className="flex min-w-0 items-center gap-1" title="Prompts sent with it">
                   <LibraryBigIcon className="size-3 shrink-0" />
-                  <span className="truncate">{item.prompts.join(", ")}</span>
+                  <span className={full ? "break-words" : "truncate"}>{item.prompts.join(", ")}</span>
                 </span>
               )}
               {item.attachments.length > 0 && (
                 <span className="flex min-w-0 items-center gap-1" title="Attached files">
                   <PaperclipIcon className="size-3 shrink-0" />
-                  <span className="truncate">{item.attachments.map((a) => a.name).join(", ")}</span>
+                  <span className={full ? "break-all" : "truncate"}>{item.attachments.map((a) => a.name).join(", ")}</span>
                 </span>
               )}
             </div>
@@ -202,40 +220,11 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
     case "message":
       return <Markdown className="py-0.5">{item.text}</Markdown>;
     case "tool":
-      return (
-        <div
-          className={cn(
-            "flex items-start gap-2 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-ink-2",
-            item.tool === "Skill" ? "bg-signal-soft" : "bg-paper-2",
-          )}
-        >
-          {item.ok === null ? (
-            <LoaderIcon className="pause-when-inactive mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground" />
-          ) : item.ok ? (
-            <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-ink" />
-          ) : (
-            <XIcon className="mt-0.5 size-3 shrink-0 text-danger-ink" />
-          )}
-          {item.tool === "Skill" ? (
-            <SparklesIcon className="mt-0.5 size-3 shrink-0 text-signal-ink" />
-          ) : (
-            <WrenchIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
-          )}
-          <span className="font-medium text-ink">{item.tool}</span>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={item.summary}>
-            {item.summary}
-          </span>
-          {item.result && item.ok === false && (
-            <span className="max-w-[40%] truncate text-danger-ink" title={item.result}>
-              {item.result}
-            </span>
-          )}
-        </div>
-      );
+      return <ToolRow item={item} full={full} />;
     case "file-edit":
       return (
-        <div className="flex items-center gap-2 px-2.5 font-mono text-[11px] text-signal-ink">
-          <FilePenIcon className="size-3" />
+        <div className="flex items-start gap-2 px-2.5 font-mono text-[11px] break-all text-signal-ink">
+          <FilePenIcon className="mt-0.5 size-3 shrink-0" />
           {item.path}
         </div>
       );
@@ -255,3 +244,78 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
       );
   }
 });
+
+/**
+ * One tool call. Compact: a line each (command and error cut to fit); a click opens that one call.
+ * Full view (or opened): the whole input, wrapped, and the tool's output below it.
+ */
+function ToolRow({ item, full }: { item: Extract<LiveItem, { type: "tool" }>; full: boolean }) {
+  const [opened, setOpened] = useState(false);
+  const input = item.detail ?? item.summary;
+  const output = item.output ?? item.result;
+  // Worth opening only when there's more than the one line already shows.
+  const more = Boolean(item.detail || item.output || (item.result && item.ok !== false));
+  const open = full || opened;
+  const skill = item.tool === "Skill";
+  const head = (
+    <>
+      {item.ok === null ? (
+        <LoaderIcon className="pause-when-inactive mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground" />
+      ) : item.ok ? (
+        <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-ink" />
+      ) : (
+        <XIcon className="mt-0.5 size-3 shrink-0 text-danger-ink" />
+      )}
+      {skill ? (
+        <SparklesIcon className="mt-0.5 size-3 shrink-0 text-signal-ink" />
+      ) : (
+        <WrenchIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+      )}
+      <span className="shrink-0 font-medium text-ink">{item.tool}</span>
+      {open ? (
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-muted-foreground [overflow-wrap:anywhere]">{input}</span>
+      ) : (
+        <>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={item.summary}>
+            {item.summary}
+          </span>
+          {item.result && item.ok === false && (
+            <span className="max-w-[40%] truncate text-danger-ink" title={item.result}>
+              {item.result}
+            </span>
+          )}
+        </>
+      )}
+      {!full && more && (
+        <ChevronRightIcon
+          className={cn("mt-0.5 size-3 shrink-0 text-muted-foreground transition-transform", opened && "rotate-90")}
+        />
+      )}
+    </>
+  );
+  const rowClass = cn(
+    "flex w-full items-start gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] text-ink-2",
+    !full && more && "cursor-pointer hover:bg-paper-3",
+  );
+  return (
+    <div className={cn("overflow-hidden rounded-md", skill ? "bg-signal-soft" : "bg-paper-2")}>
+      {!full && more ? (
+        <button type="button" className={rowClass} aria-expanded={opened} onClick={() => setOpened((o) => !o)}>
+          {head}
+        </button>
+      ) : (
+        <div className={rowClass}>{head}</div>
+      )}
+      {open && output && (
+        <pre
+          className={cn(
+            "scroll-quiet max-h-80 overflow-auto border-t border-rule px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]",
+            item.ok === false ? "text-danger-ink" : "text-muted-foreground",
+          )}
+        >
+          {output}
+        </pre>
+      )}
+    </div>
+  );
+}

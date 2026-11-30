@@ -104,8 +104,9 @@ export function eventsFromActivity(entries: readonly ActivityEntry[]): StreamEve
         const summary = e.detail.startsWith(`${tool}: `) ? e.detail.slice(tool.length + 2) : e.detail;
         const callId = typeof data.callId === "string" ? data.callId : `logged-${calls}`;
         calls++;
+        const detail = typeof data.input === "string" && data.input ? data.input : undefined;
         // Tool results aren't logged: the call is shown as finished.
-        events.push({ kind: "tool-start", callId, tool, summary }, { kind: "tool-end", callId, ok: true, summary: "" });
+        events.push({ kind: "tool-start", callId, tool, summary, ...(detail ? { detail } : {}) }, { kind: "tool-end", callId, ok: true, summary: "" });
         break;
       }
       case "file-edit":
@@ -1453,7 +1454,7 @@ export class QueueService {
         this.log({ ...base, event: "message", detail: preview(event.text, 200), data: { text: event.text } });
         break;
       case "tool-start":
-        this.log({ ...base, event: "tool-call", detail: `${event.tool}: ${event.summary}`.slice(0, 300), data: { callId: event.callId, tool: event.tool } });
+        this.log({ ...base, event: "tool-call", detail: `${event.tool}: ${event.summary}`.slice(0, 300), data: { callId: event.callId, tool: event.tool, ...(event.detail ? { input: event.detail } : {}) } });
         break;
       case "file-edit":
         this.log({ ...base, event: "file-edit", detail: event.path });

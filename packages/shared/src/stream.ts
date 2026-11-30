@@ -8,8 +8,13 @@ export type StreamEvent =
   | { kind: "text-delta"; text: string }
   /** A complete assistant message. Replaces any text-delta accumulated since the last message/tool. */
   | { kind: "message"; text: string }
-  | { kind: "tool-start"; callId: string; tool: string; summary: string }
-  | { kind: "tool-end"; callId: string; ok: boolean; summary: string }
+  /**
+   * `summary` is a one-line preview; `detail` the whole input (a command, a path, the arguments), kept
+   * only when it says more than the summary, for the live output's full view.
+   */
+  | { kind: "tool-start"; callId: string; tool: string; summary: string; detail?: string }
+  /** `summary` is a one-line preview of the result; `output` the whole of it (capped), when longer. */
+  | { kind: "tool-end"; callId: string; ok: boolean; summary: string; output?: string }
   | { kind: "file-edit"; path: string }
   | { kind: "warning"; text: string }
   /**
