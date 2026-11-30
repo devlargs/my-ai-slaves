@@ -197,6 +197,31 @@ describe("one active machine", () => {
     expect(mac.notifications).toHaveLength(1);
   });
 
+  it("a computer that got a new cloud id is listed once: its older entry is hidden, then retired when it checks in", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "macbook.local");
+    await mac.signIn(true);
+    await settle();
+    // The PC's entry under an id it had before (e.g. given a new one over a cloud.json from the Mac).
+    const [uid] = [...cloud.docs.keys()];
+    const old = { name: "LARGS-PC (PC)", platform: "win32", runningTasks: 0, lastSeenAt: "2026-11-30T06:30:00+08:00" };
+    cloud.write(uid as string, [{ path: "machines/old-pc-id", data: old }]);
+    await settle();
+    expect((await mac.sync.status()).machines.map((m) => m.name)).toEqual(["macbook (Mac)", "LARGS-PC (PC)"]);
+
+    const pc = await machine(cloud, "pc", "LARGS-PC");
+    await pc.signIn();
+    await settle();
+    // Both entries exist in the cloud for a moment; the list shows the PC once, as the one seen now.
+    const listed = (await mac.sync.status()).machines;
+    expect(listed.map((m) => m.name)).toEqual(["macbook (Mac)", "LARGS-PC (PC)"]);
+    expect(listed[1]?.id).toBe(await pc.machineId());
+    // The PC retired its older entry; its own stays.
+    expect(cloud.all()["machines/old-pc-id"]?.deleted).toBe(true);
+    expect(cloud.all()[`machines/${await pc.machineId()}`]?.deleted).toBe(false);
+    expect((await pc.sync.status()).machines.map((m) => m.name)).toEqual(["LARGS-PC (PC)", "macbook (Mac)"]);
+  });
+
   it("two machines taking over at once: exactly one wins", async () => {
     const cloud = new MemoryCloud();
     const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");

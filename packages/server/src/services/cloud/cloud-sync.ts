@@ -332,7 +332,8 @@ export class CloudSync {
         runningTasks: typeof data.runningTasks === "number" ? data.runningTasks : 0,
       });
     }
-    machines.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name));
+    const shown = withoutOlderEntries(machines);
+    shown.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name));
     return {
       state: this.state,
       email: this.user?.email ?? null,
@@ -342,7 +343,7 @@ export class CloudSync {
       error: this.error,
       config,
       configFromEnv: this.envConfig() !== null,
-      machines,
+      machines: shown,
       pathMissing: this.user ? await this.pathMissing() : { count: 0, firstRepoId: null },
       revision: this.revision,
       ...(this.signedIn() ? { lock: await this.lockStatus() } : {}),
@@ -738,11 +739,24 @@ export class CloudSync {
       lastSeenAt: formatLocalIso(this.now()),
       updatedAt: formatLocalIso(this.now()),
       updatedBy: cloud.machineId,
+      // Writes merge: undoes a retirement by another install that shares this name (see below).
+      deleted: false,
     };
     this.remote.set(path, mergeDeep(this.remote.get(path) ?? {}, data));
+    // This computer's older entries (an id it had before, e.g. from a cloud.json it was given a new id
+    // over): same name and platform, not the active one, nothing running. Retired, so it is listed once.
+    const holder = this.holderId();
+    const retired: CloudDoc[] = [];
+    for (const [other, doc] of this.remote) {
+      if (collectionOf(other) !== "machines" || other === path || isTombstone(doc)) continue;
+      if (doc.name !== data.name || doc.platform !== data.platform || idOf(other) === holder) continue;
+      if (typeof doc.runningTasks === "number" && doc.runningTasks > 0) continue;
+      retired.push(this.tombstone(other, cloud.machineId, data.updatedAt));
+    }
+    for (const doc of retired) this.remote.set(doc.path, doc.data);
     const store = this.store;
     // Not awaited: a write still out when you sign out fails ("Not signed in.") and must not show as an error.
-    void store.write([{ path, data }]).catch((error) => {
+    void store.write([{ path, data }, ...retired]).catch((error) => {
       if (this.store === store) this.fail(error);
     });
   }
@@ -1181,3 +1195,27 @@ const SyncedGeneral = z.object({
     })
     .prefault({}),
 });
+
+/**
+ * One entry per computer: entries with the same name and platform are the same computer under an id it
+ * had before (retired by that computer when it next checks in). Keeps this machine, the active one and
+ * otherwise the most recently seen.
+ */
+export function withoutOlderEntries(machines: CloudMachine[]): CloudMachine[] {
+  const seenAt = (m: CloudMachine) => (m.lastSeenAt ? Date.parse(m.lastSeenAt) || 0 : 0);
+  const rank = (m: CloudMachine) => [Number(m.current), Number(m.active), Number(m.runningTasks > 0), seenAt(m)];
+  const better = (a: CloudMachine, b: CloudMachine) => {
+    const [x, y] = [rank(a), rank(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
+    return false;
+  };
+  const best = new Map<string, CloudMachine>();
+  for (const m of machines) {
+    const key = `${m.platform}\u0000${m.name}`;
+    const kept = best.get(key);
+    if (!kept || better(m, kept)) best.set(key, m);
+  }
+  const keep = new Set(best.values());
+  // The active machine and this one are never hidden.
+  return machines.filter((m) => keep.has(m) || m.current || m.active);
+}
