@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Repo } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
@@ -303,5 +303,38 @@ describe("RepoGit patch size limits", () => {
       truncated: true,
     });
     expect(tooLargeEntry('we"ird.txt')).toContain('diff --git "a/we\\"ird.txt" "b/we\\"ird.txt"');
+  });
+});
+
+describe("RepoGit read-only calls (#62)", () => {
+  it("never refresh the index: status, changesSince, workingChanges and graph leave .git/index untouched", async () => {
+    const path = await tempDir();
+    sh(path, "init", "-q", "-b", "main");
+    sh(path, "config", "user.email", "test@example.com");
+    sh(path, "config", "user.name", "Test");
+    await commit(path, "a.txt", "init");
+    await commit(path, "b.txt", "second");
+    const repo = { path, host: null, defaultBranch: "main" } as unknown as Repo;
+    const start = { ref: "main", commit: sh(path, "rev-parse", "HEAD~1").trim() };
+    const index = join(path, ".git", "index");
+    const git = new RepoGit();
+    const calls: [string, () => Promise<unknown>][] = [
+      ["status", () => git.status(repo)],
+      ["changesSince", () => git.changesSince(repo, start)],
+      ["workingChanges", () => git.workingChanges(repo)],
+      ["graph", () => git.graph(repo, 10)],
+    ];
+    for (const [name, call] of calls) {
+      // Only the tracked file's mtime changes: a plain `git status` would refresh (rewrite) the index now.
+      const later = new Date(Date.now() + 60_000 + Math.random() * 60_000);
+      await utimes(join(path, "a.txt"), later, later);
+      const before = await readFile(index);
+      const beforeStat = await stat(index);
+      await call();
+      const afterStat = await stat(index);
+      expect({ name, ino: afterStat.ino, mtime: afterStat.mtimeMs }).toEqual({ name, ino: beforeStat.ino, mtime: beforeStat.mtimeMs });
+      expect((await readFile(index)).equals(before), name).toBe(true);
+      await expect(stat(`${index}.lock`)).rejects.toThrow();
+    }
   });
 });

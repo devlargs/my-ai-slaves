@@ -28,6 +28,17 @@ export type LegacyTaskBranch = NonNullable<Task["branch"]>;
 
 /** At most this many untracked files are shown in a task's diff. */
 const UNTRACKED_LIMIT = 200;
+
+/**
+ * Every read-only git call leaves the index alone, so it never takes `.git/index.lock` or replaces
+ * `.git/index` while a task's agent works in the same checkout (#62). GIT_OPTIONAL_LOCKS=0 stops
+ * `status` and `diff` (against the index) refreshing it; `git diff <commit>` refreshes it regardless,
+ * which `diff.autoRefreshIndex=false` stops (its output is the same: a stat-only change shows nothing).
+ * `core.quotePath=false`: non-ASCII file names as they are (not C-quoted), so a patch names files like
+ * `--name-status -z` does.
+ */
+const READ_ONLY_ENV = { GIT_OPTIONAL_LOCKS: "0" };
+const READ_ONLY_CONFIG = ["-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false"];
 /** An untracked file bigger than this (a log, a dump) is listed as too large to show instead of diffed. */
 export const UNTRACKED_FILE_MAX_BYTES = 2 * 1024 * 1024;
 /** Each patch sent to the page stops at about this size (whole files kept; the one it stops in is listed as too large). */
@@ -63,13 +74,12 @@ export class RepoGit {
   }
 
   private async git(repo: Repo, args: string[], okExitCodes?: number[]): Promise<string> {
-    // Non-ASCII file names as they are (not C-quoted), so a patch names files like `--name-status -z` does.
-    return (await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...args], repo.path, { okExitCodes })).stdout;
+    return (await runOn(repo.host, "git", [...READ_ONLY_CONFIG, ...args], repo.path, { okExitCodes, extraEnv: READ_ONLY_ENV })).stdout;
   }
 
   /** A diff read with a byte cap: past `max` git is stopped and the patch ends at a whole file (see `capPatch`). */
   private async patch(repo: Repo, args: string[], max = this.patchMax): Promise<Patch> {
-    const out = await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...args], repo.path, { capBytes: max + 1 });
+    const out = await runOn(repo.host, "git", [...READ_ONLY_CONFIG, ...args], repo.path, { capBytes: max + 1, extraEnv: READ_ONLY_ENV });
     return capPatch(out.stdout, max, out.truncated === true);
   }
 
@@ -94,7 +104,7 @@ export class RepoGit {
         `for f do if [ -f "$f" ] && [ ! -L "$f" ]; then n=$(wc -c < "$f" 2>/dev/null | tr -d ' '); ` +
         `if [ "\${n:-0}" -gt ${this.fileMax} ]; then printf '\\000${MARKER}\\000%s\\000' "$f"; continue; fi; fi; ` +
         `git -c core.quotePath=false ${diffArgs.join(" ")} "$f"; done; exit 0`;
-      const out = await runOn(repo.host, "sh", ["-c", script, "sh", ...files], repo.path, { capBytes: max + 1 });
+      const out = await runOn(repo.host, "sh", ["-c", script, "sh", ...files], repo.path, { capBytes: max + 1, extraEnv: READ_ONLY_ENV });
       const patch = out.stdout.replace(new RegExp(`\0${MARKER}\0([^\0]*)\0`, "g"), (_, path: string) => tooLargeEntry(path));
       return capPatch(patch, max, out.truncated === true);
     }
@@ -114,9 +124,10 @@ export class RepoGit {
           continue;
         }
         used += stat.size;
-        const part = await runOn(repo.host, "git", ["-c", "core.quotePath=false", ...diffArgs, file], repo.path, {
+        const part = await runOn(repo.host, "git", [...READ_ONLY_CONFIG, ...diffArgs, file], repo.path, {
           okExitCodes: [1],
           capBytes: this.fileMax * 4,
+          extraEnv: READ_ONLY_ENV,
         }).catch(() => null);
         if (part) patches[i] = part.truncated ? tooLargeEntry(file) : part.stdout;
       }
