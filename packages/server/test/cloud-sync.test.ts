@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { CloudSync } from "../src/services/cloud/cloud-sync";
@@ -558,10 +558,15 @@ describe("cloud sync", () => {
 
     // Back online, no Sync now clicked: the sync it runs by itself keeps the newer edit everywhere.
     pc.store().goOnline();
-    await settle();
-    expect(cloud.all()["settings/general"]?.basePrompt).toBe("from the Mac (newer)");
-    expect((await pc.stores.settings.read()).basePrompt).toBe("from the Mac (newer)");
-    expect((await mac.stores.settings.read()).basePrompt).toBe("from the Mac (newer)");
+    // The PC's own sync runs in the background; on a slow runner it can take longer than settle().
+    await vi.waitFor(
+      async () => {
+        expect(cloud.all()["settings/general"]?.basePrompt).toBe("from the Mac (newer)");
+        expect((await pc.stores.settings.read()).basePrompt).toBe("from the Mac (newer)");
+        expect((await mac.stores.settings.read()).basePrompt).toBe("from the Mac (newer)");
+      },
+      { timeout: 5000, interval: 25 },
+    );
     expect(JSON.stringify(cloud.writes)).not.toContain("from the PC (offline)");
 
     // An edit made offline, then Sign out and quit: both finish at once, and nothing is sent.
