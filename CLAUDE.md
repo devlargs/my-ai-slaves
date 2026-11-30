@@ -47,7 +47,9 @@ packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with t
                   QueueService (scheduler, runs, fallback, replies, review actions; what a run
                   sends is the pure planRun in run-plan.ts), RepoActions (graph
                   toolbar: undo/redo/pull/branch), ScriptService
-                  (runs a repo's package.json scripts from the Repos page, locally or over ssh; stopped on quit),
+                  (runs a repo's package.json scripts from the Repos page, locally or over ssh; stopped on quit;
+                  script-ports.ts reads the TCP ports a run's process tree listens on: ps + lsof, netstat + PowerShell
+                  on Windows, done over ssh for remote runs, only when the Running Scripts page asks),
                   GithubIssueWatcher (github-issues.ts: new GitHub issues → queued tasks, via the gh CLI),
                   cloud/ (settings sync through Firebase: cloud-sync.ts = CloudSync, docs.ts = the pure doc mapping /
                   hashes / per-machine maps, cloud-store.ts = the CloudStore boundary, firebase-store.ts = the real one on
@@ -60,7 +62,9 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   components/cloud-sync.tsx: the Account page's Cloud sync card (+ first-sync choice dialog), the sidebar's
                   sync state and the "repos need their path" alert at the top of every page
                   pages: queue, history, repos, prompts, settings, account (Cloud sync),
-                  stats (token usage per account + overall)
+                  stats (token usage per account + overall), scripts (Running Scripts: every repo script running now,
+                  its ports as localhost links, its output, Stop; refetched on the `scripts` WS topic's `scripts.changed`,
+                  ports re-read every 5 s only while the page is open in the active window; the sidebar shows the count)
                   components/git-graph/ (layout.ts, view-state.ts, columns.ts + date-groups.ts (GitKraken's "today / yesterday /
                   last week…" row dividers) are pure; header (resizable columns), rows, toolbar, sidebar, files,
                   details, menu, rebase dialog) and pages/queue/ (list, composer, task detail) are split by part.

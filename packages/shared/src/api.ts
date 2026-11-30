@@ -509,6 +509,20 @@ export interface ScriptRun extends ScriptRunInfo {
   output: string;
 }
 
+/** One script running right now, for the Running Scripts page. */
+export interface RunningScript extends ScriptRunInfo {
+  repoName: string;
+  /** The SSH host it runs on; null = this computer. */
+  host: string | null;
+  /** TCP ports it (or anything it started) listens on; null = they couldn't be read (or weren't asked for). */
+  ports: number[] | null;
+}
+
+/** GET /api/scripts[?ports=0] → every script running right now (hidden repos' left out), oldest first. */
+export interface RunningScriptsResponse {
+  scripts: RunningScript[];
+}
+
 // ── Statistics ──────────────────────────────────────────────────────────────
 /** One run's token usage, from the activity log. */
 export interface UsageRecord {

@@ -7,12 +7,14 @@ import {
   type PackageManager,
   type Repo,
   type RepoScripts,
+  type RunningScript,
   type ScriptRun,
   type ScriptRunInfo,
 } from "@my-ai-slaves/shared";
 import { childEnv } from "../security/child-env";
 import { localInvocation, REMOTE_PID_MARKER, runOn, scriptOn } from "../remote/machine";
 import { badRequest, conflict, notFound } from "./common";
+import { localPorts, localSnapshot, remotePorts } from "./script-ports";
 
 /** The last this many characters of a run's output are kept. */
 const OUTPUT_CAP = 256 * 1024;
@@ -105,6 +107,33 @@ export class ScriptService {
   /** Ids of the repos that have a script running right now. */
   runningRepoIds(): string[] {
     return [...this.runs].filter(([, byScript]) => [...byScript.values()].some((r) => r.info.status === "running")).map(([id]) => id);
+  }
+
+  /**
+   * Every script running right now, oldest first, with the TCP ports each listens on (anything it
+   * started included) when `withPorts`. A port lookup that fails leaves that run's `ports` null.
+   */
+  async running(repos: Pick<Repo, "id" | "name">[], withPorts: boolean): Promise<RunningScript[]> {
+    const names = new Map(repos.map((r) => [r.id, r.name]));
+    const states = [...this.runs.values()]
+      .flatMap((byScript) => [...byScript.values()])
+      .filter((r) => r.info.status === "running" && names.has(r.info.repoId))
+      .sort((a, b) => a.info.startedAt.localeCompare(b.info.startedAt));
+    const local =
+      withPorts && states.some((r) => !r.host) ? localSnapshot().catch(() => null) : Promise.resolve(null);
+    return Promise.all(
+      states.map(async (r): Promise<RunningScript> => {
+        let ports: number[] | null = null;
+        if (withPorts) {
+          if (r.host) ports = r.remotePid ? await remotePorts(r.host, r.remotePid).catch(() => null) : null;
+          else {
+            const snapshot = await local;
+            ports = snapshot && r.child.pid ? localPorts(snapshot, r.child.pid) : null;
+          }
+        }
+        return { ...r.info, repoName: names.get(r.info.repoId) ?? r.info.repoId, host: r.host, ports };
+      }),
+    );
   }
 
   async run(repo: Repo, script: string): Promise<ScriptRunInfo> {

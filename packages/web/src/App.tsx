@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   MenuIcon,
   SettingsIcon,
+  SquareTerminalIcon,
   UserRoundIcon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
@@ -29,9 +30,10 @@ import { PromptsPage } from "@/pages/prompts-page";
 import { QueuePage } from "@/pages/queue-page";
 import { ReposPage } from "@/pages/repos-page";
 import { SettingsPage } from "@/pages/settings-page";
+import { ScriptsPage, useRunningScripts } from "@/pages/scripts-page";
 import { StatsPage } from "@/pages/stats-page";
 
-type Route = "queue" | "repos" | "prompts" | "settings" | "account" | "history" | "stats";
+type Route = "queue" | "repos" | "prompts" | "settings" | "account" | "history" | "stats" | "scripts";
 
 const NAV: { route: Route; label: string; icon: LucideIcon }[] = [
   { route: "queue", label: "Queue", icon: ListOrderedIcon },
@@ -41,6 +43,7 @@ const NAV: { route: Route; label: string; icon: LucideIcon }[] = [
   { route: "account", label: "Account", icon: UserRoundIcon },
   { route: "history", label: "History", icon: HistoryIcon },
   { route: "stats", label: "Statistics", icon: BarChart3Icon },
+  { route: "scripts", label: "Running Scripts", icon: SquareTerminalIcon },
 ];
 
 function readRoute(): Route {
@@ -93,6 +96,7 @@ export function App() {
           {page === "account" && <AccountPage />}
           {page === "history" && <HistoryPage />}
           {page === "stats" && <StatsPage />}
+          {page === "scripts" && <ScriptsPage />}
         </ErrorBoundary>
       </main>
     </div>
@@ -122,6 +126,7 @@ function Sidebar({ route }: { route: Route }) {
   const tasks = useStore((s) => s.tasks);
   const running = tasks.filter((t) => t.status === "running").length;
   const review = tasks.filter((t) => t.status === "needs-review").length;
+  const runningScripts = useRunningScripts(false).scripts?.length ?? 0;
 
   const navWidth = useResizableWidth({ key: "slaves.sidebarWidth", initial: 224, min: 180, max: 400, reserve: 900 });
 
@@ -223,6 +228,14 @@ function Sidebar({ route }: { route: Route }) {
               <Icon className={cn("size-4", active ? "text-ink" : "text-muted-foreground")} />
               {label}
               {r === "queue" && <QueueCounts total={tasks.length} running={running} review={review} className="ml-auto" />}
+              {r === "scripts" && runningScripts > 0 && (
+                <span
+                  title={`${runningScripts} running`}
+                  className="num ml-auto inline-flex h-4.5 items-center gap-1 rounded-full bg-signal-soft px-1.5 text-[11px] font-medium text-signal-ink"
+                >
+                  <LiveDot className="pause-when-inactive" /> {runningScripts}
+                </span>
+              )}
             </a>
           );
         })}

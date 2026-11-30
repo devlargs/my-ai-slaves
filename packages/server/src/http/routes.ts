@@ -310,6 +310,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const hidden = await readHidden(stores);
     return { repoIds: scripts.runningRepoIds().filter((id) => !hidden.repos.has(id)) };
   });
+  // Every script running right now (Running Scripts page), with the ports each listens on unless `?ports=0`.
+  app.get("/api/scripts", async (req) => {
+    const withPorts = (req.query as { ports?: string }).ports !== "0";
+    const shown = (await repos.list()).filter((r) => !r.hidden);
+    return { scripts: await scripts.running(shown, withPorts) };
+  });
   // The repo's own Claude Code skills / custom commands (.claude/skills, .claude/commands), read-only.
   app.get("/api/repos/:id/skills", async (req) => {
     const id = params(req).id;

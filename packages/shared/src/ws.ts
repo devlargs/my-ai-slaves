@@ -20,6 +20,9 @@ export type ClientMessage =
   /** The script runs of a repo (output included), only while its Scripts panel is open. */
   | { type: "subscribe"; topic: "repo-scripts"; repoId: string }
   | { type: "unsubscribe"; topic: "repo-scripts"; repoId: string }
+  /** That some repo's script started or ended (no names: the Running Scripts page fetches the list). */
+  | { type: "subscribe"; topic: "scripts" }
+  | { type: "unsubscribe"; topic: "scripts" }
   /**
    * Whether this tab's window is the active one (visible and focused), sent on connect and on every
    * change. Cloud sync only retries after an error while some window is.
@@ -46,5 +49,7 @@ export type ServerMessage =
   | { type: "script.updated"; repoId: string; run: ScriptRunInfo }
   /** New output of a running script (batched, about 10 per second at most). */
   | { type: "script.output"; repoId: string; runId: string; chunk: string }
+  /** Some script started or ended (to `scripts` subscribers). */
+  | { type: "scripts.changed" }
   /** Show a browser notification. */
   | { type: "notify"; taskId: string; title: string; body: string };

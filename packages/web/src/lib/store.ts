@@ -462,6 +462,22 @@ class WsClient {
     };
   }
 
+  private scriptsRefs = 0;
+
+  /** Get `scripts.changed` whenever any repo's script starts or ends, until the returned function is called. */
+  subscribeScripts(): () => void {
+    if (this.scriptsRefs++ === 0) this.persist("scripts", { type: "subscribe", topic: "scripts" });
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--this.scriptsRefs === 0) {
+        this.unpersist("scripts");
+        this.send({ type: "unsubscribe", topic: "scripts" });
+      }
+    };
+  }
+
   /** Receive a task's raw CLI lines (the ones kept so far, then new ones) until the returned function is called. */
   subscribeTaskRaw(taskId: string): () => void {
     rawTasks.add(taskId);

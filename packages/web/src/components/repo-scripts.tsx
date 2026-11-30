@@ -171,7 +171,7 @@ function RunBadge({ run }: { run: ScriptRunInfo }) {
 }
 
 /** The run's output; stays scrolled to the bottom unless you scroll up. */
-function ScriptOutput({ output }: { output: string }) {
+export function ScriptOutput({ output }: { output: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
   const text = clean(output);
@@ -202,7 +202,7 @@ function ScriptOutput({ output }: { output: string }) {
  * The latest run of each script of a repo, kept live over the WebSocket while `active`. New output
  * is applied 10 times a second in the active window, once a second otherwise.
  */
-function useScriptRuns(repoId: string, active: boolean): Record<string, ScriptRun> {
+export function useScriptRuns(repoId: string, active: boolean): Record<string, ScriptRun> {
   const [runs, setRuns] = useState<Record<string, ScriptRun>>({});
   useEffect(() => {
     if (!active) return;

@@ -26,6 +26,8 @@ interface Client {
   rawTasks: Set<string>;
   /** Repos whose Scripts panel this client is showing. */
   scriptRepos: Set<string>;
+  /** Whether a script starting or ending anywhere is sent (the Running Scripts page, the sidebar's count). */
+  scripts: boolean;
   /** Whether its window is the active one (it says so; false until it does). */
   active: boolean;
 }
@@ -88,7 +90,7 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
 
   handle(socket: WebSocket): void {
-    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), active: false };
+    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), scripts: false, active: false };
     this.clients.add(client);
     socket.on("message", (data) => {
       let msg: ClientMessage;
@@ -117,6 +119,10 @@ export class WsHub implements Broadcaster, ScriptListener {
     if (!sources) return;
     if (msg.type === "unsubscribe" && msg.topic === "repo-scripts") {
       client.scriptRepos.delete(msg.repoId);
+      return;
+    }
+    if (msg.topic === "scripts") {
+      client.scripts = msg.type === "subscribe";
       return;
     }
     if (msg.type === "subscribe" && msg.topic === "repo-scripts") {
@@ -176,6 +182,7 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
   scriptUpdated(repoId: string, run: ScriptRunInfo): void {
     this.broadcast((c) => c.scriptRepos.has(repoId), { type: "script.updated", repoId, run });
+    this.broadcast((c) => c.scripts, { type: "scripts.changed" });
   }
   scriptOutput(repoId: string, runId: string, chunk: string): void {
     this.broadcast((c) => c.scriptRepos.has(repoId), { type: "script.output", repoId, runId, chunk });
