@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,6 +101,22 @@ describe("LoginService", () => {
     expect(done.url).toBe("https://cursor.com/loginDeepControl?challenge=x&mode=login");
     expect(done.acceptsCode).toBe(false);
     expect((await accounts.list())[0]).toMatchObject({ email: "test@example.com", plan: "Team: Acme" });
+  });
+
+  it("starts even when the account's config folder is missing (a data folder from another computer)", async () => {
+    const { accounts, logins } = await setup();
+    await accounts.create("moved-claude", "claude-code");
+    // As if accounts.json came from the other computer: this one never made the folder.
+    await (accounts as any).patch("moved-claude", (a: { configDir: string }) => {
+      a.configDir = "cli-config/never-made-here";
+    });
+    const configDir = accounts.configDirOf(await accounts.get("moved-claude"))!;
+    expect(existsSync(configDir)).toBe(false);
+    const started = await logins.start("moved-claude");
+    const waiting = await waitForState(logins, started.loginId, (s) => s.status === "open-url" || s.status === "success");
+    expect(waiting.url).toBe("https://claude.com/cai/oauth/authorize?code=true&state=abc");
+    expect(existsSync(configDir)).toBe(true);
+    logins.cancel(started.loginId);
   });
 
   it("cancel stops the login", async () => {

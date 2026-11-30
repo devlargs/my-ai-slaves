@@ -60,6 +60,17 @@ export class AccountService {
     return { account, configDir: this.configDirOf(account) };
   }
 
+  /**
+   * The context, with its config folder created. Commands that run *in* that folder (login, status)
+   * need it to exist: Windows won't start a process in a missing folder. It can be missing when the
+   * data folder came from another computer (a PC keeps its logins in `.data/windows/cli-config/`).
+   */
+  async preparedContext(account: Account): Promise<AccountContext> {
+    const ctx = this.context(account);
+    if (ctx.configDir) await mkdir(ctx.configDir, { recursive: true });
+    return ctx;
+  }
+
   toView(account: Account): AccountView {
     const now = this.now();
     const status = effectiveStatus(account, now);
@@ -396,7 +407,7 @@ export class AccountService {
       });
     }
     const settings = await this.stores.settings.read();
-    const info = await this.adapters[account.provider].checkAuth(this.context(account), settings);
+    const info = await this.adapters[account.provider].checkAuth(await this.preparedContext(account), settings);
     const state = info.state;
     if (state === "logged-in") this.authInfo.set(id, { email: info.email, plan: info.plan });
     else if (state === "logged-out") this.authInfo.delete(id);

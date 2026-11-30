@@ -43,6 +43,8 @@ function LoginFlow({ accountId, onClose }: { accountId: string; onClose: () => v
   const [showCode, setShowCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  /** The login couldn't even start (the server said why). */
+  const [startError, setStartError] = useState<string | null>(null);
   const latest = useRef<LoginState | null>(null);
   latest.current = login;
 
@@ -52,6 +54,7 @@ function LoginFlow({ accountId, onClose }: { accountId: string; onClose: () => v
     let disposed = false;
     const early = new Map<string, LoginState>(); // updates that arrive before the POST returns
     setLogin(null);
+    setStartError(null);
     setCode("");
     setShowCode(false);
 
@@ -61,11 +64,16 @@ function LoginFlow({ accountId, onClose }: { accountId: string; onClose: () => v
       else if (msg.login.loginId === loginId) setLogin(msg.login);
     });
 
-    void attempt(api.loginAccount(accountId)).then((state) => {
-      if (!state || disposed) return;
-      loginId = state.loginId;
-      setLogin(early.get(state.loginId) ?? state);
-    });
+    api.loginAccount(accountId).then(
+      (state) => {
+        if (disposed) return;
+        loginId = state.loginId;
+        setLogin(early.get(state.loginId) ?? state);
+      },
+      (error: unknown) => {
+        if (!disposed) setStartError(error instanceof Error ? error.message : "The login couldn't start.");
+      },
+    );
 
     return () => {
       disposed = true;
@@ -92,7 +100,7 @@ function LoginFlow({ accountId, onClose }: { accountId: string; onClose: () => v
     }
   }
 
-  const status = login?.status ?? "starting";
+  const status = login?.status ?? (startError ? "failed" : "starting");
 
   return (
     <div className="flex flex-col gap-4">
@@ -162,7 +170,7 @@ function LoginFlow({ accountId, onClose }: { accountId: string; onClose: () => v
       {status === "verifying" && <Step icon="spin" text={login?.message ?? "Checking the login…"} />}
       {status === "success" && <Step icon="ok" text={login?.message ?? "Logged in."} />}
       {(status === "failed" || status === "cancelled") && (
-        <Step icon="fail" text={login?.message ?? (status === "failed" ? "Login failed." : "Login cancelled.")} />
+        <Step icon="fail" text={login?.message ?? startError ?? (status === "failed" ? "Login failed." : "Login cancelled.")} />
       )}
 
       <div className="flex items-center justify-between gap-2">

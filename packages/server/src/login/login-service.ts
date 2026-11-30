@@ -74,7 +74,7 @@ export class LoginService {
     }
 
     const settings = await this.stores.settings.read();
-    const spec = this.adapters[account.provider].loginCommand(this.accounts.context(account), settings);
+    const spec = this.adapters[account.provider].loginCommand(await this.accounts.preparedContext(account), settings);
     // Remote accounts log in on the server through `ssh -tt`, so the CLI still sees a terminal.
     let launch: ReturnType<typeof resolveSpawn>;
     try {
@@ -83,13 +83,19 @@ export class LoginService {
       throw badRequest((error as Error).message);
     }
     // node-pty takes a Windows cmd.exe route's pre-quoted args as one command-line string.
-    const pty = spawn(launch.command, launch.windowsVerbatimArguments ? launch.args.join(" ") : launch.args, {
-      name: "xterm-256color",
-      cols: 500, // wide, so long sign-in links are never wrapped
-      rows: 50,
-      cwd: launch.cwd ?? homedir(),
-      env: launch.env,
-    });
+    let pty: IPty;
+    try {
+      pty = spawn(launch.command, launch.windowsVerbatimArguments ? launch.args.join(" ") : launch.args, {
+        name: "xterm-256color",
+        cols: 500, // wide, so long sign-in links are never wrapped
+        rows: 50,
+        cwd: launch.cwd ?? homedir(),
+        env: launch.env,
+      });
+    } catch (error) {
+      // e.g. the CLI isn't installed: say so in the dialog instead of leaving it waiting.
+      throw badRequest(`Could not start the login (${launch.command}): ${(error as Error).message}`);
+    }
 
     const session: Session = {
       state: {
