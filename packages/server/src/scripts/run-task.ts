@@ -27,7 +27,7 @@ const account = await accounts.get(values.account);
 const settings = await stores.settings.read();
 
 const handle = adapters[account.provider].run(
-  { ...accounts.context(account), prompt, cwd: values.cwd, resume: null },
+  { ...(await accounts.context(account)), prompt, cwd: values.cwd, resume: null },
   settings,
 );
 handle.onStream((e) => {

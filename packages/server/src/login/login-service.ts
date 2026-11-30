@@ -14,8 +14,9 @@ const CSI = /\u001b\[[0-?]*[ -/]*[@-~]/g; // colours, cursor moves
 const ESC = /\u001b[@-Z\\-_]/g;
 // biome-ignore-end lint/suspicious/noControlCharactersInRegex: matching terminal escapes on purpose
 const URL_RE = /https:\/\/[^\s"'<>]+/;
-const CODE_PROMPT = /paste code/gi;
 const CODE_PROMPT_LINE = /paste code/i;
+/** The CLI waiting for a code: its prompt is the last thing on screen. */
+const ENDS_WITH_PROMPT = /paste code[^\n]*>\s*$/i;
 
 const OUTPUT_TAIL = 6000;
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
@@ -34,7 +35,8 @@ interface Session {
   pty: IPty;
   alive: boolean;
   raw: string;
-  promptsAtSubmit: number | null;
+  /** A pasted code being checked: the code, the screen before it was sent and what came after. */
+  submitted: { code: string; before: string; after: string } | null;
   timers: NodeJS.Timeout[];
 }
 
@@ -74,7 +76,7 @@ export class LoginService {
     }
 
     const settings = await this.stores.settings.read();
-    const spec = this.adapters[account.provider].loginCommand(await this.accounts.preparedContext(account), settings);
+    const spec = this.adapters[account.provider].loginCommand(await this.accounts.context(account), settings);
     // Remote accounts log in on the server through `ssh -tt`, so the CLI still sees a terminal.
     let launch: ReturnType<typeof resolveSpawn>;
     try {
@@ -112,7 +114,7 @@ export class LoginService {
       pty,
       alive: true,
       raw: "",
-      promptsAtSubmit: null,
+      submitted: null,
       timers: [],
     };
     this.sessions.set(session.state.loginId, session);
@@ -137,7 +139,7 @@ export class LoginService {
     const trimmed = code.trim();
     if (!trimmed) throw conflict("Paste the code shown on the sign-in page.");
 
-    session.promptsAtSubmit = this.countPrompts(session);
+    session.submitted = { code: trimmed, before: plainText(session.raw), after: "" };
     session.pty.write(`${trimmed}\r`);
     this.update(session, { status: "verifying", message: "Checking the code…" });
     this.pollUntilLoggedIn(session);
@@ -157,8 +159,22 @@ export class LoginService {
 
   // ── internals ────────────────────────────────────────────────────────────
 
-  private countPrompts(session: Session): number {
-    return plainText(session.raw).match(CODE_PROMPT)?.length ?? 0;
+  /**
+   * After a pasted code: was it turned down? Only when the CLI said something new (its error) and then
+   * asked again. Not when the prompt merely shows up again: the first one can arrive after a quick
+   * paste, and a Windows console repaints the whole screen (prompt included) after the code is typed.
+   * Returns the CLI's words, or null.
+   */
+  private rejection(session: Session): string | null {
+    const submitted = session.submitted;
+    if (!submitted) return null;
+    const after = plainText(submitted.after);
+    if (!ENDS_WITH_PROMPT.test(after)) return null;
+    const said = after
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && l !== submitted.code && !CODE_PROMPT_LINE.test(l) && !submitted.before.includes(l));
+    return said.length ? said.slice(-2).join(" ") : null;
   }
 
   private onOutput(session: Session, data: string): void {
@@ -168,14 +184,14 @@ export class LoginService {
     // Only look at complete lines: output arrives in chunks and a link can be cut mid-way.
     const completeLines = text.slice(0, text.lastIndexOf("\n") + 1);
     const url = URL_RE.exec(completeLines)?.[0] ?? session.state.url;
-    const prompts = this.countPrompts(session);
     const output = text.slice(-OUTPUT_TAIL);
 
-    if (session.state.status === "verifying" && session.promptsAtSubmit !== null && prompts > session.promptsAtSubmit) {
-      // Asked for the code again: the one we sent was rejected.
-      const lastLines = text.trim().split("\n").filter((l) => l.trim() && !CODE_PROMPT_LINE.test(l)).slice(-2).join(" ");
-      session.promptsAtSubmit = null;
-      this.update(session, { status: "open-url", url, output, message: `That code didn't work. ${lastLines}`.trim() });
+    if (session.submitted) session.submitted.after = (session.submitted.after + data).slice(-100_000);
+    const rejected = session.state.status === "verifying" ? this.rejection(session) : null;
+    if (rejected !== null) {
+      // Asked for the code again after an error: the one we sent was turned down.
+      session.submitted = null;
+      this.update(session, { status: "open-url", url, output, message: `That code didn't work. ${rejected}` });
       return;
     }
     if (session.state.status === "starting" && url) {

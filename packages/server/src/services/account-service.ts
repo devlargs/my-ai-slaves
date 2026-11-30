@@ -56,19 +56,17 @@ export class AccountService {
     return join(this.stores.paths.cliConfigDir, account.configDir.split(/[\\/]/).pop() || basename(account.configDir));
   }
 
-  context(account: Account): AccountContext {
-    return { account, configDir: this.configDirOf(account) };
-  }
-
   /**
-   * The context, with its config folder created. Commands that run *in* that folder (login, status)
-   * need it to exist: Windows won't start a process in a missing folder. It can be missing when the
-   * data folder came from another computer (a PC keeps its logins in `.data/windows/cli-config/`).
+   * What a CLI command for this account needs, with its config folder created: login, status and
+   * logout run *in* that folder, and Windows won't start a process in a missing one. It is missing
+   * whenever the folder isn't from this computer: a data folder first used on a Mac keeps a PC's
+   * logins in `.data/windows/cli-config/` (and the other way round), a synced account, a restored
+   * backup. The only way to get a context, so no command can skip this.
    */
-  async preparedContext(account: Account): Promise<AccountContext> {
-    const ctx = this.context(account);
-    if (ctx.configDir) await mkdir(ctx.configDir, { recursive: true });
-    return ctx;
+  async context(account: Account): Promise<AccountContext> {
+    const configDir = this.configDirOf(account);
+    if (configDir) await mkdir(configDir, { recursive: true });
+    return { account, configDir };
   }
 
   toView(account: Account): AccountView {
@@ -246,7 +244,7 @@ export class AccountService {
     const configDir = this.configDirOf(account);
     // Remote accounts use the server's own login: removing one from the app never logs the server out.
     if (configDir) {
-      await runToCompletion(adapter.logoutCommand(this.context(account), settings), 20000);
+      await runToCompletion(adapter.logoutCommand(await this.context(account), settings), 20000);
       await rm(configDir, { recursive: true, force: true });
     }
 
@@ -407,7 +405,7 @@ export class AccountService {
       });
     }
     const settings = await this.stores.settings.read();
-    const info = await this.adapters[account.provider].checkAuth(await this.preparedContext(account), settings);
+    const info = await this.adapters[account.provider].checkAuth(await this.context(account), settings);
     const state = info.state;
     if (state === "logged-in") this.authInfo.set(id, { email: info.email, plan: info.plan });
     else if (state === "logged-out") this.authInfo.delete(id);

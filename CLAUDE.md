@@ -293,15 +293,20 @@ desktop app also uses 3005 and refuses to start if it's taken).
 - **macOS and Windows:** everything must work on both. Use `node:path` (`join`, `delimiter`), not
   hard-coded `/` or `:`; no POSIX-only shell tricks in npm scripts or spawns (use Node, as
   `scripts/postinstall.mjs` does); pass `windowsHide: true` to child processes; remember Windows has no
-  SIGTERM to catch (the desktop app sends a `shutdown` IPC message instead). Remote/SSH and node-pty
-  logins are the macOS-tested paths; check Windows behaviour when touching them.
+  SIGTERM to catch (the desktop app sends a `shutdown` IPC message instead). Windows won't start a
+  process in a missing folder (node-pty: "error code: 267"), so never assume a folder under `.data`
+  exists on this computer: a data folder first used on the other OS keeps this one's logins in
+  `.data/<platform>/cli-config/`, created on first use. Get an account's context only through
+  `AccountService.context()` (async; it creates the config folder). Remote/SSH and node-pty logins are
+  the macOS-tested paths; check Windows behaviour when touching them.
 - **Narrow windows:** every page must work from 320px wide (design.md, "Narrow windows"). Below `lg`
   (1024px) the sidebar is a drawer behind the top bar's menu button, two-pane pages (Queue, History)
   show one pane at a time with a `BackBar`, and the commit graph swaps its panes with tabs. Use the
   `max-lg:` / `lg:` variants for this; a row of actions wraps as a group and its labels never wrap.
 - **Performance:** the app must cost nothing while idle and next to nothing in the background. No
   looping animation unless a task is running, and those stop while the window isn't the active one
-  (`lib/window-active.ts`, `.window-inactive` in `index.css`); live output is applied 10×/s in the active
+  (`lib/window-active.ts`, `.window-inactive` in `index.css`: mark such a spinner `pause-when-inactive`;
+  a spinner waiting on something you started, like the login dialog's, keeps spinning); live output is applied 10×/s in the active
   window and 1×/s otherwise; raw CLI lines are only sent to an open "Raw output" view (`task-raw` topic);
   long lists draw lazily (diff files, activity log, live rows). When the desktop app feels slow, check the
   build before the code: `file "/Applications/My AI Slaves.app/Contents/MacOS/My AI Slaves"` must say

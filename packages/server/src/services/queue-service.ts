@@ -1344,7 +1344,8 @@ export class QueueService {
       });
 
       const adapter = this.deps.adapters[account.provider];
-      await adapter.prepare?.(this.deps.accounts.context(account), settings);
+      const accountContext = await this.deps.accounts.context(account);
+      await adapter.prepare?.(accountContext, settings);
       // Discarded (or otherwise taken off running) while it was starting: don't spawn a run nobody can see.
       const still = (await this.stores.queue.read()).tasks.find((t) => t.id === task.id);
       if (still?.status !== "running") {
@@ -1363,7 +1364,7 @@ export class QueueService {
       }
       const handle = adapter.run(
         {
-          ...this.deps.accounts.context(account),
+          ...accountContext,
           prompt: assembled.prompt,
           cwd: repo.path,
           resume,

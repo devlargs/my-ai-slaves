@@ -167,13 +167,16 @@
   }
 }
 
-/* Looping decorations (the live pulse, spinners, the streaming caret) stand still while the window
+/* Looping decorations that can run for hours (the live pulse, the streaming caret, a running tool
+   call's or repo script's spinner: mark those `pause-when-inactive`) stand still while the window
    isn't the active one (lib/window-active.ts). Each keeps the compositor and the GPU drawing every
    frame for as long as it runs, which was the app's whole CPU cost when it sat in the background.
+   Every other spinner waits on something you started (a login, a button's action) and keeps
+   spinning, so switching to the browser to sign in never makes the app look stuck.
    Unlayered on purpose: Tailwind's utilities layer would otherwise win. */
 .window-inactive .animate-ping,
 .window-inactive .animate-pulse,
-.window-inactive .animate-spin {
+.window-inactive .pause-when-inactive {
   animation: none;
 }
 

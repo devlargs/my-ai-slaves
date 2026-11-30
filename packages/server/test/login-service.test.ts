@@ -63,6 +63,26 @@ describe("LoginService", () => {
     logins.cancel(started.loginId);
   });
 
+  it("a code pasted before the CLI's first prompt arrived isn't reported as rejected", async () => {
+    const { accounts, logins } = await setup();
+    await accounts.create("quick-claude", "claude-code");
+    const started = await logins.start("quick-claude");
+    const session = (logins as any).sessions.get(started.loginId);
+    session.raw = "";
+    // The link arrives, then the code is pasted, and only then the first prompt (a later chunk on Windows).
+    (logins as any).onOutput(session, "visit: https://claude.com/cai/oauth/authorize?state=abc\r\n");
+    const realPty = session.pty;
+    session.alive = true;
+    session.pty = { write() {}, kill() {} };
+    logins.submitCode(started.loginId, "good");
+    (logins as any).onOutput(session, "Paste code here if prompted > ");
+    expect(logins.get(started.loginId).status).toBe("verifying");
+    (logins as any).onOutput(session, "good\r\n\r\nInvalid code.\r\nPaste code here if prompted > ");
+    expect(logins.get(started.loginId).message).toContain("Invalid code");
+    logins.cancel(started.loginId);
+    realPty.kill();
+  });
+
   it("Claude: the browser sign-in finishes by itself and reports the account", async () => {
     const { accounts, logins } = await setup();
     await accounts.create("new-auto-claude", "claude-code");

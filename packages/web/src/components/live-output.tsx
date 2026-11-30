@@ -210,7 +210,7 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
           )}
         >
           {item.ok === null ? (
-            <LoaderIcon className="mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground" />
+            <LoaderIcon className="pause-when-inactive mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground" />
           ) : item.ok ? (
             <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-ink" />
           ) : (
