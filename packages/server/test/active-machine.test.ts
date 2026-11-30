@@ -425,7 +425,9 @@ describe("one active machine", () => {
     mac.store().goOffline();
     const pending = await mac.api("POST", "/api/cloud/take-over");
     expect(pending.status).toBe(200);
-    expect(pending.body.lock).toMatchObject({ locked: true, takeOverPending: true });
+    expect(pending.body.lock).toMatchObject({ locked: true, takeOverPending: true, offline: true });
+    // It asked for a fresh connection instead of waiting out Firestore's reconnect backoff.
+    expect(mac.store().reconnects).toBe(1);
     const settings = (await mac.api("GET", "/api/settings")).body;
     expect((await mac.api("PUT", "/api/settings", { ...settings, updatedAt: undefined })).status).toBe(423);
     expect(cloud.all()["presence/active"]?.machineId).toBe(await pc.machineId());
@@ -435,6 +437,40 @@ describe("one active machine", () => {
     expect(cloud.all()["presence/active"]?.machineId).toBe(await mac.machineId());
     expect(await mac.lock()).toMatchObject({ locked: false, takeOverPending: false });
     expect((await pc.lock())?.locked).toBe(true);
+  });
+
+  it("Take over here while the connection is in backoff reconnects at once and takes over", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc", "LARGS-PC");
+    await pc.signIn();
+    await settle();
+
+    // Online: a take over never says Firebase is unreachable, and needs no reconnect.
+    expect((await mac.lock())?.offline).toBe(false);
+    mac.store().goOffline();
+    mac.store().reconnectBringsBack = true;
+    expect((await mac.api("POST", "/api/cloud/take-over")).status).toBe(200);
+    await settle();
+    expect(mac.store().reconnects).toBe(1);
+    expect(cloud.all()["presence/active"]?.machineId).toBe(await mac.machineId());
+    expect(await mac.lock()).toMatchObject({ locked: false, takeOverPending: false, offline: false });
+  });
+
+  it("coming back to the window while offline reconnects once (not on every focus)", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    await mac.signIn(true);
+    await settle();
+    mac.store().goOffline();
+    mac.sync.setWindowActive(true);
+    mac.sync.setWindowActive(false);
+    mac.sync.setWindowActive(true);
+    expect(mac.store().reconnects).toBe(1);
+    mac.store().goOnline();
+    mac.sync.setWindowActive(true);
+    expect(mac.store().reconnects).toBe(1);
   });
 
   it("offline while active: stays usable; if another machine took over meanwhile, it locks on reconnect and its offline edits still sync", async () => {

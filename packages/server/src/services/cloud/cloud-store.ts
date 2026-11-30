@@ -56,6 +56,11 @@ export interface CloudStore {
   claimLease(lease: LeaseClaim, expectHolder?: string | null): Promise<boolean>;
   /** Updates the lease's `runningTasks` (and `updatedAt`), only while `machineId` still holds it. */
   setLeaseRunning(machineId: string, runningTasks: number): Promise<void>;
+  /**
+   * Drops and reopens the connection now, skipping any reconnect backoff (Firestore waits up to a
+   * minute between attempts after the network dropped). Listeners stay; never throws.
+   */
+  reconnect(): Promise<void>;
   /** Stops everything (listeners, connections). The saved login stays. */
   close(): Promise<void>;
 }

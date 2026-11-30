@@ -218,6 +218,15 @@ export class MemoryCloudStore implements CloudStore {
     this.handlers?.onState({ online: false });
   }
 
+  /** Times reconnect() was called; with `reconnectBringsBack`, it brings the connection back. */
+  reconnects = 0;
+  reconnectBringsBack = false;
+
+  async reconnect(): Promise<void> {
+    this.reconnects++;
+    if (this.reconnectBringsBack && this.offline) this.goOnline();
+  }
+
   /** The connection is gone but nothing has said so yet: writes just stay pending. */
   dropSilently(): void {
     this.offline = true;

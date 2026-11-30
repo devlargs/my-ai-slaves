@@ -69,7 +69,7 @@ export function ActiveMachineLock() {
   const takeOverButton = (
     <Button variant="signal" disabled={busy !== null || lock.takeOverPending} onClick={takeOver}>
       {busy === "take-over" || lock.takeOverPending ? <Loader2Icon className="animate-spin" /> : <LockIcon />}
-      {lock.takeOverPending ? "Waiting for Firebase…" : "Take over here"}
+      {lock.takeOverPending ? (lock.offline ? "Waiting for Firebase…" : "Taking over…") : busy === "take-over" ? "Taking over…" : "Take over here"}
     </Button>
   );
 
@@ -146,7 +146,7 @@ export function ActiveMachineLock() {
                 {tasks(active.runningTasks)} still running on {name}. They'll finish there.
               </p>
             )}
-            {lock.takeOverPending && (
+            {lock.takeOverPending && lock.offline && (
               <p className="text-[13px] text-muted-foreground">Can't reach Firebase right now. This one takes over as soon as it's back.</p>
             )}
             {error && (

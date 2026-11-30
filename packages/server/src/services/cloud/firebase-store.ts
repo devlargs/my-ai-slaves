@@ -15,7 +15,9 @@ import {
 } from "@firebase/auth";
 import {
   collection,
+  disableNetwork,
   doc,
+  enableNetwork,
   type Firestore,
   initializeFirestore,
   memoryLocalCache,
@@ -272,6 +274,14 @@ export class FirebaseCloudStore implements CloudStore {
     } catch (error) {
       throw firestoreError(error);
     }
+  }
+
+  async reconnect(): Promise<void> {
+    const db = this.db;
+    if (!db) return;
+    // An intentional close resets the streams' backoff, so enableNetwork connects at once.
+    await disableNetwork(db).catch(() => undefined);
+    await enableNetwork(db).catch(() => undefined);
   }
 
   async close(): Promise<void> {

@@ -576,6 +576,8 @@ export interface CloudLock {
   running: { id: string; title: string }[];
   /** Take over here was clicked while Firebase was unreachable: applied once it's back. */
   takeOverPending: boolean;
+  /** Locked and Firebase can't be reached right now (a pending take over waits for it). */
+  offline?: boolean;
 }
 
 export interface CloudStatus {

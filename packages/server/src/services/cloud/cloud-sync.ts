@@ -84,6 +84,8 @@ export const WRITE_TIMEOUT_MS = 20_000;
 /** Quitting and signing out never wait longer than this for a sync still running. */
 export const SHUTDOWN_WAIT_MS = 3_000;
 export const RETRY_MAX_MS = 15 * 60_000;
+/** Coming back to the window reconnects an offline Firebase at most this often. */
+export const RECONNECT_GAP_MS = 5_000;
 
 export interface CloudSyncDeps {
   stores: DataStores;
@@ -159,6 +161,8 @@ export class CloudSync {
   private retryPending = false;
   /** Whether a window of the app is the active one (told by the page over the WebSocket). */
   private windowActive = false;
+  /** When reconnect() was last asked for (window focus asks at most every RECONNECT_GAP_MS). */
+  private lastReconnect = 0;
 
   // ── one active machine at a time (the lease, `presence/active`) ──
   private prepared = false;
@@ -250,6 +254,20 @@ export class CloudSync {
   setWindowActive(active: boolean): void {
     this.windowActive = active;
     if (active && this.retryPending) this.scheduleRetry();
+    // Back at the window (the Mac woke up, say): connect now instead of waiting out Firestore's backoff.
+    if (active) this.reconnectNow(false);
+  }
+
+  /**
+   * Firebase looks unreachable while signed in: drop and reopen the connection now. Firestore otherwise
+   * waits up to a minute between reconnect attempts, and a Take over here would wait with it.
+   */
+  private reconnectNow(force: boolean): void {
+    if (this.online || !this.store || !this.user || !this.leaseKnown) return;
+    const now = Date.now();
+    if (!force && now - this.lastReconnect < RECONNECT_GAP_MS) return;
+    this.lastReconnect = now;
+    void this.store.reconnect().catch(() => undefined);
   }
 
   private scheduleRetry(): void {
@@ -447,6 +465,7 @@ export class CloudSync {
       active: this.activeMachine(),
       running: locked ? ((await this.deps.runningTasks?.().catch(() => [])) ?? []) : [],
       takeOverPending: locked && this.pendingTakeOver !== null,
+      offline: locked && !this.online,
     };
   }
 
@@ -459,6 +478,8 @@ export class CloudSync {
     if (!this.isLocked()) return this.status();
     this.pendingTakeOver = { expect: this.holderId() };
     this.takeOverLost = null;
+    // Offline: the claim goes the moment the listener says it's back (onState → flushClaim).
+    this.reconnectNow(true);
     await this.publish();
     await this.flushClaim();
     const lost = this.takeOverLost;
