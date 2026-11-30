@@ -14,6 +14,8 @@ export interface SessionStorage {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
+  /** Everything saved, by key (to find a login an older build saved under another key). */
+  entries(): Promise<Record<string, unknown>>;
 }
 
 export interface CloudListener {

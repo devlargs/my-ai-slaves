@@ -704,6 +704,7 @@ export class CloudSync {
           delete s.entries[key];
         });
       },
+      entries: async () => ({ ...(await session.read()).entries }),
     });
     this.store = store;
     return store;

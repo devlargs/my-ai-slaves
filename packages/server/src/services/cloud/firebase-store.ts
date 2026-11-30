@@ -39,6 +39,7 @@ import {
   type SessionStorage,
 } from "./cloud-store";
 import { COLLECTIONS, type CloudDoc, type DocData, mergesOnWrite } from "./docs";
+import { legacySessionKeys, legacySessionValue, SESSION_APP_NAME, stableSessionKey } from "./session-keys";
 
 /** Firestore Timestamps (the lease's server times) → ISO strings, like every other date the app keeps. */
 function plain(value: unknown): unknown {
@@ -84,22 +85,34 @@ function firestoreError(error: unknown): CloudError {
 /**
  * Firebase Auth's persistence, backed by `.data/cloud-session.json` (instead of a browser's storage):
  * that is how the login survives a restart. Auth makes one instance of the class it is given.
+ * Keys are saved without the per-app name (session-keys.ts), so a restart or an update finds the
+ * login again; one an older build saved under a per-app key is read once and moved over.
  */
-function filePersistence(storage: SessionStorage): Persistence {
+export function filePersistence(storage: SessionStorage): Persistence {
+  const dropLegacy = async (stable: string) => {
+    for (const key of legacySessionKeys(stable, Object.keys(await storage.entries()))) await storage.remove(key);
+  };
   class FilePersistence {
     static type = "LOCAL";
     readonly type = "LOCAL";
     async _isAvailable() {
       return true;
     }
-    _set(key: string, value: unknown) {
-      return storage.set(key, value);
+    async _set(key: string, value: unknown) {
+      const stable = stableSessionKey(key);
+      await storage.set(stable, value);
+      await dropLegacy(stable);
     }
-    _get(key: string) {
-      return storage.get(key);
+    async _get(key: string) {
+      const stable = stableSessionKey(key);
+      const saved = await storage.get(stable);
+      if (saved != null) return saved;
+      return legacySessionValue(stable, await storage.entries());
     }
-    _remove(key: string) {
-      return storage.remove(key);
+    async _remove(key: string) {
+      const stable = stableSessionKey(key);
+      await storage.remove(stable);
+      await dropLegacy(stable);
     }
     _addListener() {}
     _removeListener() {}
@@ -116,7 +129,7 @@ export class FirebaseCloudStore implements CloudStore {
     // A uniquely named app per store: changing the config or signing in again starts clean.
     this.app = initializeApp(
       { apiKey: config.apiKey, authDomain: config.authDomain, projectId: config.projectId, appId: config.appId },
-      `my-ai-slaves-${randomUUID()}`,
+      `${SESSION_APP_NAME}-${randomUUID()}`,
     );
     this.auth = initializeAuth(this.app, { persistence: filePersistence(session) });
   }
