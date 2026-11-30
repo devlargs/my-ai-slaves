@@ -1,4 +1,5 @@
 import type { TaskView } from "@my-ai-slaves/shared";
+import { clearDraftFiles } from "@/lib/draft-files";
 import { clearPastes, expandPastes, loadPastes, missingPastes } from "@/lib/pasted-text";
 import { storageGet, storageRemove } from "@/lib/utils";
 
@@ -27,10 +28,11 @@ export function unsendableReason(input: React.RefObject<HTMLTextAreaElement | nu
   if (missing.length === 0) return null;
   return `The text behind ${missing.join(", ")} is gone. Paste it again or remove the marker.`;
 }
-/** Remove a box's saved draft and its pastes. */
+/** Remove a box's saved draft, its pastes and its attached files. */
 export function forgetDraft(box: string) {
   storageRemove(draftKey(box));
   clearPastes(draftKey(box));
+  clearDraftFiles(draftKey(box));
 }
 
 export const promptCount = (task: TaskView) =>

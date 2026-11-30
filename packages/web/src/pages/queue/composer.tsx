@@ -96,7 +96,7 @@ export function Composer({
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState<string | null>(null);
-  const files = useAttachments();
+  const files = useAttachments([], draftKey(COMPOSER_DRAFT));
   const library = usePromptLibrary();
   const bound = useBoundPrompts();
   // The main repo's own Claude Code skills / commands, and the ones the message invokes (`/<name>`).

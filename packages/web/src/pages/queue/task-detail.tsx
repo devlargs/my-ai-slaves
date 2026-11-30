@@ -195,7 +195,7 @@ export function ReplyBox({
   const [hasText, setHasText] = useState(() => Boolean(storageGet(draftKey(replyDraft(taskId)))?.trim()));
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState<string | null>(null);
-  const files = useAttachments();
+  const files = useAttachments([], draftKey(replyDraft(taskId)));
   const library = usePromptLibrary();
   const bound = useBoundPrompts();
   const repoSkills = useRepoSkills(repo);

@@ -9,9 +9,10 @@ import {
   XIcon,
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { type ClipboardEvent, type DragEvent, useCallback, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { addDraftFile, loadDraftFiles, saveDraftFiles } from "@/lib/draft-files";
 import { cn } from "@/lib/utils";
 
 /** One file in the tray: uploading, uploaded (has `attachment`) or failed. */
@@ -55,9 +56,27 @@ export function formatBytes(bytes: number): string {
 /**
  * Upload-as-you-attach. Paste (⌘V an image or file), drop, or pick files; each one uploads right
  * away so sending is instant. `ids` are the uploaded attachment ids to send with the message.
+ * With `draft` (the box's draft storage key) the uploaded files are kept with the unsent draft, so
+ * they are still there after switching pages; an upload that ends after the box closed is kept too.
  */
-export function useAttachments(initial: Attachment[] = []) {
-  const [files, setFiles] = useState<PendingFile[]>(() => initial.map(readyFile));
+export function useAttachments(initial: Attachment[] = [], draft?: string) {
+  const [files, setFiles] = useState<PendingFile[]>(() => (draft ? loadDraftFiles(draft) : initial).map(readyFile));
+  const mounted = useRef(true);
+  /** Files removed (or cleared) before their upload ended: never saved back. */
+  const dropped = useRef(new Set<string>());
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!draft) return;
+    saveDraftFiles(
+      draft,
+      files.flatMap((f) => (f.status === "ready" && f.attachment ? [f.attachment] : [])),
+    );
+  }, [draft, files]);
 
   const add = useCallback((incoming: File[]) => {
     if (incoming.length === 0) return;
@@ -81,9 +100,10 @@ export function useAttachments(initial: Attachment[] = []) {
         if (!tooBig) {
           api
             .uploadAttachment(file)
-            .then((attachment) =>
-              setFiles((list) => list.map((f) => (f.key === key ? { ...f, status: "ready", attachment } : f))),
-            )
+            .then((attachment) => {
+              if (draft && !mounted.current && !dropped.current.has(key)) addDraftFile(draft, attachment);
+              setFiles((list) => list.map((f) => (f.key === key ? { ...f, status: "ready", attachment } : f)));
+            })
             .catch((e: unknown) =>
               setFiles((list) =>
                 list.map((f) =>
@@ -96,12 +116,13 @@ export function useAttachments(initial: Attachment[] = []) {
       });
       return [...current, ...next];
     });
-  }, []);
+  }, [draft]);
 
   const remove = useCallback((key: string) => {
     setFiles((list) => {
       const gone = list.find((f) => f.key === key);
       if (gone) revoke(gone);
+      dropped.current.add(key);
       return list.filter((f) => f.key !== key);
     });
   }, []);
@@ -109,7 +130,10 @@ export function useAttachments(initial: Attachment[] = []) {
   /** Empty the tray, or put already-uploaded files back in it (e.g. a prompt's saved ones). */
   const reset = useCallback((to: Attachment[] = []) => {
     setFiles((list) => {
-      for (const f of list) revoke(f);
+      for (const f of list) {
+        revoke(f);
+        dropped.current.add(f.key);
+      }
       return to.map(readyFile);
     });
   }, []);
