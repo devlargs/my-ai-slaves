@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { RawLine, StreamEvent, TokenUsage } from "@my-ai-slaves/shared";
 import { localInvocation, REMOTE_PID_MARKER, runOn } from "../remote/machine";
@@ -13,6 +14,8 @@ export interface ExitInfo {
   signal: NodeJS.Signals | null;
   /** Set when the process couldn't start at all (e.g. binary not found). */
   spawnError: string | null;
+  /** What kept it from starting, with spawnError: the command itself or its working folder. */
+  spawnCause?: "binary" | "folder";
 }
 
 /** Turns a CLI's stdout lines into StreamEvents and the final exit into a RunResult. */
@@ -72,6 +75,8 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
   /** On a remote host: the CLI's pid there, announced by the wrapper before it execs. */
   let remotePid: string | null = null;
   let pidAnnounced: () => void = () => {};
+  /** Any stdout line at all: over ssh, the connection worked (an ssh failure exits 255 with none). */
+  let sawStdout = false;
   const pidKnown = new Promise<void>((resolve) => {
     pidAnnounced = resolve;
   });
@@ -80,7 +85,7 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
   try {
     launch = resolveSpawn(spec, { announcePid: remote });
   } catch (error) {
-    return failedHandle((error as Error).message);
+    return notStartedHandle((error as Error).message);
   }
   const child = spawn(launch.command, launch.args, {
     cwd: launch.cwd,
@@ -96,6 +101,7 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
   };
 
   createInterface({ input: child.stdout! }).on("line", (line) => {
+    sawStdout = true;
     if (remote && remotePid === null && line.startsWith(REMOTE_PID_MARKER)) {
       remotePid = line.slice(REMOTE_PID_MARKER.length).trim();
       pidAnnounced();
@@ -122,19 +128,30 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
 
   const exited = new Promise<ExitInfo>((resolve) => {
     let spawnError: string | null = null;
+    let spawnCause: ExitInfo["spawnCause"];
     child.on("error", (error) => {
-      spawnError = (error as NodeJS.ErrnoException).code === "ENOENT"
-        ? `Command not found: ${launch.command}`
-        : error.message;
-      if (child.exitCode === null && child.pid === undefined) resolve({ code: null, signal: null, spawnError });
+      // Node says ENOENT for a missing working folder too: name the folder then, not the CLI.
+      const folderGone = launch.cwd !== undefined && !existsSync(launch.cwd);
+      spawnCause = folderGone ? "folder" : "binary";
+      spawnError = folderGone
+        ? `Folder not found: ${launch.cwd}`
+        : (error as NodeJS.ErrnoException).code === "ENOENT"
+          ? `Command not found: ${launch.command}`
+          : error.message;
+      if (child.exitCode === null && child.pid === undefined) resolve({ code: null, signal: null, spawnError, spawnCause });
     });
-    child.on("close", (code, signal) => resolve({ code, signal, spawnError }));
+    child.on("close", (code, signal) => resolve({ code, signal, spawnError, spawnCause }));
   });
 
   const done = exited.then((exit): RunResult => {
     if (cancelled) return { outcome: "cancelled", sessionId: parser.sessionId, usage: parser.usage ?? null };
+    // It never ran: the task can wait and try again instead of failing.
     if (exit.spawnError) {
-      return { outcome: "failed", exitCode: null, message: exit.spawnError, stderrTail };
+      return { outcome: "not-started", cause: exit.spawnCause ?? "binary", message: exit.spawnError };
+    }
+    if (remote && exit.code === 255 && !sawStdout) {
+      const reason = stderrTail.trim().split("\n").at(-1) || "exit code 255";
+      return { outcome: "not-started", cause: "connection", message: `Could not connect to ${spec.host}: ${reason}` };
     }
     const result = parser.finish(exit, stderrTail);
     return { ...result, usage: result.usage ?? parser.usage ?? null };
@@ -188,12 +205,12 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
   };
 }
 
-/** A run that never started (nothing to stream, cancel is a no-op). */
-function failedHandle(message: string): RunHandle {
+/** A run that never started (the CLI can't be launched as set up: nothing to stream, cancel is a no-op). */
+function notStartedHandle(message: string): RunHandle {
   return {
     onStream: () => () => {},
     onRaw: () => () => {},
-    done: Promise.resolve({ outcome: "failed", exitCode: null, message, stderrTail: "" }),
+    done: Promise.resolve({ outcome: "not-started", cause: "binary", message }),
     async cancel() {},
   };
 }

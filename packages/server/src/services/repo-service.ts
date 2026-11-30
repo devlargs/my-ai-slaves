@@ -174,6 +174,10 @@ export class RepoService {
           // Local checkouts: seeing their .git is enough, and costs no process every minute per repo.
           // Anything else (remote, or a layout without .git at the top) asks git.
           const quick = !repo.host && (await stat(join(repo.path, ".git")).then(() => true, () => false));
+          // A folder that is gone is named as such (git would only say ENOENT).
+          if (!quick && !repo.host && !(await stat(repo.path).then(() => true, () => false))) {
+            throw new Error(`Folder not found: ${repo.path}`);
+          }
           if (!quick) await runOn(repo.host, "git", ["rev-parse", "--git-dir"], repo.path, { timeoutMs: 20_000 });
           result = { state: "ok", message: null, checkedAt: at() };
         } catch (error) {

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ActivityEntry, type Attachment, CreateTaskRequest } from "@my-ai-slaves/shared";
@@ -1245,6 +1245,43 @@ describe("statusBeforeEnd", () => {
     expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("cancelled", "a"), entry("discarded")])).toBe("interrupted");
     expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("finished", "a"), entry("reply"), entry("discarded")])).toBe("needs-review");
     expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("failed", "a")])).toBe("interrupted");
+    // A run that never started: it was still waiting (a reply's task was waiting for review).
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("warning", "a", "Not started: x", { reply: false }), entry("discarded")])).toBe("pending");
+    expect(statusBeforeEnd([entry("queued"), entry("started", "a"), entry("warning", "a", "Not started: x", { reply: true }), entry("discarded")])).toBe("needs-review");
     expect(statusBeforeEnd([entry("queued"), entry("cancelled"), entry("restored", null, "", { status: "pending" }), entry("discarded")])).toBe("pending");
+  });
+});
+
+describe("QueueService: a CLI that can't start", () => {
+  it("keeps every queued task (and its files) in the queue and says why they wait", async () => {
+    const { queue, stores, repo, attachments } = await setup(["work_1-claude"]);
+    await stores.settings.update((s) => {
+      s.providers["claude-code"].binary = join(repo.path, "nonexistent", "claude");
+    });
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const file = await attachments.save(png, "screen.png", "image/png");
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      ids.push((await queue.create({ repo: repo.id, message: `overnight task ${i}`, attachmentIds: i === 1 ? [file.id] : [] })).id);
+    }
+    const tasks = await waitFor(async () => {
+      const list = await queue.list();
+      return list.length === 5 && list.every((t) => t.status === "pending" && t.waitingNote) && list;
+    });
+    expect(tasks.map((t) => t.id).sort()).toEqual([...ids].sort());
+    expect(tasks[0]?.waitingNote).toMatch(/Can't start work_1-claude's CLI: Command not found: .*Trying again at/);
+    await queue.settleAttachments();
+    expect(await attachments.find(file.id)).not.toBeNull();
+    const ended = (await stores.activity.taskSummaries()).filter((s) => s.terminal);
+    expect(ended).toEqual([]);
+  });
+
+  it("names a missing repo folder as the folder, and waits like an unreachable repo", async () => {
+    const { dir, queue, repo } = await setup(["work_1-claude"]);
+    await rename(repo.path, join(dir, "moved-away"));
+    const created = await queue.create({ repo: repo.id, message: "fix it" });
+    const waiting = await waitFor(async () => (await queue.list()).find((t) => t.id === created.id && t.status === "pending" && t.waitingNote));
+    expect(waiting.waitingNote).toMatch(/Unable to load .*Folder not found/);
+    expect(waiting.waitingNote).not.toMatch(/Command not found/);
   });
 });

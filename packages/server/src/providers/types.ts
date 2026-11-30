@@ -22,6 +22,11 @@ export type RunResult = (
   | { outcome: "logged-out"; message: string }
   | { outcome: "failed"; exitCode: number | null; message: string; stderrTail: string }
   | { outcome: "cancelled"; sessionId: string | null }
+  /**
+   * The CLI never started (missing binary or folder, ssh couldn't connect; "setup" = the app failed
+   * before launching it): nothing ran, nothing changed.
+   */
+  | { outcome: "not-started"; cause: "binary" | "folder" | "connection" | "setup"; message: string }
 ) & {
   /** Tokens the run used, when the CLI reported any (whatever the outcome). */
   usage?: TokenUsage | null;

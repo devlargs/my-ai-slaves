@@ -184,6 +184,11 @@ export class QueueService {
   private readonly runEndedListeners: (() => void)[] = [];
   private readonly buffers = new Map<string, OutputBuffer>();
   private waitingNotes = new Map<string, string>();
+  /**
+   * Accounts whose CLI couldn't be started (`account:<id>`) and tasks that couldn't be set up to run
+   * (`task:<id>`): skipped until `until`, then tried again, each strike waiting twice as long (up to 5 min).
+   */
+  private readonly startBlocks = new Map<string, { until: number; message: string; strikes: number }>();
   private ticking = false;
   private tickAgain = false;
   private timer: NodeJS.Timeout | null = null;
@@ -1092,17 +1097,36 @@ export class QueueService {
         notes.set(task.id, acting === task.repo ? "Waiting for a git action on this repo to finish." : `Waiting for a git action on ${acting} to finish.`);
         continue;
       }
+      const taskBlock = this.activeBlock(`task:${task.id}`, now);
+      if (taskBlock) {
+        notes.set(task.id, `Couldn't start: ${taskBlock.message} Trying again at ${shortTime(new Date(taskBlock.until).toISOString(), now)}.`);
+        if (wakeAt === null || taskBlock.until < wakeAt) wakeAt = taskBlock.until;
+        continue;
+      }
       const isReply = task.pendingReply !== null && task.session !== null;
+      // Hidden accounts are skipped, as if they weren't in the chain.
+      const candidates = [task.accountOverride, ...repo.accountChain].filter((a): a is string => !!a && !hidden.accounts.has(a));
+      // An account whose CLI just failed to start is skipped until it's tried again.
+      const unstartable = candidates.flatMap((id) => {
+        const block = this.activeBlock(`account:${id}`, now);
+        return block ? [{ id, ...block }] : [];
+      });
       const pick = pickAccount({
-        // Hidden accounts are skipped, as if they weren't in the chain.
-        candidates: [task.accountOverride, ...repo.accountChain].filter((a): a is string => !!a && !hidden.accounts.has(a)),
+        candidates,
         accounts,
         now,
         provider: isReply ? task.session?.provider : undefined,
         host: repo.host ?? null,
+        exclude: new Set(unstartable.map((b) => b.id)),
       });
       if (pick.kind === "wait") {
-        notes.set(task.id, pick.until ? `${pick.reason} Next one frees up at ${shortTime(pick.until, now)}.` : pick.reason);
+        const first = unstartable.sort((a, b) => a.until - b.until)[0];
+        if (first) {
+          notes.set(task.id, `Can't start ${first.id}'s CLI: ${first.message} Trying again at ${shortTime(new Date(first.until).toISOString(), now)}.`);
+          if (wakeAt === null || first.until < wakeAt) wakeAt = first.until;
+        } else {
+          notes.set(task.id, pick.until ? `${pick.reason} Next one frees up at ${shortTime(pick.until, now)}.` : pick.reason);
+        }
         if (pick.until) {
           const at = new Date(pick.until).getTime();
           if (wakeAt === null || at < wakeAt) wakeAt = at;
@@ -1138,6 +1162,19 @@ export class QueueService {
       this.timer = setTimeout(() => void this.tick(), delay);
       this.timer.unref?.();
     }
+  }
+
+  /** A start block still in force at `now` (an expired one is kept for its strike count). */
+  private activeBlock(key: string, now: Date): { until: number; message: string } | null {
+    const block = this.startBlocks.get(key);
+    return block && block.until > now.getTime() ? block : null;
+  }
+
+  /** Skip `key` for a while: 1 min, doubling with each strike in a row, at most 5 min. */
+  private block(key: string, message: string): void {
+    const strikes = (this.startBlocks.get(key)?.strikes ?? 0) + 1;
+    const delay = Math.min(60_000 * 2 ** (strikes - 1), 5 * 60_000);
+    this.startBlocks.set(key, { until: this.now().getTime() + delay, message: punctuated(message), strikes });
   }
 
   /** An other repo that is gone or can't be reached right now (its state is never checked or changed). */
@@ -1332,11 +1369,16 @@ export class QueueService {
         .then((result) => this.finishRun(run, result))
         .catch((error) => console.error(`[queue] finishing ${task.id}: ${(error as Error).stack ?? error}`));
     } catch (error) {
+      const spawned = this.live.has(task.id);
       this.live.delete(task.id);
-      // Couldn't start (CLI setup…). Treat as a failed run.
+      const liveRun = { taskId: task.id, repo: repo.id, repos: heldRepos, account, handle: null as never, isReply, cancelRequested: false };
+      // Couldn't be set up to run (prompts, attachments, CLI setup…): nothing ran, so it waits and tries again.
+      if (!spawned) this.block(`task:${task.id}`, (error as Error).message);
       await this.finishRun(
-        { taskId: task.id, repo: repo.id, repos: heldRepos, account, handle: null as never, isReply, cancelRequested: false },
-        { outcome: "failed", exitCode: null, message: (error as Error).message, stderrTail: "" },
+        liveRun,
+        spawned
+          ? { outcome: "failed", exitCode: null, message: (error as Error).message, stderrTail: "" }
+          : { outcome: "not-started", cause: "setup", message: (error as Error).message },
       );
     }
   }
@@ -1396,7 +1438,37 @@ export class QueueService {
     // A task on a repo that was hidden while it ran: it ends as usual, but the page isn't told.
     const quiet = hiddenRepoOf(task, hidden) !== null;
 
+    // It started: whatever kept this account's CLI from starting before is fixed.
+    if (result.outcome !== "not-started") {
+      this.startBlocks.delete(`account:${account.id}`);
+      this.startBlocks.delete(`task:${task.id}`);
+    }
+
     switch (result.outcome) {
+      case "not-started": {
+        // Nothing ran and nothing changed: the task goes back to waiting (files and session kept).
+        await this.updateTask(task.id, (t) => {
+          t.status = "pending";
+          t.currentAccount = null;
+          delete t.runningOn;
+        });
+        if (result.cause === "binary") {
+          this.block(`account:${account.id}`, result.message);
+        } else if (result.cause !== "setup" && repo) {
+          // The repo's folder is gone or its host can't be reached: it waits like any unreachable repo.
+          this.deps.repos.markUnreachable(repo, new Error(result.message));
+          void this.deps.repos.checkAvailability(repo).catch(() => {});
+        }
+        this.log({
+          ...base,
+          event: "warning",
+          detail: `Not started: ${punctuated(result.message)} It stays in the queue and tries again.`,
+          data: { notStarted: result.cause, reply: run.isReply },
+        });
+        if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", `Not started: ${result.message}`);
+        break;
+      }
+
       case "success": {
         await this.updateTask(task.id, (t) => {
           t.status = "needs-review";
@@ -1559,6 +1631,8 @@ export function statusBeforeEnd(entries: readonly ActivityEntry[]): "pending" | 
         return e.account ? "interrupted" : "needs-review";
       case "warning":
         if (e.detail.startsWith("Reply run failed")) return "needs-review";
+        // A run that never started: still waiting (a reply's task was waiting for review before it).
+        if (e.detail.startsWith("Not started")) return e.data?.reply === true ? "needs-review" : "pending";
         break;
       case "queued":
         return "pending";
@@ -1570,6 +1644,12 @@ export function statusBeforeEnd(entries: readonly ActivityEntry[]): "pending" | 
     }
   }
   return "pending";
+}
+
+/** Ends with a full stop, so a note can go on after it. */
+function punctuated(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /** Why a task waits on a repo whose folder isn't set (or found) on this machine. */
