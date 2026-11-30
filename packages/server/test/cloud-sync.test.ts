@@ -254,6 +254,25 @@ describe("cloud sync", () => {
     expect((await pc.repos.get(repo.id)).path).toBe(pcPath);
   });
 
+  it("a change made on a machine without the repo's path keeps the other machines' paths in the cloud", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    const macPath = await makeGitRepo(mac.dir, "app");
+    const repo = await mac.repos.register(macPath);
+    await mac.signIn(true);
+
+    const pc = await machine(cloud, "pc");
+    await pc.signIn();
+    expect((await pc.repos.get(repo.id)).needsPath).toBe(true);
+
+    await pc.repos.update(repo.id, { labels: ["edited-on-pc"] });
+    await settle();
+    const stored = cloud.all()[`repos/${repo.id}`];
+    expect(stored).toMatchObject({ labels: ["edited-on-pc"], paths: { [mac.machineId]: macPath } });
+    expect((await mac.repos.get(repo.id))).toMatchObject({ path: macPath, labels: ["edited-on-pc"] });
+    expect((await pc.repos.get(repo.id)).needsPath).toBe(true);
+  });
+
   it("stores an SSH repo's path once, the same for every machine", async () => {
     const cloud = new MemoryCloud();
     const mac = await machine(cloud, "mac");
@@ -744,6 +763,10 @@ describe("cloud docs (pure)", () => {
       paths: { mac: "/Users/me/x", pc: "C:\\x" },
       labels: ["c"],
     });
+  });
+
+  it("replaces a field with an empty map, as Firestore's merge does", () => {
+    expect(mergeDeep({ paths: { mac: "/Users/me/x" }, name: "x" }, { paths: {} })).toEqual({ paths: {}, name: "x" });
   });
 
   it("keeps each machine's CLI command apart", () => {

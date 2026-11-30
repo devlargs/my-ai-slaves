@@ -68,6 +68,7 @@ import {
   otherPathOf,
   remoteHash,
   repoPathFor,
+  uploadData,
 } from "./docs";
 
 /** How long after a local save the upload waits (several saves in a row go up together). */
@@ -1030,7 +1031,7 @@ export class CloudSync {
   }
 
   private doc(path: string, data: DocData, machineId: string, now: string): CloudDoc {
-    return { path, data: { ...data, deleted: false, updatedAt: now, updatedBy: machineId } };
+    return { path, data: { ...uploadData(path, data), deleted: false, updatedAt: now, updatedBy: machineId } };
   }
 
   private tombstone(path: string, machineId: string, now: string): CloudDoc {

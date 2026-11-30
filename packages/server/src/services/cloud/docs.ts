@@ -256,13 +256,20 @@ export function remoteHash(path: string, data: DocData, machineId: string): stri
 /**
  * Firestore's `set(…, { merge: true })`: plain objects merge key by key at every level, anything else
  * (arrays, strings, null) replaces. That is what keeps other machines' paths when this one writes its own.
+ * An empty object has no keys to merge, so Firestore stores it as the field's value: it replaces too.
  */
 export function mergeDeep(base: DocData, patch: DocData): DocData {
   const out: DocData = { ...base };
   for (const [key, value] of Object.entries(patch)) {
     const prev = out[key];
     const bothObjects =
-      value && typeof value === "object" && !Array.isArray(value) && prev && typeof prev === "object" && !Array.isArray(prev);
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.keys(value).length > 0 &&
+      prev &&
+      typeof prev === "object" &&
+      !Array.isArray(prev);
     out[key] = bothObjects ? mergeDeep(prev as DocData, value as DocData) : value;
   }
   return out;
@@ -276,6 +283,18 @@ export function mergeDeep(base: DocData, patch: DocData): DocData {
  */
 export function mergesOnWrite(path: string): boolean {
   return path !== "labels/colors";
+}
+
+/**
+ * What is sent for a document. A repo this machine has no path for leaves `paths` out: an empty map in
+ * a merge write would replace the field and erase every other machine's path. The hashes still count
+ * it as `{}` (`localDocs`, `viewFor`), so leaving it out changes no hash.
+ */
+export function uploadData(path: string, data: DocData): DocData {
+  if (collectionOf(path) !== "repos" || data.host || !data.paths || typeof data.paths !== "object") return data;
+  if (Object.keys(data.paths).length > 0) return data;
+  const { paths: _empty, ...rest } = data;
+  return rest;
 }
 
 /** The cloud's document after this upload, as Firestore will store it. */
