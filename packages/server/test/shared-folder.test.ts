@@ -2,6 +2,8 @@ import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { AdapterRegistry } from "../src/providers";
+import { AccountService } from "../src/services/account-service";
 import { ActivityLog } from "../src/storage/activity-log";
 import { openDataStores } from "../src/storage/data-stores";
 import { memoryLogger } from "./helpers";
@@ -120,6 +122,58 @@ describe("a data folder shared by a Mac and a PC", () => {
       ["pc-only", "C:\\code\\pc-only"],
     ]);
     expect(await exists(join(dir, "mac"))).toBe(false);
+  });
+
+  it("updates that overlap on the PC's own part all land", async () => {
+    await macFolder();
+    const ids = ["a", "b", "c", "d", "e"];
+    await writeFile(join(dir, "accounts.json"), JSON.stringify({ accounts: ids.map((id) => ({ ...account, id, label: id, configDir: `cli-config/${id}` })) }));
+    await writeFile(join(dir, "repos.json"), JSON.stringify({ repos: ids.map((id) => ({ ...repo(`${MAC_PATH}-${id}`), id, name: id })) }));
+    const pc = await open("win32");
+
+    await Promise.all(
+      ids.map((id) =>
+        pc.accounts.update((f) => {
+          const a = f.accounts.find((x) => x.id === id) as { status: string; limitedUntil: string | null };
+          a.status = "limited";
+          a.limitedUntil = "2026-12-01T10:00:00.000Z";
+        }),
+      ),
+    );
+    await Promise.all(
+      ids.map((id) =>
+        pc.repos.update((f) => {
+          (f.repos.find((x) => x.id === id) as { path: string }).path = `C:\\code\\${id}`;
+        }),
+      ),
+    );
+    const accounts = (await pc.accounts.read()).accounts;
+    expect(accounts.map((a) => [a.status, a.limitedUntil])).toEqual(ids.map(() => ["limited", "2026-12-01T10:00:00.000Z"]));
+    expect((await pc.repos.read()).repos.map((r) => r.path)).toEqual(ids.map((id) => `C:\\code\\${id}`));
+
+    // A failed update doesn't stop the ones after it.
+    await expect(
+      pc.accounts.update(() => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    await pc.accounts.update((f) => {
+      (f.accounts[0] as { status: string }).status = "logged-out";
+    });
+    expect((await pc.accounts.read()).accounts[0]?.status).toBe("logged-out");
+  });
+
+  it("the start-up login check on the PC marks every logged-in account available", async () => {
+    await macFolder();
+    const ids = ["a", "b", "c"];
+    await writeFile(join(dir, "accounts.json"), JSON.stringify({ accounts: ids.map((id) => ({ ...account, id, label: id, configDir: `cli-config/${id}` })) }));
+    const pc = await open("win32");
+    const loggedIn = { checkAuth: async () => ({ state: "logged-in" }) };
+    const service = new AccountService(pc, { "claude-code": loggedIn, "cursor-agent": loggedIn } as unknown as AdapterRegistry, {
+      publish: () => undefined,
+    } as never);
+    await service.checkAll();
+    expect((await pc.accounts.read()).accounts.map((a) => a.status)).toEqual(["available", "available", "available"]);
   });
 
   it("without cloud sync, the repo paths tell whose folder it is", async () => {

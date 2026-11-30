@@ -117,8 +117,18 @@ class PlatformView<T, O> implements DataFile<T> {
     return this.apply(shared, own);
   }
 
+  /** Updates run one at a time: each reads `own` only once the one before has written it. */
+  private chain: Promise<unknown> = Promise.resolve();
+
   // biome-ignore lint/suspicious/noConfusingVoidType: same signature as JsonStore.update
-  async update(mutator: (draft: T) => T | void): Promise<T> {
+  update(mutator: (draft: T) => T | void): Promise<T> {
+    const run = this.chain.then(() => this.updateNow(mutator));
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  // biome-ignore lint/suspicious/noConfusingVoidType: same signature as JsonStore.update
+  private async updateNow(mutator: (draft: T) => T | void): Promise<T> {
     const own = await this.own.read();
     let merged: T | undefined;
     let nextOwn: O = own;
