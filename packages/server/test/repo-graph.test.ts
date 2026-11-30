@@ -97,6 +97,34 @@ describe("RepoGit.graph", () => {
     expect(stashes[0]!.message).toContain("wip");
   });
 
+  it("shows a stash's tracked changes and the untracked files it saved", async () => {
+    const path = await tempDir();
+    sh(path, "init", "-q", "-b", "main");
+    sh(path, "config", "user.email", "test@example.com");
+    sh(path, "config", "user.name", "Test");
+    sh(path, "config", "core.autocrlf", "false");
+    await commit(path, "a.txt", "init");
+    await writeFile(join(path, "a.txt"), "changed\n");
+    await writeFile(join(path, "new.txt"), "brand new\n");
+    sh(path, "stash", "push", "-q", "-u", "-m", "work in progress");
+    const repo = { path, host: null, defaultBranch: "main" } as unknown as Repo;
+    const git = new RepoGit();
+    const [stash] = await git.stashes(repo);
+    const detail = await git.commit(repo, stash!.hash);
+    expect(detail.files).toEqual([
+      { status: "M", oldPath: null, path: "a.txt" },
+      { status: "A", oldPath: null, path: "new.txt" },
+    ]);
+    expect(detail.patch).toContain("+changed");
+    expect(detail.patch).toContain("diff --git a/new.txt b/new.txt");
+    expect(detail.patch).toContain("+brand new");
+    expect(detail.truncated).toBeUndefined();
+
+    // A plain commit gets nothing extra.
+    const tip = sh(path, "rev-parse", "HEAD").trim();
+    expect((await git.commit(repo, tip)).files).toEqual([{ status: "A", oldPath: null, path: "a.txt" }]);
+  });
+
   it("returns an empty graph for a repo without commits", async () => {
     const path = await tempDir();
     sh(path, "init", "-q", "-b", "main");

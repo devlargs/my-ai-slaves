@@ -92,6 +92,8 @@ export function GitGraphDialog({
   const [wipBusy, setWipBusy] = useState(false);
   const [wipActionError, setWipActionError] = useState<string | null>(null);
   const details = useRef(new Map<string, CommitDetail>());
+  // The repo's stash hashes, read by the details effect: picking a stash previews its diff right away (GitKraken's).
+  const stashHashes = useRef(new Set<string>());
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(600);
@@ -213,14 +215,20 @@ export function GitGraphDialog({
     setOpenFile(null);
     setDetailError(null);
     if (!selected || selected === WIP) return setDetail(null);
+    const preview = (d: CommitDetail) => {
+      const firstFile = d.files[0];
+      if (stashHashes.current.has(selected) && firstFile) setOpenFile(firstFile.path);
+    };
     const cached = details.current.get(selected);
     setDetail(cached ?? null);
-    if (cached) return;
+    if (cached) return preview(cached);
     let live = true;
     api.getCommit(repoId, selected).then(
       (d) => {
         details.current.set(selected, d);
-        if (live) setDetail(d);
+        if (!live) return;
+        setDetail(d);
+        preview(d);
       },
       (e: unknown) => live && setDetailError(e instanceof Error ? e.message : String(e)),
     );
@@ -254,6 +262,7 @@ export function GitGraphDialog({
     return layout([wipCommit(head), ...commits], pinned, dotted);
   }, [graph, view]);
   const stashByHash = useMemo(() => new Map((graph?.stashes ?? []).map((st) => [st.hash, st])), [graph]);
+  stashHashes.current = new Set(stashByHash.keys());
   const [cols, resizeColumn] = useColumnWidths();
   const graphWidth = cols.graph ?? autoGraphWidth(width);
   const index = useMemo(() => new Map(rows.map((r, i) => [r.commit.hash, i])), [rows]);
@@ -574,7 +583,11 @@ export function GitGraphDialog({
               onCheckout={(ref) => void checkout(ref)}
               onPickStash={(stash) => {
                 jump(stash.hash);
-                setPane(index.has(stash.hash) ? "graph" : "details");
+                // Picked again after going back to the graph: the details effect won't rerun, so open the preview here.
+                const again = selected === stash.hash ? details.current.get(stash.hash)?.files[0] : undefined;
+                if (again) setOpenFile(again.path);
+                // Its diff opens in the graph's place (or, with no files, its details show there).
+                setPane("graph");
               }}
               onStashMenu={openStashMenu}
               onShowAll={() => setView({ ...view, hidden: [], solo: [] })}
@@ -638,7 +651,8 @@ export function GitGraphDialog({
                           onClick={() => {
                             setCompare(null);
                             setSelected(isSelected ? null : c.hash);
-                            if (!isSelected) setPane("details");
+                            // A stash opens its diff where the graph was; a commit shows its details.
+                            if (!isSelected) setPane(stash ? "graph" : "details");
                           }}
                           onContextMenu={
                             isWip ? undefined : stash ? (e) => openStashMenu(e, stash) : (e) => openMenu(e, { commit: c.hash, local: null, remotes: [] })

@@ -338,10 +338,25 @@ export class RepoGit {
     // Against the first parent, or the empty tree for a root commit.
     const base = first ? [first, full] : ["--root", full];
     const diffArgs = ["--no-color", "--no-ext-diff", "-M"];
-    const [names, { patch, truncated }] = await Promise.all([
+    const [names, { patch: tracked, truncated: trackedCut }, untracked] = await Promise.all([
       this.git(repo, first ? ["diff", ...diffArgs, "--name-status", "-z", ...base, "--"] : ["diff-tree", "-r", ...diffArgs, "--name-status", "-z", ...base, "--"]),
       this.patch(repo, first ? ["diff", ...diffArgs, ...base, "--"] : ["diff-tree", "-r", "-p", ...diffArgs, ...base, "--"]),
+      this.stashUntracked(repo, parentList),
     ]);
+    // A `git stash -u` keeps its untracked files in a third parent: shown as added files, as GitKraken does.
+    const files = parseNameStatus(names, full);
+    let patch = first ? tracked : tracked.slice(Math.max(0, tracked.indexOf("diff --git")));
+    let truncated = trackedCut;
+    if (untracked) {
+      const seen = new Set(files.map((f) => f.path));
+      files.push(...untracked.files.filter((f) => !seen.has(f.path)));
+      if (!truncated && untracked.patch) {
+        const sep = patch && !patch.endsWith("\n") ? "\n" : "";
+        const joined = capPatch(patch + sep + untracked.patch, this.patchMax, untracked.truncated);
+        patch = joined.patch;
+        truncated = joined.truncated;
+      }
+    }
     return {
       hash: full,
       parents: parentList,
@@ -355,11 +370,29 @@ export class RepoGit {
       committerDate: committerDate ?? "",
       body: (body ?? "").trim(),
       coAuthors: parseCoAuthors(body ?? ""),
-      files: parseNameStatus(names, full),
+      files,
       // diff-tree prints the commit hash first; the patch starts at the first "diff --git".
-      patch: first ? patch : patch.slice(Math.max(0, patch.indexOf("diff --git"))),
+      patch,
       ...(truncated ? { truncated } : {}),
     };
+  }
+
+  /**
+   * The untracked files a `git stash -u` saved: its third parent, a root commit git names
+   * "untracked files on …". Null for anything else (an octopus merge's third parent has its own history).
+   */
+  private async stashUntracked(repo: Repo, parents: string[]): Promise<(Patch & { files: CommitFile[] }) | null> {
+    const third = parents[2];
+    if (parents.length !== 3 || !third || !HASH.test(third)) return null;
+    const records = gitRecords(["%P", "%s"]);
+    const [own, subject] = records.parse(await this.git(repo, ["show", "-s", "--no-color", `--format=${records.format}`, third, "--"]))[0] ?? [];
+    if ((own ?? "").trim() || !(subject ?? "").startsWith("untracked files on ")) return null;
+    const diffArgs = ["--no-color", "--no-ext-diff"];
+    const [names, { patch, truncated }] = await Promise.all([
+      this.git(repo, ["diff-tree", "-r", "--root", ...diffArgs, "--name-status", "-z", third, "--"]),
+      this.patch(repo, ["diff-tree", "-r", "-p", "--root", ...diffArgs, third, "--"]),
+    ]);
+    return { files: parseNameStatus(names, third), patch: patch.slice(Math.max(0, patch.indexOf("diff --git"))), truncated };
   }
 
   /** A commit compared to the working directory (`git diff <commit>`, tracked files), for "Compare commit against working directory". Read-only. */
