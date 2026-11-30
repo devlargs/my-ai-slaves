@@ -142,7 +142,7 @@ export function QueueList({
                   void attempt(api.cancelTask(task.id));
                 }}
               >
-                <span aria-hidden className="block size-2.5 rounded-xs bg-white" />
+                <span aria-hidden className="block size-2.5 rounded-xs bg-ink" />
               </Button>
             )}
             {task.status === "pending" && task.pendingReply !== null && (
