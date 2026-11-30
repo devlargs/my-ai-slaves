@@ -6,6 +6,7 @@ import {
   LibraryBigIcon,
   LoaderIcon,
   PaperclipIcon,
+  SparklesIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import { PREVIEWABLE_IMAGE_TYPES } from "@my-ai-slaves/shared";
 import { memo, useEffect, useRef, useState } from "react";
 import { AttachmentList } from "@/components/attachments";
 import { Markdown } from "@/components/markdown";
+import { SkillMark } from "@/components/skill-picker";
 import { Switch } from "@/components/ui/switch";
 import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -177,8 +179,9 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
         <div className="my-1.5 ml-auto flex w-fit max-w-[85%] min-w-0 flex-col gap-1.5 rounded-lg border border-rule-strong bg-paper-3 px-3 py-2">
           <span className="label-mono text-[10px] text-muted-foreground">{item.reply ? labels.reply : labels.first}</span>
           <Markdown>{item.text}</Markdown>
-          {(item.prompts.length > 0 || item.attachments.length > 0) && (
+          {(item.prompts.length > 0 || item.attachments.length > 0 || (item.skills?.length ?? 0) > 0) && (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              <SkillMark skills={item.skills} />
               {item.prompts.length > 0 && (
                 <span className="flex min-w-0 items-center gap-1" title="Prompts sent with it">
                   <LibraryBigIcon className="size-3 shrink-0" />
@@ -200,7 +203,12 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
       return <Markdown className="py-0.5">{item.text}</Markdown>;
     case "tool":
       return (
-        <div className="flex items-start gap-2 rounded-md bg-paper-2 px-2.5 py-1.5 font-mono text-[11px] text-ink-2">
+        <div
+          className={cn(
+            "flex items-start gap-2 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-ink-2",
+            item.tool === "Skill" ? "bg-signal-soft" : "bg-paper-2",
+          )}
+        >
           {item.ok === null ? (
             <LoaderIcon className="mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground" />
           ) : item.ok ? (
@@ -208,7 +216,11 @@ const LiveRow = memo(function LiveRow({ item, labels }: { item: LiveItem; labels
           ) : (
             <XIcon className="mt-0.5 size-3 shrink-0 text-danger-ink" />
           )}
-          <WrenchIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+          {item.tool === "Skill" ? (
+            <SparklesIcon className="mt-0.5 size-3 shrink-0 text-signal-ink" />
+          ) : (
+            <WrenchIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+          )}
           <span className="font-medium text-ink">{item.tool}</span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground" title={item.summary}>
             {item.summary}

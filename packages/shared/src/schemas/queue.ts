@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Attachment } from "./attachment";
 import { ProviderId, Timestamp, timestampNow } from "./common";
+import { SkillName } from "../skills";
 import { PlatformKey } from "./platform";
 
 /** `draft`: saved from the composer to finish later; never runs (clicking it loads it back into the composer). */
@@ -81,6 +82,8 @@ export const TaskReply = z.object({
   promptIds: z.array(z.string()).default([]),
   /** The mode picked with this reply (the task's mode from then on). Absent on older replies. */
   mode: TaskMode.optional(),
+  /** The repo's skills / commands the reply invokes (`/<name>` in its text). Absent = none. */
+  skills: z.array(SkillName).optional(),
 });
 
 /** Where a task came from when the app queued it itself (a GitHub issue). */
@@ -118,6 +121,11 @@ export const Task = z.object({
   effort: TaskEffort.nullable().default(null),
   /** Ask / Plan / Auto for every run of this task (replies too). */
   mode: TaskMode.default("auto"),
+  /**
+   * The repo's Claude Code skills / custom commands the message invokes (`/<name>` in its text, which
+   * is what the CLI expands). Shown as an indicator; absent = none.
+   */
+  skills: z.array(SkillName).optional(),
   currentAccount: z.string().nullable().default(null),
   /** Where the checkout was when the task's first run started. */
   checkout: TaskCheckout.nullable().default(null),

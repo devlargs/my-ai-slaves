@@ -19,7 +19,7 @@ export type LiveItem =
   | { type: "tool"; callId: string; tool: string; summary: string; ok: boolean | null; result: string | null }
   | { type: "file-edit"; path: string }
   | { type: "warning"; text: string }
-  | { type: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[] };
+  | { type: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[]; skills?: string[] };
 
 export interface LiveState {
   items: LiveItem[];
@@ -69,7 +69,7 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
       break;
     case "user":
       flushStreaming();
-      items.push({ type: "user", text: event.text, reply: event.reply, attachments: event.attachments, prompts: event.prompts });
+      items.push({ type: "user", text: event.text, reply: event.reply, attachments: event.attachments, prompts: event.prompts, skills: event.skills });
       break;
     case "init":
       items.push({ type: "init", model: event.model, permissionMode: event.permissionMode, sessionId: event.sessionId });

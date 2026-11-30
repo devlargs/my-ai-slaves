@@ -11,6 +11,7 @@ import {
   type RawLine,
   type Repo,
   type SettingsFile,
+  skillRefs,
   type StreamEvent,
   Task,
   type TaskMode,
@@ -91,6 +92,7 @@ export function eventsFromActivity(entries: readonly ActivityEntry[]): StreamEve
           reply,
           attachments: [],
           prompts: reply ? names(data.boundPrompts) : [...names(data.repoPrompts), ...names(data.boundPrompts)],
+          ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills.map(String) } : {}),
         });
         break;
       }
@@ -509,6 +511,9 @@ export class QueueService {
       extraRepos.push({ repo: extra.id, promptIds: ticked === undefined ? await list.defaultIds() : await list.validate(ticked) });
     }
 
+    // Only the skills the message really invokes (`/<name>` in it) are kept: the text is what the CLI expands.
+    const skills = skillRefs(message, req.skills ?? []);
+
     // An attachments-only task is titled after its files.
     const firstLine = message.trim().split("\n")[0] || attachments.map((a) => a.name).join(", ");
     const title = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
@@ -538,6 +543,7 @@ export class QueueService {
         model: req.model ?? null,
         effort: req.effort ?? null,
         mode: req.mode ?? "auto",
+        ...(skills.length ? { skills } : {}),
         currentAccount: null,
         checkout: null,
         branch: null,
@@ -574,7 +580,7 @@ export class QueueService {
       account: override,
       event: "queued",
       detail: `Queued: ${created.title}`,
-      data: { title: created.title, message, accountOverride: override, model: created.model, effort: created.effort, mode: created.mode, attachments, promptIds, repoPromptIds, extraRepos },
+      data: { title: created.title, message, accountOverride: override, model: created.model, effort: created.effort, mode: created.mode, attachments, promptIds, repoPromptIds, extraRepos, ...(skills.length ? { skills } : {}) },
     });
     await this.publish();
     void this.tick();
@@ -647,15 +653,17 @@ export class QueueService {
     attachmentIds: string[] = [],
     promptIdsIn: string[] = [],
     mode?: TaskMode,
+    skillsIn: string[] = [],
   ): Promise<void> {
     if (!message.trim() && attachmentIds.length === 0) throw badRequest("The reply is empty. Type a message or attach a file.");
     const canReply = (t: Task) => (t.status === "needs-review" || t.status === "interrupted") && !!t.session;
     const refused = () => conflict("You can reply to a task once it's waiting for review or was stopped after its session started.");
     const attachments = await this.deps.attachments.resolve(attachmentIds);
     const promptIds = await this.deps.prompts.validate(promptIdsIn);
+    const skills = skillRefs(message, skillsIn);
     const queued = (await this.stores.queue.read()).tasks.find((t) => t.id === id);
     if (!queued) {
-      await this.replyFromHistory(id, message, attachments, promptIds, mode);
+      await this.replyFromHistory(id, message, attachments, promptIds, mode, skills);
       return;
     }
     if (!canReply(queued)) throw refused();
@@ -665,11 +673,11 @@ export class QueueService {
       if (!canReply(t)) throw refused();
       // A mode picked with the reply becomes the task's mode, so a planned task can go on in Auto.
       if (mode) t.mode = mode;
-      t.replies.push({ at: this.stamp(), message, attachments, promptIds, ...(mode ? { mode } : {}) });
+      t.replies.push({ at: this.stamp(), message, attachments, promptIds, ...(mode ? { mode } : {}), ...(skills.length ? { skills } : {}) });
       t.pendingReply = message;
       t.status = "pending";
     });
-    this.log({ taskId: id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds, mode: task.mode } });
+    this.log({ taskId: id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds, mode: task.mode, ...(skills.length ? { skills } : {}) } });
     await this.publish();
     void this.tick();
   }
@@ -686,20 +694,24 @@ export class QueueService {
     attachments: Task["attachments"],
     promptIds: string[],
     mode: TaskMode | undefined,
+    skills: string[],
   ): Promise<void> {
     const { task, entries, repo, session, override } = await this.rebuildFromHistory(id);
+    const withSkills = skills.length ? { skills } : {};
     if (mode) task.mode = mode;
     const stamp = task.updatedAt;
     if (session) {
       // Resumes the session with only the reply, like a reply in the queue.
       task.session = session;
-      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode } : {}) }];
+      task.replies = [{ at: stamp, message, attachments, promptIds, ...(mode ? { mode } : {}), ...withSkills }];
       task.pendingReply = message;
     } else {
       // Nothing to resume: a first run of the reply, with its own files and saved prompts.
       task.message = message;
       task.attachments = attachments;
       task.promptIds = promptIds;
+      if (skills.length) task.skills = skills;
+      else delete task.skills;
     }
     if (!override && repo.accountChain.length === 0) {
       throw badRequest(`"${repo.id}" has no accounts in its chain. Add some on the Repos page.`);
@@ -716,7 +728,7 @@ export class QueueService {
       account: null,
       event: session ? "reply" : "queued",
       detail: session ? preview(message, 200) : `Reply from History, in a new session: ${preview(message, 200)}`,
-      data: { message, attachments, promptIds, mode: task.mode, fromHistory: true },
+      data: { message, attachments, promptIds, mode: task.mode, fromHistory: true, ...withSkills },
     });
     await this.publish();
     void this.tick();
@@ -797,6 +809,7 @@ export class QueueService {
       model: field(Task.shape.model, queuedData.model, null),
       effort: field(Task.shape.effort, queuedData.effort, null),
       mode: field(Task.shape.mode, queuedData.mode, "auto"),
+      ...(Array.isArray(queuedData.skills) && queuedData.skills.length ? { skills: field(Task.shape.skills, queuedData.skills, undefined) } : {}),
       checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
     };
     return { task, entries, repo, session, override };
@@ -1225,6 +1238,7 @@ export class QueueService {
           layers: assembled.layers,
           boundPrompts: bound.prompts.map((p) => ({ id: p.id, name: p.name })),
           repoPrompts: repoSent.map((p) => ({ repo: p.repo, id: p.id, name: p.name })),
+          ...(plan.sent.kind === "user" && plan.sent.skills ? { skills: plan.sent.skills } : {}),
         },
       });
 

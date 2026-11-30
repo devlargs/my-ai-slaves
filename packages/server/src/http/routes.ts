@@ -45,6 +45,7 @@ import type { RepoActions } from "../services/repo-actions";
 import type { RepoGit } from "../services/repo-git";
 import { identityOf } from "../services/queue-service";
 import type { RepoService } from "../services/repo-service";
+import { listRepoSkills } from "../services/repo-skills";
 import type { ScriptService } from "../services/script-service";
 import { saveSettings } from "../services/settings";
 import { readHidden, readVisibility, shownUsage } from "../services/visibility";
@@ -280,6 +281,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const hidden = await readHidden(stores);
     return { repoIds: scripts.runningRepoIds().filter((id) => !hidden.repos.has(id)) };
   });
+  // The repo's own Claude Code skills / custom commands (.claude/skills, .claude/commands), read-only.
+  app.get("/api/repos/:id/skills", async (req) => {
+    const repo = await repos.get(params(req).id);
+    if (repo.hidden) throw notFound(`No repo "${repo.id}".`);
+    return listRepoSkills(repo);
+  });
   app.get("/api/repos/:id/scripts", async (req) => scripts.list(await repos.get(params(req).id)));
   app.post("/api/repos/:id/scripts/run", async (req) => {
     const { script } = parseBody(ScriptRequest, req.body);
@@ -405,7 +412,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   app.post("/api/tasks/:id/reply", async (req) => {
     const body = parseBody(ReplyRequest, req.body);
-    await queue.reply(params(req).id, body.message, body.attachmentIds, body.promptIds, body.mode);
+    await queue.reply(params(req).id, body.message, body.attachmentIds, body.promptIds, body.mode, body.skills);
     return { ok: true };
   });
   app.get("/api/tasks/:id/history", (req) => stores.activity.forTask(params(req).id));

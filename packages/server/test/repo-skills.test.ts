@@ -1,0 +1,97 @@
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Repo, skillRefs, toggleSkillRef } from "@my-ai-slaves/shared";
+import { describe, expect, it } from "vitest";
+import { ClaudeStreamParser } from "../src/providers/claude-code/parse-stream";
+import { listRepoSkills, parseFrontmatter } from "../src/services/repo-skills";
+import { tempDir } from "./helpers";
+
+const FAKE_SSH = join(resolve(fileURLToPath(new URL("./fixtures", import.meta.url))), "fake-ssh.mjs");
+
+const repo = (path: string, host: string | null = null) => ({ id: "demo", name: "demo", path, host }) as unknown as Repo;
+
+async function repoWith(files: Record<string, string>): Promise<string> {
+  const dir = await tempDir();
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(dir, ...rel.split("/"));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text);
+  }
+  return dir;
+}
+
+const FILES = {
+  ".claude/skills/review/SKILL.md": "---\nname: review-pr\ndescription: \"Review the open PR\"\nargument-hint: [pr-number]\n---\nReview $ARGUMENTS\n",
+  ".claude/skills/deploy/SKILL.md": "---\ndescription: Deploy it\n---\nDeploy\n",
+  ".claude/skills/internal/SKILL.md": "---\ndescription: Only Claude uses this\nuser-invocable: false\n---\nx\n",
+  ".claude/skills/no-skill-file/notes.md": "not a skill\n",
+  ".claude/commands/deploy.md": "A command with the same name as a skill\n",
+  ".claude/commands/frontend/component.md": "# Make a component\n\nBuild $ARGUMENTS\n",
+  ".claude/commands/fix.md": "\r\n\r\nFix the failing tests\r\n",
+  ".claude/commands/readme.txt": "not markdown\n",
+};
+
+const EXPECTED = [
+  { name: "deploy", kind: "skill", description: "Deploy it" },
+  { name: "fix", kind: "command", description: "Fix the failing tests" },
+  { name: "frontend:component", kind: "command", description: "Make a component" },
+  { name: "review-pr", kind: "skill", description: "Review the open PR", argumentHint: "[pr-number]" },
+];
+
+describe("repo skills and commands", () => {
+  it("lists a repo's .claude skills and commands like Claude Code names them", async () => {
+    const dir = await repoWith(FILES);
+    expect((await listRepoSkills(repo(dir))).skills).toEqual(EXPECTED);
+  });
+
+  it("a repo without .claude has none", async () => {
+    expect((await listRepoSkills(repo(await tempDir()))).skills).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("lists them on an SSH host too", async () => {
+    await chmod(FAKE_SSH, 0o755);
+    process.env.SLAVES_SSH_BIN = FAKE_SSH;
+    const dir = await repoWith(FILES);
+    expect((await listRepoSkills(repo(dir, "devbox"))).skills).toEqual(EXPECTED);
+    expect((await listRepoSkills(repo(join(dir, "missing"), "devbox"))).skills).toEqual([]);
+  });
+
+  it("reads a frontmatter block", () => {
+    expect(parseFrontmatter("---\nname: 'x'\nDescription: hi there\n---\nbody")).toEqual({
+      fields: { name: "x", description: "hi there" },
+      body: "body",
+    });
+    expect(parseFrontmatter("no block").fields).toEqual({});
+  });
+
+  it("finds the skills a message invokes, as /name words only", () => {
+    const names = ["review", "frontend:component", "a.b"];
+    expect(skillRefs("/review 12 then /frontend:component Button", names)).toEqual(["review", "frontend:component"]);
+    expect(skillRefs("Please\n/review\nnow /review again", names)).toEqual(["review"]);
+    expect(skillRefs("see src/review and /reviewer and /review.", names)).toEqual([]);
+    expect(skillRefs("/a.b", names)).toEqual(["a.b"]);
+    expect(skillRefs("/axb", names)).toEqual([]);
+    expect(skillRefs("/unknown", names)).toEqual([]);
+  });
+
+  it("picking a skill writes /name at the start of the message; picking it again takes it out", () => {
+    expect(toggleSkillRef("fix the bug", "review")).toBe("/review fix the bug");
+    expect(toggleSkillRef("", "review")).toBe("/review ");
+    expect(toggleSkillRef("/review fix the bug", "review")).toBe("fix the bug");
+    expect(toggleSkillRef("fix it /review now", "review")).toBe("fix it now");
+    expect(toggleSkillRef("/reviewer x", "review")).toBe("/review /reviewer x");
+  });
+
+  it("shows Claude's Skill tool call as the /name it ran", () => {
+    const parser = new ClaudeStreamParser("default");
+    const events = parser.onLine(
+      JSON.stringify({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "Skill", input: { skill: "review-pr", args: "12" } }] },
+      }),
+    );
+    expect(events).toContainEqual({ kind: "tool-start", callId: "t1", tool: "Skill", summary: "/review-pr 12" });
+  });
+});

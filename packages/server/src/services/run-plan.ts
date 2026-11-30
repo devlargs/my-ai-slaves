@@ -130,5 +130,8 @@ export function planRun(inputs: RunInputs, located: LocatedFiles): RunPlan {
     attachments: files.runFiles.map(({ id, name, mime, size }) => ({ id, name, mime, size })),
     prompts: [...files.repoSent.map((p) => p.name), ...bound.prompts.map((p) => p.name)],
   };
+  // The repo's skills / commands this message invokes (already in its text): the run's indicator.
+  const skills = isReply ? task.replies.at(-1)?.skills : task.skills;
+  if (skills?.length) sent.skills = skills;
   return { ...files, assembled, addDirs, sent };
 }

@@ -432,6 +432,22 @@ export interface HistoryItem {
 /** The package manager a repo's scripts are run with (from package.json's `packageManager`, else its lockfile). */
 export type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 
+/** One of a repo's Claude Code skills (`.claude/skills/<name>/SKILL.md`) or custom commands (any `.md` under `.claude/commands/`). */
+export interface RepoSkill {
+  /** What follows "/" when you invoke it. */
+  name: string;
+  kind: "skill" | "command";
+  /** Its frontmatter `description`, else the first line of its text. */
+  description: string;
+  /** Its frontmatter `argument-hint`, e.g. `[issue-number]`. */
+  argumentHint?: string;
+}
+
+/** GET /api/repos/:id/skills → the repo's own skills and commands, by name. */
+export interface RepoSkills {
+  skills: RepoSkill[];
+}
+
 /** GET /api/repos/:id/scripts → the `scripts` of the repo's package.json, in file order. */
 export interface RepoScripts {
   /** False when the repo has no package.json at its root. */

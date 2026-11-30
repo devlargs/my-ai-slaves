@@ -1,4 +1,4 @@
-import type { TaskMode, TaskView } from "@my-ai-slaves/shared";
+import { skillRefs, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import {
   ActivityIcon,
   CheckIcon,
@@ -25,6 +25,7 @@ import {
   useBoundPrompts,
   usePromptLibrary,
 } from "@/components/prompt-picker";
+import { SkillChips, SkillMark, SkillPicker, useRepoSkills, useSkillRefs } from "@/components/skill-picker";
 import { TaskStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -159,7 +160,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
         </pre>
         <AttachmentList files={task.attachments} className="mx-3 mt-2" />
       </details>
-      {(task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox key={task.id} taskId={task.id} taskMode={task.mode} />}
+      {(task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox key={task.id} taskId={task.id} repo={task.repo} taskMode={task.mode} />}
     </div>
   );
 }
@@ -176,11 +177,14 @@ export function TaskHistory({ taskId, version }: { taskId: string; version?: str
  */
 export function ReplyBox({
   taskId,
+  repo,
   taskMode,
   resumes = true,
   onSent,
 }: {
   taskId: string;
+  /** The task's main repo: its skills / commands can be used in the reply. */
+  repo: string;
   taskMode: TaskMode;
   resumes?: boolean;
   onSent?: () => void;
@@ -194,18 +198,21 @@ export function ReplyBox({
   const files = useAttachments();
   const library = usePromptLibrary();
   const bound = useBoundPrompts();
+  const repoSkills = useRepoSkills(repo);
+  const skillUse = useSkillRefs(repoSkills.skills, input);
   const canSend = (hasText || files.files.length > 0) && !busy && !files.uploading && !files.failed;
   const send = async () => {
     const message = readMessage(input, replyDraft(taskId));
     if (!canSend || (!message.trim() && files.ids.length === 0)) return;
     setBusy(true);
-    const ok = await attempt(api.replyTask(taskId, message, files.ids, bound.ids, mode));
+    const ok = await attempt(api.replyTask(taskId, message, files.ids, bound.ids, mode, skillRefs(message, repoSkills.skills.map((s) => s.name))));
     setBusy(false);
     if (ok !== undefined) {
       if (input.current) input.current.value = "";
       storageRemove(draftKey(replyDraft(taskId)));
       clearPastes(draftKey(replyDraft(taskId)));
       setHasText(false);
+      skillUse.track("");
       files.clear();
       bound.setIds([]);
       onSent?.();
@@ -218,8 +225,9 @@ export function ReplyBox({
     <div className="border-t border-rule bg-paper px-4 lg:px-6 py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10">
       <DropZone attachments={files}>
         <div className="rounded-lg border border-rule-strong bg-surface transition-[border-color,box-shadow] duration-150 focus-within:border-signal/60 focus-within:ring-3 focus-within:ring-signal/10">
-          {bound.ids.length > 0 && (
-            <div className="px-2.5 pt-2">
+          {bound.ids.length + skillUse.refs.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
+              <SkillChips refs={skillUse.refs} skills={repoSkills.skills} onRemove={skillUse.toggle} />
               <BoundPromptChips sections={[librarySection(library, bound)]} />
             </div>
           )}
@@ -228,6 +236,7 @@ export function ReplyBox({
             draft={replyDraft(taskId)}
             aria-label="Reply"
             onHasText={setHasText}
+            onText={skillUse.track}
             onPaste={files.onPaste}
             onSubmit={() => void send()}
             placeholder={
@@ -247,6 +256,13 @@ export function ReplyBox({
             <PromptPicker
               sections={[librarySection(library, bound)]}
               footer={`Sent before your reply. ${hint}`}
+            />
+            <SkillPicker
+              skills={repoSkills.skills}
+              loaded={repoSkills.loaded}
+              used={skillUse.refs}
+              onToggle={skillUse.toggle}
+              onOpen={() => void repoSkills.reload()}
             />
             <span className="flex max-w-full min-w-0" title={MODE_TITLE}>
               <Select
@@ -404,6 +420,12 @@ function PromptReceived({ taskId, version }: { taskId: string; version: string }
           </span>
         )}
         {layer("message", "your message")}
+        {Array.isArray(fresh.data?.skills) && fresh.data.skills.length > 0 && (
+          <span className="inline-flex items-center gap-1 text-success-ink">
+            <CheckIcon className="size-3" />
+            skill: <SkillMark skills={(fresh.data.skills as unknown[]).map(String)} />
+          </span>
+        )}
         {has("repos") && layer("repos", "other repos' paths")}
         {has("attachments") && layer("attachments", "attached files")}
         <button

@@ -18,6 +18,7 @@ import type {
   CommitDetail,
   WorkingChanges,
   RepoScripts,
+  RepoSkills,
   ScriptRunInfo,
   AccountView,
   Attachment,
@@ -140,6 +141,7 @@ export const api = {
   getWorkingChanges: (id: string) => request<WorkingChanges>("GET", `/repos/${enc(id)}/wip`),
   getCommit: (id: string, hash: string) => request<CommitDetail>("GET", `/repos/${enc(id)}/commits/${enc(hash)}`),
   getRunningScriptRepos: () => request<{ repoIds: string[] }>("GET", "/scripts/running"),
+  getRepoSkills: (id: string) => request<RepoSkills>("GET", `/repos/${enc(id)}/skills`),
   getRepoScripts: (id: string) => request<RepoScripts>("GET", `/repos/${enc(id)}/scripts`),
   runRepoScript: (id: string, script: string) => request<ScriptRunInfo>("POST", `/repos/${enc(id)}/scripts/run`, { script }),
   stopRepoScript: (id: string, script: string) => request<Ok>("POST", `/repos/${enc(id)}/scripts/stop`, { script }),
@@ -174,8 +176,8 @@ export const api = {
   cancelTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/cancel`),
   restoreTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/restore`),
   retryTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/retry`),
-  replyTask: (id: string, message: string, attachmentIds: string[] = [], promptIds: string[] = [], mode?: TaskMode) =>
-    request<unknown>("POST", `/tasks/${enc(id)}/reply`, { message, attachmentIds, promptIds, mode }),
+  replyTask: (id: string, message: string, attachmentIds: string[] = [], promptIds: string[] = [], mode?: TaskMode, skills: string[] = []) =>
+    request<unknown>("POST", `/tasks/${enc(id)}/reply`, { message, attachmentIds, promptIds, mode, skills }),
 
   getPrompts: () => request<SavedPromptView[]>("GET", "/prompts"),
   createPrompt: (body: CreatePromptRequest) => request<SavedPromptView>("POST", "/prompts", body),

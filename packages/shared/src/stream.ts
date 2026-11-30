@@ -15,7 +15,7 @@ export type StreamEvent =
    * What you sent at the start of a run (the task message, or a reply), so the live output reads as a
    * conversation. Added by the app, never sent to the CLI.
    */
-  | { kind: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[] };
+  | { kind: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[]; skills?: string[] };
 
 export interface RawLine {
   src: "stdout" | "stderr";

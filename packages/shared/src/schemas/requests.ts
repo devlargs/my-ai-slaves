@@ -3,6 +3,7 @@
  * these schemas and the web app's types are inferred from them, so the two can't drift apart.
  */
 import { z } from "zod";
+import { SkillName } from "../skills";
 import { ProviderId } from "./common";
 import { TaskEffort, TaskMode, TaskModel } from "./queue";
 import { CloudChoice, FirebaseConfig } from "./cloud";
@@ -223,6 +224,8 @@ export const CreateTaskRequest = PromptPreviewRequest.extend({
   effort: TaskEffort.nullable().optional(),
   /** Ask (read-only), Plan (no edits) or Auto (the default). */
   mode: TaskMode.optional(),
+  /** The repo's skills / commands the message invokes; only names written as `/<name>` in it are kept. */
+  skills: z.array(SkillName).max(50).optional(),
   /** Save it as a draft: it sits in the queue and never runs until it's loaded back and queued. */
   draft: z.boolean().optional(),
   /** The draft this replaces (it was loaded into the composer): removed in the same step. */
@@ -237,6 +240,8 @@ export const ReplyRequest = z.object({
   promptIds: PromptIds.optional(),
   /** Switch the task's mode for this run and the ones after it (e.g. Plan → Auto to carry out an approved plan). */
   mode: TaskMode.optional(),
+  /** The repo's skills / commands the reply invokes; only names written as `/<name>` in it are kept. */
+  skills: z.array(SkillName).max(50).optional(),
 });
 export type ReplyRequest = z.infer<typeof ReplyRequest>;
 

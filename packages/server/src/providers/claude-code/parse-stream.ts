@@ -8,8 +8,10 @@ const FILE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 type Json = Record<string, any>;
 
-function summarizeToolInput(_name: string, input: Json | undefined): string {
+function summarizeToolInput(name: string, input: Json | undefined): string {
   if (!input) return "";
+  // A repo skill / command being used: shown as `/<name> <args>`, like you'd type it.
+  if (name === "Skill" && typeof input.skill === "string") return preview(`/${input.skill}${input.args ? ` ${input.args}` : ""}`, 140);
   const pick = input.file_path ?? input.notebook_path ?? input.path ?? input.command ?? input.pattern ?? input.url ??
     input.description ?? input.prompt;
   return preview(pick ?? input, 140);

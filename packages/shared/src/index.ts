@@ -1,6 +1,7 @@
 export * from "./time";
 export * from "./machine";
 export * from "./search";
+export * from "./skills";
 export * from "./schemas/common";
 export * from "./schemas/attachment";
 export * from "./schemas/settings";

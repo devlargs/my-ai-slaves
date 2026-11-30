@@ -378,6 +378,32 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect((await received()).at(-1)?.prompt).toBe("CONVENTIONAL COMMITS\n\nand commit it");
   });
 
+  it("a repo skill is used by writing /name in the message: sent as typed, kept only when it's really there, and logged", async () => {
+    const { queue, repo, stores, received } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "/review the login change", skills: ["review", "deploy"] });
+    expect(created.skills).toEqual(["review"]);
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    // No text is added for it: the CLI expands the /name it finds in the message.
+    expect((await received()).at(-1)?.prompt).toBe(FULL("/review the login change"));
+    const started = (await stores.activity.forTask(created.id)).find((e) => e.event === "started");
+    expect(started?.data?.skills).toEqual(["review"]);
+    const sent = queue.replay(created.id).events.find((e) => e.kind === "user");
+    expect(sent).toMatchObject({ kind: "user", skills: ["review"] });
+    expect(eventsFromActivity(await stores.activity.forTask(created.id)).find((e) => e.kind === "user")).toMatchObject({ skills: ["review"] });
+
+    await queue.reply(created.id, "now /deploy it", [], [], undefined, ["deploy", "review"]);
+    await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === created.id);
+      return t?.status === "needs-review" && t.pendingReply === null && t.replies.length === 1;
+    });
+    const t = (await queue.list()).find((x) => x.id === created.id);
+    expect(t?.replies[0]?.skills).toEqual(["deploy"]);
+    expect((await received()).at(-1)?.prompt).toBe("now /deploy it");
+
+    const plain = await queue.create({ repo: repo.id, message: "no skills here", skills: ["review"] });
+    expect(plain.skills).toBeUndefined();
+  });
+
   it("a reply can switch a planned task to Auto, so the approved plan runs without plan mode", async () => {
     const { queue, repo, received } = await setup();
     const created = await queue.create({ repo: repo.id, message: "plan it", mode: "plan" });

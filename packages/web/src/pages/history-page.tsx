@@ -225,7 +225,7 @@ function HistoryDetail({ item }: { item: HistoryItem }) {
         </pre>
       </details>
       {entries && (
-        <ReplyBox key={item.taskId} taskId={item.taskId} taskMode={mode} resumes={resumes} onSent={() => openTaskInQueue(item.taskId)} />
+        <ReplyBox key={item.taskId} taskId={item.taskId} repo={item.repo} taskMode={mode} resumes={resumes} onSent={() => openTaskInQueue(item.taskId)} />
       )}
     </div>
   );

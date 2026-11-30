@@ -2,6 +2,7 @@ import type { TaskView } from "@my-ai-slaves/shared";
 import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useMemo } from "react";
 import { SortableList } from "@/components/sortable-list";
+import { SkillMark } from "@/components/skill-picker";
 import { TaskStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
@@ -101,6 +102,12 @@ export function QueueList({
                   </span>
                 </>
               )}
+              {task.skills?.length ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <SkillMark skills={task.skills} className="shrink" />
+                </>
+              ) : null}
               {task.attachments.length > 0 && (
                 <>
                   <span aria-hidden>·</span>

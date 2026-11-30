@@ -1,4 +1,4 @@
-import { CLAUDE_MODEL_ALIASES, type PromptPreviewResponse, type RepoView, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
+import { CLAUDE_MODEL_ALIASES, type PromptPreviewResponse, type RepoView, skillRefs, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import { AlertTriangleIcon, CheckIcon, FilePenLineIcon, SaveIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttachButton, AttachmentTray, DropZone, useAttachments } from "@/components/attachments";
@@ -12,6 +12,7 @@ import {
   useRepoPromptSets,
 } from "@/components/prompt-picker";
 import { RepoPicker, type RepoSelection } from "@/components/repo-picker";
+import { SkillChips, SkillPicker, useRepoSkills, useSkillRefs } from "@/components/skill-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -96,6 +97,9 @@ export function Composer({
   const files = useAttachments();
   const library = usePromptLibrary();
   const bound = useBoundPrompts();
+  // The main repo's own Claude Code skills / commands, and the ones the message invokes (`/<name>`).
+  const repoSkills = useRepoSkills(repo);
+  const skillUse = useSkillRefs(repoSkills.skills, input);
   // Each ticked repo's prompts (main first); a repo's defaults come pre-ticked when it's added.
   const taskRepos = repo ? [repo, ...extras] : [];
   const repoSets = useRepoPromptSets(taskRepos);
@@ -141,6 +145,7 @@ export function Composer({
     else storageRemove(draftKey(COMPOSER_DRAFT));
     setHasText(text.trim().length > 0);
     setPreviewText(text);
+    skillUse.track(text);
   };
 
   // A draft clicked in the queue: put its message, repos, account, prompts and files back in the composer.
@@ -180,6 +185,7 @@ export function Composer({
         model: cursorOnly || model === DEFAULT_PICK ? null : model,
         effort: cursorOnly || effort === DEFAULT_PICK ? null : (effort as TaskEffort),
         mode,
+        skills: skillRefs(message, repoSkills.skills.map((s) => s.name)),
         attachmentIds: files.ids,
         promptIds: bound.ids,
         repoPromptIds: repoSets.tickedFor(repo),
@@ -287,8 +293,9 @@ export function Composer({
               </button>
             </div>
           )}
-          {bound.ids.length + repoSets.count > 0 && (
-            <div className="px-2.5 pt-2">
+          {bound.ids.length + repoSets.count + skillUse.refs.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
+              <SkillChips refs={skillUse.refs} skills={repoSkills.skills} onRemove={skillUse.toggle} />
               <BoundPromptChips sections={sections} />
             </div>
           )}
@@ -297,7 +304,10 @@ export function Composer({
             draft={COMPOSER_DRAFT}
             aria-label="Task message"
             onHasText={setHasText}
-            onText={preview ? (text) => setPreviewText(fullText(text, COMPOSER_DRAFT)) : undefined}
+            onText={(text) => {
+              skillUse.track(text);
+              if (preview) setPreviewText(fullText(text, COMPOSER_DRAFT));
+            }}
             onPaste={files.onPaste}
             onSubmit={() => void submit()}
             placeholder="Describe the task. Paste or drop screenshots and files."
@@ -313,6 +323,13 @@ export function Composer({
             <PromptPicker
               sections={sections}
               footer="Sent in order: global base prompt, the ticked repo prompts, the ticked saved prompts, then your message."
+            />
+            <SkillPicker
+              skills={repoSkills.skills}
+              loaded={repoSkills.loaded}
+              used={skillUse.refs}
+              onToggle={skillUse.toggle}
+              onOpen={() => void repoSkills.reload()}
             />
             <label className="ml-1 flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-muted-foreground select-none">
               <Switch
