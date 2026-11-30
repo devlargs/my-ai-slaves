@@ -14,6 +14,7 @@ import { useDeferredValue, useEffect, useState } from "react";
 import { ActiveMachineLock } from "@/components/active-machine-lock";
 import { CloudSyncIndicator, PathMissingAlert } from "@/components/cloud-sync";
 import { UpdateControl } from "@/components/desktop-update";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { ResizeHandle, useResizableWidth } from "@/components/resize-handle";
 import { LiveDot } from "@/components/status";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -83,16 +84,36 @@ export function App() {
         {/* Another machine is the active one: covers every page (they stay mounted underneath). */}
         <ActiveMachineLock />
         <PathMissingAlert />
-        {page === "queue" && <QueuePage />}
-        {page === "repos" && <ReposPage />}
-        {page === "prompts" && <PromptsPage />}
-        {page === "settings" && <SettingsPage />}
-        {page === "account" && <AccountPage />}
-        {page === "history" && <HistoryPage />}
-        {page === "stats" && <StatsPage />}
+        {/* A render error in one page shows here; the sidebar and the other pages keep working. */}
+        <ErrorBoundary resetKey={page} fallback={(error, reset) => <PageError error={error} onRetry={reset} />}>
+          {page === "queue" && <QueuePage />}
+          {page === "repos" && <ReposPage />}
+          {page === "prompts" && <PromptsPage />}
+          {page === "settings" && <SettingsPage />}
+          {page === "account" && <AccountPage />}
+          {page === "history" && <HistoryPage />}
+          {page === "stats" && <StatsPage />}
+        </ErrorBoundary>
       </main>
     </div>
     </TooltipProvider>
+  );
+}
+
+function PageError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <div role="alert" className="mx-auto flex max-w-lg flex-col items-start gap-3 px-6 py-16">
+      <h2 className="text-[15px] font-semibold text-ink">This page couldn't be shown</h2>
+      <p className="text-[13px] text-ink-2">
+        Something on it failed to draw. You can try again, or open another page from the sidebar.
+      </p>
+      <pre className="scroll-quiet max-h-40 w-full overflow-auto rounded-md border border-rule bg-paper-2 px-3 py-2 font-mono text-[11.5px] text-ink-2 whitespace-pre-wrap">
+        {error.message || String(error)}
+      </pre>
+      <Button variant="outline" size="sm" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
   );
 }
 

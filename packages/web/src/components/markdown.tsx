@@ -1,11 +1,16 @@
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ErrorBoundary } from "@/components/error-boundary";
+import { tooComplexForMarkdown } from "@/lib/markdown-limits";
 import { cn } from "@/lib/utils";
 
 /*
  * The agent's replies are markdown (headings, tables, lists, code). Rendered here with the app's
- * tokens. Raw HTML in the text is not rendered (react-markdown escapes it).
+ * tokens. Raw HTML in the text is not rendered (react-markdown escapes it), and images are shown as
+ * "[image: alt]" so the page never loads a remote picture. Text too long or too deeply nested to
+ * parse safely is shown plain, and a parse/render error falls back to the plain text too, so one bad
+ * message never takes the task view down.
  */
 const components: Components = {
   h1: ({ node: _, ...p }) => <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-ink first:mt-0" {...p} />,
@@ -23,6 +28,7 @@ const components: Components = {
   blockquote: ({ node: _, ...p }) => (
     <blockquote className="my-2 border-l-2 border-rule-strong pl-3 text-ink-2" {...p} />
   ),
+  img: ({ alt }) => <span className="text-muted-foreground">{alt ? `[image: ${alt}]` : "[image]"}</span>,
   hr: () => <hr className="my-3 border-rule" />,
   code: ({ node: _, className, ...p }) => (
     <code
@@ -55,9 +61,19 @@ const components: Components = {
 export const Markdown = memo(function Markdown({ children, className }: { children: string; className?: string }) {
   return (
     <div className={cn("min-w-0 text-[13px] leading-relaxed text-ink wrap-break-word", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {children}
-      </ReactMarkdown>
+      {tooComplexForMarkdown(children) ? (
+        <PlainText text={children} />
+      ) : (
+        <ErrorBoundary resetKey={children} fallback={() => <PlainText text={children} />}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+            {children}
+          </ReactMarkdown>
+        </ErrorBoundary>
+      )}
     </div>
   );
 });
+
+function PlainText({ text }: { text: string }) {
+  return <pre className="font-sans whitespace-pre-wrap wrap-break-word">{text}</pre>;
+}
