@@ -341,7 +341,8 @@ describe("cloud sync", () => {
 
   it("re-adding a removed repo from an SSH host (and back) settles after one write", async () => {
     const cloud = new MemoryCloud();
-    const mac = await machine(cloud, "mac");
+    // Literal Mac paths (no real folder), so this machine checks paths as a Mac on every runner (Windows too).
+    const mac = await machine(cloud, "mac", { repoPlatform: "darwin" });
     const repo = (host: string | null, path: string) => ({
       id: "app",
       name: "app",
