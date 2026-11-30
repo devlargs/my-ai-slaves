@@ -130,6 +130,9 @@ export type RepoPrompt = z.infer<typeof RepoPrompt>;
  * Older files held one `basePrompt` string: it becomes a "Base prompt" entry, ticked by default,
  * so nothing that used to be sent stops being sent.
  */
+/** Fields KnowledgeFile's migration removes (older builds read the new `prompts` list without them). */
+export const KNOWLEDGE_RETIRED_KEYS = ["basePrompt"] as const;
+
 export const KnowledgeFile = z.preprocess(
   (raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;

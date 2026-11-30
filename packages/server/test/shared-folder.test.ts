@@ -1,6 +1,7 @@
 import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AdapterRegistry } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
@@ -31,6 +32,12 @@ const account = {
   createdAt: "2026-11-01T10:00:00.000+08:00",
   updatedAt: "2026-11-01T10:00:00.000+08:00",
 };
+
+// Files as a newer release writes them: a field this build doesn't have (`sandbox`, `queueMode`, `icon`,
+// a reply's `tone`), an enum value it doesn't know in an optional field (a reply's `mode`), in a required
+// one (a task's `status`) and in a record (a label colour).
+const NEWER = fileURLToPath(new URL("./fixtures/newer-build/", import.meta.url));
+const newerFile = (name: string) => readFile(join(NEWER, name), "utf8");
 
 const exists = (p: string) =>
   access(p).then(
@@ -246,6 +253,95 @@ describe("a data folder shared by a Mac and a PC", () => {
     await mac.queue.read();
     await new Promise((r) => setImmediate(r));
     expect(heard).toBe(1);
+  });
+
+  describe("a computer still on an older build", () => {
+    const onDisk = async (name: string) => JSON.parse(await readFile(join(dir, name), "utf8"));
+    const backups = async () => (await readdir(dir)).filter((n) => n.includes(".corrupt-"));
+
+    async function expectNewerQueueKept() {
+      const q = await onDisk("queue.json");
+      expect(q.queueMode).toBe("parallel");
+      expect(q.tasks.map((t: { id: string }) => t.id)).toEqual(["task_0001_sandboxed", "task_0002_paused", "task_0003_plain"]);
+      const [sandboxed, paused] = q.tasks;
+      expect(sandboxed.sandbox).toEqual({ image: "node:22", network: false });
+      expect(sandboxed.replies[0].mode).toBe("debug");
+      expect(sandboxed.replies[1].tone).toBe("short");
+      expect(paused).toMatchObject({ status: "paused", message: "Wait for me" });
+    }
+
+    it("keeps a newer build's fields and values through load and update", async () => {
+      await macFolder();
+      await writeFile(join(dir, "queue.json"), await newerFile("queue.json"));
+      await writeFile(join(dir, "repos.json"), await newerFile("repos.json"));
+      const { stores } = await openDataStores({ dataDir: dir, logger: memoryLogger(), platform: "darwin" });
+
+      // Right after starting, with no edit: nothing was stripped.
+      await expectNewerQueueKept();
+      expect((await onDisk("repos.json")).labelColors).toEqual({ work: "magenta", home: "teal" });
+      expect((await onDisk("repos.json")).repos[0].icon).toBe("rocket");
+      expect(await backups()).toEqual([]);
+      expect(stores.recoveries).toEqual([]);
+
+      // This build only sees what it can read (the paused task isn't run or shown)…
+      const queue = await stores.queue.read();
+      expect(queue.tasks.map((t) => t.id)).toEqual(["task_0001_sandboxed", "task_0003_plain"]);
+      expect(queue.tasks[0]).not.toHaveProperty("sandbox");
+
+      // …and its own edits keep the rest.
+      await stores.queue.update((q) => {
+        const plain = q.tasks.find((t) => t.id === "task_0003_plain");
+        if (plain) plain.title = "Edited on the older build";
+        q.tasks[0]?.replies.push({ at: "2026-11-01T11:00:00.000+08:00", message: "one more", attachments: [], promptIds: [] });
+        q.nextTaskNumber += 1;
+      });
+      await expectNewerQueueKept();
+      const q = await onDisk("queue.json");
+      expect(q.tasks[2].title).toBe("Edited on the older build");
+      expect(q.tasks[0].replies.map((r: { message: string }) => r.message)).toEqual(["and the tests", "thanks", "one more"]);
+      expect(q.nextTaskNumber).toBe(5);
+
+      // A value this build sets itself wins over the one it couldn't read.
+      await stores.repos.update((f) => {
+        for (const r of f.repos) r.labels = ["work", "home"];
+      });
+      expect((await onDisk("repos.json")).labelColors).toEqual({ work: "magenta", home: "teal" });
+      expect((await onDisk("repos.json")).repos[0].icon).toBe("rocket");
+      await stores.repos.update((f) => {
+        f.labelColors.work = "coral";
+      });
+      expect((await onDisk("repos.json")).labelColors.work).toBe("coral");
+      expect(await backups()).toEqual([]);
+    });
+
+    it("takes the other computer's newer file instead of putting its own older copy back", async () => {
+      await macFolder();
+      const { stores } = await openDataStores({ dataDir: dir, logger: memoryLogger(), platform: "darwin" });
+      await stores.queue.read();
+
+      // The other computer, on a newer build, writes the shared queue.json.
+      await writeFile(join(dir, "queue.json"), await newerFile("queue.json"));
+      const queue = await stores.queue.read();
+      expect(queue.tasks.map((t) => t.id)).toEqual(["task_0001_sandboxed", "task_0003_plain"]);
+      expect(await backups()).toEqual([]);
+      await expectNewerQueueKept();
+
+      await stores.queue.update((q) => {
+        q.nextTaskNumber += 1;
+      });
+      await expectNewerQueueKept();
+      expect(await backups()).toEqual([]);
+      expect(stores.recoveries).toEqual([]);
+    });
+
+    it("a hand edit that breaks the file is still backed up and undone", async () => {
+      await macFolder();
+      const { stores } = await openDataStores({ dataDir: dir, logger: memoryLogger(), platform: "darwin" });
+      await stores.queue.read();
+      await writeFile(join(dir, "queue.json"), JSON.stringify({ nextTaskNumber: "lots", tasks: [] }));
+      expect((await stores.queue.read()).nextTaskNumber).toBe(1);
+      expect(await backups()).toHaveLength(1);
+    });
   });
 
   describe("the activity log, written by both computers", () => {

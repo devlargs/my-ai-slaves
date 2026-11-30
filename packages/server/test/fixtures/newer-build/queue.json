@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "nextTaskNumber": 4,
+  "queueMode": "parallel",
+  "tasks": [
+    {
+      "id": "task_0001_sandboxed",
+      "title": "Runs in a sandbox",
+      "repo": "app",
+      "status": "pending",
+      "message": "Fix the build",
+      "sandbox": { "image": "node:22", "network": false },
+      "replies": [
+        { "at": "2026-11-01T10:05:00.000+08:00", "message": "and the tests", "mode": "debug" },
+        { "at": "2026-11-01T10:06:00.000+08:00", "message": "thanks", "tone": "short" }
+      ],
+      "createdAt": "2026-11-01T10:00:00.000+08:00",
+      "updatedAt": "2026-11-01T10:00:00.000+08:00"
+    },
+    {
+      "id": "task_0002_paused",
+      "title": "Paused by the newer build",
+      "repo": "app",
+      "status": "paused",
+      "message": "Wait for me",
+      "createdAt": "2026-11-01T10:00:00.000+08:00",
+      "updatedAt": "2026-11-01T10:00:00.000+08:00"
+    },
+    {
+      "id": "task_0003_plain",
+      "title": "Plain",
+      "repo": "app",
+      "status": "needs-review",
+      "message": "Nothing new here",
+      "createdAt": "2026-11-01T10:00:00.000+08:00",
+      "updatedAt": "2026-11-01T10:00:00.000+08:00"
+    }
+  ]
+}

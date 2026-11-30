@@ -8,6 +8,7 @@ import {
   type DataFileRecovery,
   formatLocalIso,
   GithubIssuesFile,
+  KNOWLEDGE_RETIRED_KEYS,
   KnowledgeFile,
   PlatformAccountsFile,
   PlatformReposFile,
@@ -165,6 +166,7 @@ export async function openDataStores(
         file: join(paths.knowledgeDir, `${slug}.json`),
         schema: KnowledgeFile,
         defaults: () => ({ repo: slug }),
+        retiredKeys: KNOWLEDGE_RETIRED_KEYS,
         ...synced,
       });
       knowledgeStores.set(slug, store);

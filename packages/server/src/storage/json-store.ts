@@ -10,6 +10,7 @@ import {
   toPrettyJson,
   writeFileAtomic,
 } from "./fs-utils";
+import { type Carry, CarryCollector, withCarried } from "./carry";
 import { enqueueFileJob } from "./write-queue";
 
 /**
@@ -64,10 +65,15 @@ export interface JsonStoreOptions<T> {
    * fresh copy, and `remove()` deletes it for good.
    */
   optional?: boolean;
+  /**
+   * Top-level fields the schema's own migration removes on purpose (e.g. knowledge files' old
+   * `basePrompt`). Every other field this build doesn't know is kept through writes (carry.ts).
+   */
+  retiredKeys?: readonly string[];
 }
 
 type ParseResult<T> =
-  | { ok: true; value: T; dropped: string[] }
+  | { ok: true; value: T; dropped: string[]; carry: Carry | undefined; carried: number }
   | { ok: false; reason: string; newerVersion?: number };
 
 /** At most this many repair passes; each drops every list item the schema rejected. */
@@ -90,9 +96,12 @@ export class JsonStore<T> {
   private readonly onUpdate: () => void;
   private readonly onExternalChange: () => void;
   private readonly optional: boolean;
+  private readonly retiredKeys: readonly string[];
   private value: T | null = null;
   /** mtime+size of the file as of our last read/write; a mismatch means someone edited it. */
   private diskStamp: string | null = null;
+  /** What the file holds that this build can't read (a newer build's fields and values), put back on every write. */
+  private carry: Carry | undefined;
 
   constructor(options: JsonStoreOptions<T>) {
     this.file = options.file;
@@ -104,6 +113,7 @@ export class JsonStore<T> {
     this.onUpdate = options.onUpdate ?? (() => {});
     this.onExternalChange = options.onExternalChange ?? (() => {});
     this.optional = options.optional ?? false;
+    this.retiredKeys = options.retiredKeys ?? [];
   }
 
   /**
@@ -152,6 +162,7 @@ export class JsonStore<T> {
   private forgetDisk(): void {
     this.value = this.schema.parse(this.defaults());
     this.diskStamp = null;
+    this.carry = undefined;
   }
 
   private async loadFromDisk(): Promise<LoadOutcome> {
@@ -161,6 +172,7 @@ export class JsonStore<T> {
       raw = await readFile(this.file, "utf8");
     } catch (error) {
       if (!isNotFound(error)) throw error;
+      this.carry = undefined;
       if (this.optional) {
         this.forgetDisk();
         return "absent";
@@ -172,6 +184,7 @@ export class JsonStore<T> {
     const parsed = this.parse(raw, { salvage: true });
     if (!parsed.ok) {
       if (parsed.newerVersion !== undefined) throw new NewerDataFileError(this.file, parsed.newerVersion);
+      this.carry = undefined;
       const backup = await backupCorrupt(this.file, this.now());
       this.logger.warn(
         `${this.file} was unreadable (${parsed.reason}). Backed it up to ${backup} and started fresh.`,
@@ -181,6 +194,8 @@ export class JsonStore<T> {
       this.report({ outcome: "recovered", backup, reason: parsed.reason, dropped: [] });
       return "recovered";
     }
+    this.carry = parsed.carry;
+    if (parsed.carried > 0) this.logCarried(parsed.carried);
     if (parsed.dropped.length > 0) {
       const reason = this.describeFailure(raw);
       const backup = await backupCorrupt(this.file, this.now());
@@ -223,7 +238,9 @@ export class JsonStore<T> {
     if (!parsed.ok && parsed.newerVersion !== undefined) throw new NewerDataFileError(this.file, parsed.newerVersion);
     if (parsed.ok) {
       this.value = parsed.value;
+      this.carry = parsed.carry;
       this.diskStamp = stamp;
+      if (parsed.carried > 0) this.logCarried(parsed.carried);
       this.onExternalChange();
       return;
     }
@@ -251,9 +268,15 @@ export class JsonStore<T> {
     }
 
     const dropped: string[] = [];
+    // What a newer build wrote that this one can't read is set aside first (and kept), never dropped.
+    const collector = new CarryCollector();
     for (let pass = 0; ; pass++) {
       const result = this.schema.safeParse(json);
-      if (result.success) return { ok: true, value: result.data, dropped };
+      if (result.success) {
+        const carry = collector.build(json, result.data, this.retiredKeys);
+        return { ok: true, value: result.data, dropped, carry, carried: collector.count };
+      }
+      if (pass < MAX_SALVAGE_PASSES && collector.setAside(json, result.error.issues)) continue;
       const removed = salvage && pass < MAX_SALVAGE_PASSES ? dropInvalidItems(json, result.error.issues) : [];
       if (removed.length === 0) return { ok: false, reason: `unexpected shape: ${describeIssues(result.error.issues)}` };
       dropped.push(...removed);
@@ -270,7 +293,16 @@ export class JsonStore<T> {
     this.onRecovery({ file: this.file, at: formatLocalIso(this.now()), ...recovery });
   }
 
-  private serialize(value: T): string {
+  private logCarried(count: number): void {
+    this.logger.info(
+      `${this.file} has ${count} value(s) this version can't read (written by a newer version on another ` +
+        "computer?). They are kept as they are.",
+    );
+  }
+
+  /** The file's text for `value`, with what this build can't read put back. */
+  private serialize(typed: T): string {
+    const value = withCarried(typed, this.carry);
     if (value && typeof value === "object" && !Array.isArray(value)) {
       return toPrettyJson({ schemaVersion: DATA_SCHEMA_VERSION, ...(value as Record<string, unknown>) });
     }

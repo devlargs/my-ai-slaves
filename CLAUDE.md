@@ -123,6 +123,12 @@ paths), `accounts.json` (its subscriptions' status), `settings.json` (its CLI co
 task's `runningOn` keeps one platform from marking the other's running tasks interrupted. A folder only one platform
 ever opened gets no new file. Everything else (queue, history, activity, prompts, the repo and account lists) is shared;
 with cloud sync signed in, only the active machine runs tasks.
+What a newer build on the other computer wrote and this one can't read is **kept, never stripped**
+(`storage/carry.ts`, used by every `JsonStore`): unknown fields, an unknown enum value (in an optional field or a
+record entry: the default is used here and the raw value written back while this build leaves it alone) and a list
+item holding one in a required field (hidden here, put back in place on every write). Only a failure that isn't an
+unknown option counts as a bad hand edit (backed up). A field a schema's own migration removes on purpose is listed
+in `retiredKeys` (knowledge files' `basePrompt`).
 A queue change written by the other computer (`stores.watchQueue`: one `fs.watch` on the data folder, plus a re-read
 whenever a window becomes the active one, `WsHub.onWindowFocus`, and a few times over the two minutes after this
 machine is locked or takes over, `stores.recheckQueue`, since the cloud drive can bring the other computer's last

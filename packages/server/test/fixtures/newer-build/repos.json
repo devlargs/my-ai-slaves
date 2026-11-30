@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "repos": [
+    {
+      "id": "app",
+      "name": "app",
+      "path": "/Users/me/code/app",
+      "defaultBranch": "main",
+      "labels": ["work"],
+      "icon": "rocket",
+      "createdAt": "2026-11-01T10:00:00.000+08:00",
+      "updatedAt": "2026-11-01T10:00:00.000+08:00"
+    }
+  ],
+  "labelColors": { "work": "magenta", "home": "teal" }
+}
