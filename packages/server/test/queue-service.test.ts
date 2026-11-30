@@ -707,6 +707,80 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect((queue as any).live.size).toBe(0);
   });
 
+  /** Two repos, a task in review on each and a reply queued on both; the first start is held at `prepare`. */
+  async function twoQueuedReplies() {
+    const ctx = await setup();
+    const { queue, repos, stores, dir } = ctx;
+    await stores.settings.update((s) => {
+      s.maxParallelTasks = 4;
+    });
+    const second = await repos.register(await makeRepo(dir, "other-repo"));
+    await repos.update(second.id, { accountChain: ["work_1-claude"] });
+    const p = await queue.create({ repo: ctx.repo.id, message: "task P" });
+    await waitFor(taskWith(queue, p.id, "needs-review"));
+    const q = await queue.create({ repo: second.id, message: "task Q" });
+    await waitFor(taskWith(queue, q.id, "needs-review"));
+
+    // Both replies queued while nothing may start, so one scheduler pass picks up both.
+    let locked: string | null = "locked";
+    queue.useMachineLock(() => locked);
+    await queue.reply(p.id, "REPLY-P");
+    await queue.reply(q.id, "REPLY-Q");
+    const adapter = (queue as any).deps.adapters["claude-code"];
+    const prepare = adapter.prepare?.bind(adapter);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    let reached!: () => void;
+    const atGate = new Promise<void>((r) => (reached = r));
+    adapter.prepare = async (...args: unknown[]) => {
+      if (!held) {
+        held = true;
+        reached();
+        await gate;
+      }
+      return prepare?.(...args);
+    };
+    locked = null;
+    void queue.tick();
+    await atGate; // P is starting; Q is next in this pass, read from its snapshot
+    return { ...ctx, p, q, release };
+  }
+
+  it("a queued reply cancelled while an earlier task of the same pass starts is never sent", async () => {
+    const { queue, received, p, q, release } = await twoQueuedReplies();
+    await queue.cancel(q.id);
+    release();
+    await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === p.id);
+      return t?.status === "needs-review" && t.pendingReply === null ? t : null;
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const prompts = (await received()).map((c) => c.prompt);
+    expect(prompts).toEqual([FULL("task P"), "GLOBAL RULES\n\ntask Q", "REPLY-P"]);
+    const after = (await queue.list()).find((t) => t.id === q.id);
+    expect(after?.status).toBe("needs-review");
+    expect(after?.pendingReply).toBeNull();
+    expect(after?.replies).toEqual([]);
+  });
+
+  it("cancel then a new reply in that window sends the new text only", async () => {
+    const { queue, received, p, q, release } = await twoQueuedReplies();
+    await queue.cancel(q.id);
+    await queue.reply(q.id, "REPLY-Q2");
+    release();
+    const done = await waitFor(async () => {
+      const ts = await queue.list();
+      const tp = ts.find((x) => x.id === p.id);
+      const tq = ts.find((x) => x.id === q.id);
+      return tp?.status === "needs-review" && tp.pendingReply === null && tq?.status === "needs-review" && tq.pendingReply === null ? tq : null;
+    });
+    const prompts = (await received()).map((c) => c.prompt);
+    expect(prompts.slice(0, 2)).toEqual([FULL("task P"), "GLOBAL RULES\n\ntask Q"]);
+    expect(prompts.slice(2).sort()).toEqual(["REPLY-P", "REPLY-Q2"]);
+    expect(done.replies.map((r) => r.message)).toEqual(["REPLY-Q2"]);
+  });
+
   it("waits for a commit-graph action in the repo before starting a task there", async () => {
     const { queue, repo, received } = await setup();
     let acting = true;

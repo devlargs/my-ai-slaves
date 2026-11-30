@@ -1225,10 +1225,9 @@ export class QueueService {
     }
   }
 
-  private async launch(task: Task, repo: Repo, account: Account, isReply: boolean): Promise<void> {
+  private async launch(snapshot: Task, repo: Repo, account: Account, isReply: boolean): Promise<void> {
     const settings = await this.stores.settings.read();
-    const buffer: OutputBuffer = isReply ? (this.buffers.get(task.id) ?? newBuffer()) : newBuffer();
-    this.buffers.set(task.id, buffer);
+    let task = snapshot;
 
     const repoList = await this.deps.repos.list();
     const extras = task.extraRepos.flatMap((x) => {
@@ -1239,11 +1238,25 @@ export class QueueService {
     // Set once the CLI runs and its end is watched: finishRun records it, never the catch below.
     let launched = false;
     try {
-      await this.updateTask(task.id, (t) => {
+      // The pass read the queue once and earlier starts awaited: the task may have changed since (a queued
+      // reply cancelled, or cancelled and replaced by another). Only the task as it is now is started.
+      let fresh: Task | null = null;
+      await this.stores.queue.update((q) => {
+        const t = q.tasks.find((x) => x.id === snapshot.id);
+        if (!t || !stillAsScheduled(t, snapshot)) return;
         t.status = "running";
         t.currentAccount = account.id;
         t.runningOn = this.stores.platform.here;
+        t.updatedAt = this.stamp();
+        fresh = structuredClone(t);
       });
+      if (!fresh) {
+        void this.tick(); // its repos are free again; the task (if still queued) is looked at afresh
+        return;
+      }
+      task = fresh;
+      const buffer: OutputBuffer = isReply ? (this.buffers.get(task.id) ?? newBuffer()) : newBuffer();
+      this.buffers.set(task.id, buffer);
       // Where the checkout is (read only, never switched): the diff shows what changed since the first run.
       const where = await this.deps.git.where(repo).catch(() => null);
       if (!task.checkout && where) {
@@ -1719,4 +1732,18 @@ function punctuated(text: string): string {
 /** Why a task waits on a repo whose folder isn't set (or found) on this machine. */
 function pathMissingNote(repo: Repo): string {
   return `Waiting for ${repo.name}'s path on ${THIS_MACHINE}: set it on the Repos page.`;
+}
+
+/**
+ * The task is still the one a scheduler pass picked from its snapshot: pending, with the same queued reply
+ * (the same text and the same reply entry, so a cancel followed by a new reply isn't taken for the old one).
+ */
+function stillAsScheduled(now: Task, picked: Task): boolean {
+  if (now.status !== "pending") return false;
+  if (now.pendingReply !== picked.pendingReply) return false;
+  if ((now.session === null) !== (picked.session === null)) return false;
+  if (now.replies.length !== picked.replies.length) return false;
+  const a = now.replies.at(-1);
+  const b = picked.replies.at(-1);
+  return a?.at === b?.at && a?.message === b?.message;
 }
