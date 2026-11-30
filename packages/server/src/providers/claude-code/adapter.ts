@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { SettingsFile } from "@my-ai-slaves/shared";
+import { personalSkillsBridge } from "../../services/personal-skills";
 import { runProcess, runToCompletion } from "../spawn";
 import {
   type AccountContext,
@@ -96,11 +97,15 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const pendingRaw: Parameters<RunHandle["onRaw"]>[0][] = [];
     let cancelledEarly = false;
 
-    const started = resumeTarget.then((target) => {
+    // A local account has its own CLAUDE_CONFIG_DIR, so Claude wouldn't find your ~/.claude/skills: they come in
+    // through one more --add-dir (personal-skills.ts). A remote account runs with the server's own ~/.claude.
+    const personalSkills = input.configDir && !input.account.host ? personalSkillsBridge() : Promise.resolve(null);
+
+    const started = Promise.all([resumeTarget, personalSkills]).then(([target, skillsDir]) => {
       inner = runProcess(
         {
           command: binaryOf(input, settings),
-          args: this.buildArgs(input, settings, target),
+          args: [...this.buildArgs(input, settings, target), ...(skillsDir ? ["--add-dir", skillsDir] : [])],
           extraEnv: { ...configEnv(input), ...gitIdentityEnv(input.gitIdentity) },
           cwd: input.cwd,
           host: input.account.host,

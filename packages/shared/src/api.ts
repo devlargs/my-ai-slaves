@@ -472,9 +472,11 @@ export interface RepoSkill {
   description: string;
   /** Its frontmatter `argument-hint`, e.g. `[issue-number]`. */
   argumentHint?: string;
+  /** A personal skill (~/.claude/skills on the computer that runs the task), not one of the repo's. */
+  personal?: true;
 }
 
-/** GET /api/repos/:id/skills → the repo's own skills and commands, by name. */
+/** GET /api/repos/:id/skills → the repo's own skills and commands + your personal skills, by name. */
 export interface RepoSkills {
   skills: RepoSkill[];
 }

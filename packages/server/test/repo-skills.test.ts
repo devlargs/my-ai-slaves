@@ -53,8 +53,25 @@ describe("repo skills and commands", () => {
     await chmod(FAKE_SSH, 0o755);
     process.env.SLAVES_SSH_BIN = FAKE_SSH;
     const dir = await repoWith(FILES);
-    expect((await listRepoSkills(repo(dir, "devbox"))).skills).toEqual(EXPECTED);
-    expect((await listRepoSkills(repo(join(dir, "missing"), "devbox"))).skills).toEqual([]);
+    const savedHome = process.env.FAKE_REMOTE_HOME;
+    try {
+      // The server's own ~/.claude/skills are its personal skills (its remote accounts run with that login).
+      process.env.FAKE_REMOTE_HOME = await tempDir();
+      expect((await listRepoSkills(repo(dir, "devbox"))).skills).toEqual(EXPECTED);
+      expect((await listRepoSkills(repo(join(dir, "missing"), "devbox"))).skills).toEqual([]);
+      process.env.FAKE_REMOTE_HOME = await repoWith({
+        ".claude/skills/hallmark/SKILL.md": "---\ndescription: Design system\n---\nx\n",
+        ".claude/skills/deploy/SKILL.md": "---\ndescription: The server's deploy\n---\nx\n",
+      });
+      const personal = { name: "hallmark", kind: "skill", description: "Design system", personal: true };
+      expect((await listRepoSkills(repo(dir, "devbox"))).skills).toEqual([...EXPECTED.slice(0, 3), personal, EXPECTED[3]]);
+      expect((await listRepoSkills(repo(join(dir, "missing"), "devbox"))).skills).toEqual([
+        { name: "deploy", kind: "skill", description: "The server's deploy", personal: true },
+        personal,
+      ]);
+    } finally {
+      process.env.FAKE_REMOTE_HOME = savedHome;
+    }
   });
 
   it("reads a frontmatter block", () => {

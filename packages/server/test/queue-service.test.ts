@@ -215,6 +215,27 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(aiBranches(repo.path)).toBe("");
   });
 
+  it("gives a local Claude account your personal ~/.claude/skills through --add-dir, with no prompt text", async () => {
+    const skillsDir = join(await tempDir(), "skills");
+    await mkdir(join(skillsDir, "hallmark"), { recursive: true });
+    await writeFile(join(skillsDir, "hallmark", "SKILL.md"), "---\ndescription: Design system\n---\nx\n");
+    const saved = process.env.SLAVES_CLAUDE_SKILLS_DIR;
+    process.env.SLAVES_CLAUDE_SKILLS_DIR = skillsDir;
+    try {
+      const { queue, repo, received } = await setup();
+      const created = await queue.create({ repo: repo.id, message: "/hallmark tidy it" });
+      await waitFor(taskWith(queue, created.id, "needs-review"));
+      const [call] = await received();
+      expect(call?.prompt).toBe(FULL("/hallmark tidy it"));
+      const at = call?.args.lastIndexOf("--add-dir") ?? -1;
+      expect(at).toBeGreaterThan(-1);
+      const bridge = call?.args[at + 1] as string;
+      expect(await readFile(join(bridge, ".claude", "skills", "hallmark", "SKILL.md"), "utf8")).toContain("Design system");
+    } finally {
+      process.env.SLAVES_CLAUDE_SKILLS_DIR = saved;
+    }
+  });
+
   it("passes attached files to the CLI as paths", async () => {
     const { queue, repo, attachments, received } = await setup();
     const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");

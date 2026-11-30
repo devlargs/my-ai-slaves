@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -8,6 +10,7 @@ export default defineConfig({
     // check committed text out with CRLF and break the byte-for-byte assertions.
     // Windows runners start processes and run git several times slower.
     testTimeout: process.platform === "win32" ? 20_000 : 5_000,
-    env: { TZ: "Asia/Manila", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "false" },
+    // SLAVES_CLAUDE_SKILLS_DIR: no personal skills unless a test brings its own (not the ~/.claude/skills of whoever runs them).
+    env: { SLAVES_CLAUDE_SKILLS_DIR: join(tmpdir(), "slaves-test-no-personal-skills"), TZ: "Asia/Manila", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "false" },
   },
 });
