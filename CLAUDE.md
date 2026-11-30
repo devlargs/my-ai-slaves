@@ -167,10 +167,11 @@ desktop app also uses 3005 and refuses to start if it's taken).
   cherry-pick, reset soft/mixed/hard, revert, rename/delete branch, tags; a conflicting rebase/
   cherry-pick/revert is aborted; a merge that stops on conflicts is left in progress and the WIP panel
   becomes GitKraken's "Merge conflicts detected" panel: conflicted files (Mark Resolved = stage), resolved
-  files, Commit and Merge / Abort Merge; a merge that fails for another reason shows a "Merge Failed" alert in the corner), a double click on a local or remote branch (label or sidebar row: checks it out,
+  files, Commit and Merge / Abort Merge; a merge that fails for another reason shows a red "Merge Failed" alert), a double click on a local or remote branch (label or sidebar row: checks it out,
   and an alert says why when it can't: a merge in progress, changes that would be overwritten), and the sidebar's Stashes group (right-click: apply, pop, delete,
   edit message, hide; each stash is also drawn in the graph above the commit it was made on, dotted down to it; clicking it in the sidebar or the graph selects it and previews its diff, GitKraken-style, untracked files of a `stash -u` included) change the repo **only when you click them**, and are refused while a
-  task runs there. Its Hide / Solo / Pin to Left (and a stash's Hide) only change the view (localStorage); its "Create
+  task runs there. Every one of them ends with an alert in the top-right corner (`git-graph/toasts.tsx`, titles from
+  `outcomeLabel`): green when it worked (gone after 4 s), red with git's message when it failed (stays until closed). Its Hide / Solo / Pin to Left (and a stash's Hide) only change the view (localStorage); its "Create
   worktree" and "Explain Branch Changes" items are left out on purpose.
   Undo/Redo read HEAD's reflog (their own commands are tagged `my-ai-slaves` via GIT_REFLOG_ACTION).
   The sidebar's Pull Requests group (`GET /api/repos/:id/pulls`, `GithubIssueWatcher.pullRequests`) lists the

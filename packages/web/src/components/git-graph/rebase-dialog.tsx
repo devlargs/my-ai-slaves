@@ -30,7 +30,8 @@ export function RebaseDialog({
   onto: string | null;
   branch: string;
   onClose: () => void;
-  onDone: () => void;
+  /** Called when the rebase ran: `ok` = it worked (the dialog closes), else git's message (the dialog stays). */
+  onDone: (ok: boolean, message?: string) => void;
 }) {
   /** Oldest first, the order git replays them in. */
   const [steps, setSteps] = useState<(RebaseStep & { subject: string; original: string })[] | null>(null);
@@ -81,9 +82,11 @@ export function RebaseDialog({
         ref: onto,
         steps: steps.map((s) => (s.action === "reword" ? { hash: s.hash, action: s.action, message: s.subject } : { hash: s.hash, action: s.action })),
       });
-      onDone();
+      onDone(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      onDone(false, message);
       setBusy(false);
     }
   };

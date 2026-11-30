@@ -12,7 +12,7 @@ import type {
   PullRequestSummary,
   RepoPullRequests,
 } from "@my-ai-slaves/shared";
-import { CircleXIcon, GitBranchIcon, Loader2Icon, RefreshCwIcon, XIcon } from "lucide-react";
+import { GitBranchIcon, Loader2Icon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ import { type ActionSpec, ActionDialog, RefMenu } from "./menu";
 import { RebaseDialog } from "./rebase-dialog";
 import { CommitAvatar, RefCell, BranchNameInput, StashMark, WipMessage } from "./rows";
 import { BranchSidebar, PullMenu, StashMenu } from "./sidebar";
+import { GraphToasts, useGraphToasts } from "./toasts";
 import { PULL_KEY, storedPullMode, type GitAction, GitToolbar } from "./toolbar";
 import {
   groupRefs,
@@ -42,6 +43,7 @@ import {
   refCommits,
   visibleCommits,
   workingLabel,
+  outcomeLabel,
 } from "./view-state";
 
 const WIP_SECTIONS: WipSection[] = ["conflicted", "staged", "unstaged"];
@@ -100,9 +102,11 @@ export function GitGraphDialog({
   const [acting, setActing] = useState<GitAction | null>(null);
   /** What the overlay over the panes says while an action runs and the graph is read again; null = no overlay. */
   const [working, setWorking] = useState<string | null>(null);
+  /** The top-right alerts: one per action that ran, green when it worked, red (with git's message) when it didn't. */
+  const { toasts, notify, dismiss: dismissToast, clear: clearToasts } = useGraphToasts();
+  const failed = (action: Parameters<typeof outcomeLabel>[0], e: unknown) =>
+    notify(false, outcomeLabel(action, false), e instanceof Error ? e.message : String(e));
   /** Why a double-clicked branch couldn't be checked out. */
-  /** A merge that failed: shown as an alert in the corner until it's closed or another action runs. */
-  const [mergeAlert, setMergeAlert] = useState<string | null>(null);
   const [checkoutAlert, setCheckoutAlert] = useState<{ ref: string; message: string } | null>(null);
   const [pullMode, setPullMode] = useState<PullMode>(storedPullMode);
   /** The inline branch-name field: at the checked-out commit (Branch button) or a right-clicked one. */
@@ -177,9 +181,10 @@ export function GitGraphDialog({
       setPullMenu(null);
       setCompare(null);
       setCompareFile(null);
+      clearToasts();
       details.current.clear();
     }
-  }, [open]);
+  }, [open, clearToasts]);
 
   // The WIP row's files and diffs: read again whenever the graph is (they change all the time).
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload whenever the graph is reloaded
@@ -301,8 +306,9 @@ export function GitGraphDialog({
         if (top) await api.gitRefAction(repoId, { op: "stash-apply", index: top.index, stash: top.hash, pop: true });
       } else await api.gitBranch(repoId, name!);
       setNaming(null);
+      notify(true, outcomeLabel(action === "push" && currentBranch ? { op: "push", branch: currentBranch.name } : action, true));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      failed(action, e);
     } finally {
       setActing(null);
       await load(limit);
@@ -324,20 +330,21 @@ export function GitGraphDialog({
   };
   const namingRow = naming ? (naming.at ? (index.get(naming.at) ?? headRow) : headRow) : headRow;
 
-  /** A right-click menu action. Errors show above the graph (or in the dialog that asked for it). */
-  const runRef = async (action: GitRefAction, fromDialog = false) => {
+  /**
+   * A right-click menu action. Its outcome shows as an alert in the top-right corner; a dialog that asked for it
+   * also gets the error back to show (`fromDialog`). `quiet` leaves a failure to the caller (double-click checkout).
+   */
+  const runRef = async (action: GitRefAction, fromDialog = false, quiet = false) => {
     setActing("ref");
     setWorking(workingLabel(action));
     setError(null);
-    setMergeAlert(null);
     try {
       await api.gitRefAction(repoId, action);
       if (action.op === "create-branch") setNaming(null);
+      notify(true, outcomeLabel(action, true));
     } catch (e) {
+      if (!quiet) failed(action, e);
       if (fromDialog) throw e;
-      const message = e instanceof Error ? e.message : String(e);
-      if (action.op === "merge") setMergeAlert(message);
-      else setError(message);
     } finally {
       setActing(null);
       details.current.clear();
@@ -357,7 +364,7 @@ export function GitGraphDialog({
   const checkout = async (ref: string) => {
     if (acting !== null || !graph || ref === graph.head) return;
     try {
-      await runRef({ op: "checkout", ref }, true);
+      await runRef({ op: "checkout", ref }, true, true);
     } catch (e) {
       setCheckoutAlert({ ref, message: e instanceof Error ? e.message : String(e) });
     }
@@ -420,8 +427,10 @@ export function GitGraphDialog({
     setWipActionError(null);
     try {
       await api.gitCommit(repoId, input);
+      notify(true, outcomeLabel("commit", true));
     } catch (e) {
       setWipActionError(e instanceof Error ? e.message : String(e));
+      failed("commit", e);
       setWipBusy(false);
       setWorking(null);
       return false;
@@ -446,8 +455,10 @@ export function GitGraphDialog({
     try {
       await api.gitRefAction(repoId, { op: "merge-abort" });
       setWipFile(null);
+      notify(true, outcomeLabel({ op: "merge-abort" }, true));
     } catch (e) {
       setWipActionError(e instanceof Error ? e.message : String(e));
+      failed({ op: "merge-abort" }, e);
     } finally {
       setWipBusy(false);
       await load(limit);
@@ -876,30 +887,7 @@ export function GitGraphDialog({
           }}
         />
         <ActionDialog spec={ask} onClose={() => setAsk(null)} />
-        {mergeAlert !== null && (
-          <div
-            role="alert"
-            className="fixed bottom-4 left-4 z-50 flex w-[calc(100%-2rem)] max-w-sm overflow-hidden rounded-lg border border-rule bg-popover text-popover-foreground shadow-float"
-          >
-            <div className="flex w-9 shrink-0 items-center justify-center bg-danger text-white">
-              <CircleXIcon className="size-4" />
-            </div>
-            <div className="min-w-0 flex-1 px-3 py-2.5">
-              <p className="text-sm font-medium">Merge Failed</p>
-              <p className="scroll-quiet mt-0.5 max-h-40 overflow-y-auto text-xs leading-snug break-words whitespace-pre-wrap text-muted-foreground">
-                {mergeAlert}
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label="Close"
-              className="m-1.5 flex size-6 shrink-0 items-center justify-center self-start rounded-md text-muted-foreground cursor-pointer hover:bg-paper-2 hover:text-ink"
-              onClick={() => setMergeAlert(null)}
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          </div>
-        )}
+        <GraphToasts toasts={toasts} onDismiss={dismissToast} />
         <Dialog open={checkoutAlert !== null} onOpenChange={(o) => !o && setCheckoutAlert(null)}>
           <DialogContent role="alertdialog">
             <DialogTitle>Can't check out {checkoutAlert?.ref}</DialogTitle>
@@ -918,7 +906,12 @@ export function GitGraphDialog({
           onto={rebaseOnto}
           branch={graph?.local.find((b) => b.current)?.name ?? "HEAD"}
           onClose={() => setRebaseOnto(null)}
-          onDone={() => {
+          onDone={(ok, message) => {
+            if (!ok) {
+              notify(false, outcomeLabel({ op: "interactive-rebase" }, false), message);
+              return;
+            }
+            notify(true, outcomeLabel({ op: "interactive-rebase", ref: rebaseOnto ?? undefined }, true));
             setRebaseOnto(null);
             details.current.clear();
             setWorking("Reading the graph…");

@@ -14,6 +14,7 @@ import {
   visibleCommits,
   withStashes,
   workingLabel,
+  outcomeLabel,
 } from "@/components/git-graph/view-state";
 import { memoryStorage } from "./memory-storage";
 
@@ -196,5 +197,20 @@ describe("pullBranch", () => {
   it("is null for a fork's branch or one that isn't here", () => {
     expect(pullBranch(g, pr("feat/x", true))).toBeNull();
     expect(pullBranch(g, pr("nope"))).toBeNull();
+  });
+});
+
+describe("outcomeLabel", () => {
+  it("names what worked, and what failed", () => {
+    expect(outcomeLabel("pull", true)).toBe("Pulled");
+    expect(outcomeLabel("pull", false)).toBe("Pull failed");
+    expect(outcomeLabel({ op: "push", branch: "main" }, true)).toBe("Pushed main");
+    expect(outcomeLabel({ op: "create-branch", name: "feat/x" }, true)).toBe("Created branch feat/x");
+    expect(outcomeLabel({ op: "rebase", ref: "origin/main" }, true)).toBe("Rebased onto origin/main");
+    expect(outcomeLabel({ op: "interactive-rebase" }, false)).toBe("Rebase failed");
+    expect(outcomeLabel({ op: "merge", ref: "dev" }, false)).toBe("Merge Failed");
+    expect(outcomeLabel({ op: "stash-apply", pop: true }, true)).toBe("Stash popped");
+    expect(outcomeLabel({ op: "reset", mode: "hard" }, true)).toBe("Reset (hard)");
+    expect(outcomeLabel({ op: "something-new" }, false)).toBe("Failed");
   });
 });
