@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { CloudSync } from "../src/services/cloud/cloud-sync";
-import { localDocs, mergeDeep, repoPathFor, viewFor } from "../src/services/cloud/docs";
+import { knownPart, localDocs, mergeDeep, repoPathFor, viewFor } from "../src/services/cloud/docs";
 import { nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
@@ -283,6 +283,86 @@ describe("cloud sync", () => {
     const pc = await machine(cloud, "pc");
     await pc.signIn();
     expect(await pc.repos.get("server-app")).toMatchObject({ host: "down-devbox", path: "/home/me/server-app", needsPath: false });
+  });
+
+  it("a cloud field this build doesn't write causes no uploads (no endless write loop)", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    await mac.signIn(true);
+    await settle();
+    const [uid] = [...cloud.docs.keys()];
+    // A newer release on another machine adds a setting, at every level this build reads.
+    cloud.write(uid as string, [
+      {
+        path: "settings/general",
+        data: {
+          someNewSetting: true,
+          providers: { "claude-code": { newOption: 1 }, "future-cli": { model: "x" } },
+          updatedAt: "2026-11-30T11:00:00+08:00",
+          updatedBy: "other",
+        },
+      },
+    ]);
+    await settle();
+    const mine = () => cloud.writes.filter((w) => w.data.updatedBy === mac.machineId).length;
+    const before = mine();
+    await settle();
+    expect(mine()).toBe(before);
+    // An edit here goes up once, and the merged document (still with the new field) then matches.
+    await mac.stores.settings.update((f) => {
+      f.basePrompt = "Be brief.";
+    });
+    await settle();
+    await settle();
+    await settle();
+    expect(mine()).toBe(before + 1);
+    expect(cloud.all()["settings/general"]).toMatchObject({ someNewSetting: true, basePrompt: "Be brief." });
+    expect((await mac.sync.status()).state).toBe("synced");
+  });
+
+  it("re-adding a removed repo from an SSH host (and back) settles after one write", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    const repo = (host: string | null, path: string) => ({
+      id: "app",
+      name: "app",
+      host,
+      path,
+      needsPath: false,
+      defaultBranch: "main",
+      accountChain: [],
+      committerId: null,
+      committerName: null,
+      committerEmail: null,
+      labels: [],
+      hidden: false,
+      githubIssues: { mode: "off" as const, label: null, template: "t", closeOnFinish: false, since: null },
+      createdAt: "2026-11-30T10:00:00+08:00",
+      updatedAt: "2026-11-30T10:00:00+08:00",
+    });
+    await mac.stores.repos.update((f) => {
+      f.repos.push(repo(null, "/Users/me/code/app"));
+    });
+    await mac.signIn(true);
+    await settle();
+    const writesTo = () => cloud.writes.filter((w) => w.path === "repos/app").length;
+    for (const [host, path] of [
+      ["down-devbox", "/home/me/app"],
+      [null, "/Users/me/code/app"],
+    ] as const) {
+      await mac.repos.remove("app");
+      await settle();
+      const before = writesTo();
+      await mac.stores.repos.update((f) => {
+        f.repos.push(repo(host, path));
+      });
+      await settle();
+      await settle();
+      expect(writesTo()).toBe(before + 1);
+    }
+    // The cloud doc keeps both fields (merge), and this machine still reads the right path.
+    expect(cloud.all()["repos/app"]).toMatchObject({ host: null, path: "/home/me/app", paths: { [mac.machineId]: "/Users/me/code/app" } });
+    expect((await mac.sync.status()).state).toBe("synced");
   });
 
   it("keeps hidden repos and subscriptions hidden after a pull, out of every response", async () => {
@@ -649,5 +729,52 @@ describe("cloud docs (pure)", () => {
     const docs = localDocs({ settings, accounts: [], repos: [], labelColors: {}, prompts: [], repoPrompts: new Map() }, "pc");
     expect(docs.get("settings/general")).toMatchObject({ providers: { "claude-code": { binaries: { pc: "C:\\tools\\claude.cmd" } } } });
     expect(JSON.stringify(docs.get("settings/general"))).not.toContain('"binary"');
+  });
+
+  it("the hash's known keys cover every field this build writes", () => {
+    const settings = {
+      basePrompt: "b",
+      maxParallelTasks: 2,
+      limitCooldownMinutes: 60,
+      committers: [{ id: "c", name: "C", email: "c@example.com" }],
+      defaultCommitterId: "c",
+      commitAvatars: true,
+      githubIssuePolling: true,
+      githubIssuePollMinutes: 2,
+      providers: {
+        "claude-code": { binary: "claude", model: "opus", permissionMode: "auto" as const },
+        "cursor-agent": { binary: "agent", model: "m", permissionMode: "auto-review" as const, limitPatterns: ["x"] },
+      },
+      updatedAt: "2026-11-30T10:00:00+08:00",
+    };
+    const repo = (id: string, host: string | null) => ({
+      id,
+      name: id,
+      host,
+      path: host ? "/home/me/x" : "/Users/me/x",
+      defaultBranch: "main",
+      accountChain: ["a"],
+      committerId: "c",
+      committerName: null,
+      committerEmail: null,
+      labels: ["l"],
+      hidden: false,
+      githubIssues: { mode: "label" as const, label: "ai", template: "t", closeOnFinish: true, since: null },
+      createdAt: "2026-11-30T10:00:00+08:00",
+      updatedAt: "2026-11-30T10:00:00+08:00",
+    });
+    const account = { id: "a", label: "A", provider: "claude-code", host: "box", binary: "claude", hidden: true, createdAt: "2026-11-30T10:00:00+08:00" };
+    const docs = localDocs(
+      {
+        settings,
+        accounts: [account],
+        repos: [repo("local", null), repo("ssh", "box")],
+        labelColors: { l: "red" },
+        prompts: [],
+        repoPrompts: new Map(),
+      } as unknown as Parameters<typeof localDocs>[0],
+      "mac",
+    );
+    for (const [path, data] of docs) expect(knownPart(path, data), path).toEqual(data);
   });
 });

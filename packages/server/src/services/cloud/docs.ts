@@ -177,9 +177,80 @@ export function hashDoc(data: DocData): string {
   return createHash("sha256").update(stable(data)).digest("hex").slice(0, 32);
 }
 
-/** The hash of a cloud document as this machine sees it; null for a tombstone. */
+/** Which keys `localDocs` writes, per document: `true` = the whole value, an object = only those keys of it. */
+type Shape = { [key: string]: true | Shape };
+const GITHUB_ISSUES: Shape = { mode: true, label: true, template: true, closeOnFinish: true };
+const REPO: Shape = {
+  id: true,
+  name: true,
+  host: true,
+  defaultBranch: true,
+  accountChain: true,
+  committerId: true,
+  labels: true,
+  hidden: true,
+  githubIssues: GITHUB_ISSUES,
+  createdAt: true,
+};
+const SHAPES: Record<Collection, Shape | null> = {
+  settings: null, // per document, below
+  labels: { colors: true },
+  accounts: { id: true, label: true, provider: true, host: true, binary: true, hidden: true, order: true, createdAt: true },
+  repos: REPO,
+  prompts: { prompts: true },
+  repoPrompts: { prompts: true },
+  machines: null,
+  presence: null,
+};
+const SETTINGS_SHAPES: Record<string, Shape> = {
+  "settings/general": {
+    basePrompt: true,
+    maxParallelTasks: true,
+    limitCooldownMinutes: true,
+    commitAvatars: true,
+    githubIssuePolling: true,
+    githubIssuePollMinutes: true,
+    providers: {
+      "claude-code": { model: true, permissionMode: true, binaries: true },
+      "cursor-agent": { model: true, permissionMode: true, limitPatterns: true, binaries: true },
+    },
+  },
+  "settings/committers": { committers: true, defaultCommitterId: true },
+};
+
+function shapeOf(path: string, data: DocData): Shape | null {
+  if (collectionOf(path) === "settings") return SETTINGS_SHAPES[path] ?? null;
+  // A repo document carries `path` (SSH) or `paths` (on a machine); the other one can linger in the
+  // cloud (merge writes keep it), e.g. after a repo was removed and added again from an SSH host.
+  if (collectionOf(path) === "repos") return { ...REPO, ...(data.host ? { path: true } : { paths: true }) };
+  return SHAPES[collectionOf(path)] ?? null;
+}
+
+function project(value: unknown, shape: Shape): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const out: DocData = {};
+  for (const [key, sub] of Object.entries(shape)) {
+    if (!(key in (value as DocData))) continue;
+    const v = (value as DocData)[key];
+    out[key] = sub === true ? v : project(v, sub);
+  }
+  return out;
+}
+
+/**
+ * A cloud document narrowed to the keys this build writes. Uploads merge, so a field this build
+ * doesn't produce (written by a newer release, or a repo's old `paths` next to its SSH `path`) stays
+ * in the cloud; counted in the hash, the document would never match this machine's copy and would be
+ * uploaded again on every echo, forever.
+ */
+export function knownPart(path: string, data: DocData): DocData {
+  const shape = shapeOf(path, data);
+  return shape ? (project(data, shape) as DocData) : data;
+}
+
+/** The hash of a cloud document as this machine sees it (only the keys this build writes); null for a tombstone. */
 export function remoteHash(path: string, data: DocData, machineId: string): string | null {
-  return isTombstone(data) ? null : hashDoc(viewFor(path, data, machineId));
+  return isTombstone(data) ? null : hashDoc(knownPart(path, viewFor(path, data, machineId)));
 }
 
 /**
