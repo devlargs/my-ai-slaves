@@ -185,13 +185,14 @@ desktop app also uses 3005 and refuses to start if it's taken).
   The reply box has the same Mode picker (starts on Auto for a Plan task, else the task's mode); the picked mode
   becomes the task's `mode` from that reply on, so an approved plan is carried out in Auto.
 - **Repo skills and commands** (`services/repo-skills.ts`, `GET /api/repos/:id/skills`, web
-  `components/skill-picker.tsx`): the composer's and reply box's Skills picker lists the main repo's own
+  `components/skill-picker.tsx`, `pages/queue/message-input.tsx`): typing `/` in the composer's or reply box's message
+  (or its Skills button, which types it) opens a menu of the main repo's own
   `.claude/skills/<dir>/SKILL.md` (`/<frontmatter name, else dir>`) and `.claude/commands/**/*.md` (`/a:b`), read-only,
-  locally or over SSH (a skill hides a command of the same name; `user-invocable: false` ones are left out). Picking
-  one only types `/<name> ` at the start of the message: Claude Code expands a `/<name>` found anywhere in a `-p`
+  locally or over SSH (a skill hides a command of the same name; `user-invocable: false` ones are left out). The menu filters as you type
+  (`matchSkills`), arrows / Enter / Tab / Esc work in it, and picking one only completes `/<name> ` where it was typed: Claude Code expands a `/<name>` found anywhere in a `-p`
   prompt, so **no text is added** and the prompt order above is unchanged. The names the message really contains
   (`skillRefs`) are stored on the task / reply (`skills`, optional) and logged on `queued` / `reply` / `started`; the
-  indicator shows as chips in the composer, a mark on the queue row, "skill: /name" in the "received" line and the
+  indicator is the `/<name>` highlighted in the box (a layer under the transparent textarea, `skillSegments`), a mark on the queue row, "skill: /name" in the "received" line and the
   live output's "you said" bubble, and Claude's `Skill` tool call is highlighted there. Cursor ignores them.
 - **Cross-repo tasks:** a task can tick several repos (`extraRepos`, same machine as the main `repo`).
   The CLI runs in the main repo and gets the others via `--add-dir` + the "Other repositories:" list.
