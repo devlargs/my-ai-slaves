@@ -1,8 +1,8 @@
-import { type RepoSkill, skillRefs, toggleSkillRef } from "@my-ai-slaves/shared";
-import { CheckIcon, SparklesIcon, XIcon } from "lucide-react";
+import { type RepoSkill, skillRefs } from "@my-ai-slaves/shared";
+import { ChevronRightIcon, SparklesIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -12,7 +12,7 @@ const cache = new Map<string, RepoSkill[]>();
 /**
  * A repo's own Claude Code skills and custom commands (`.claude/skills`, `.claude/commands`), and the
  * ones the message being written invokes. A skill is invoked by writing `/<name>` in the message
- * (Claude Code expands it there), so the text stays the one thing sent: picking one only types it.
+ * (Claude Code expands it there), so the text stays the one thing sent: picking one from the "/" menu only types it.
  */
 export function useRepoSkills(repoId: string | undefined) {
   const [skills, setSkills] = useState<RepoSkill[]>(() => (repoId ? (cache.get(repoId) ?? []) : []));
@@ -52,145 +52,131 @@ export function useSkillRefs(skills: RepoSkill[], inputRef: React.RefObject<HTML
   // The list arrived (or changed): the restored draft may already invoke some.
   // biome-ignore lint/correctness/useExhaustiveDependencies: recomputed when the repo's skills change
   useEffect(() => track(inputRef.current?.value ?? ""), [skills, track]);
-  /** Types `/<name> ` at the start of the message, or takes it out. */
-  const toggle = useCallback(
-    (name: string) => {
-      const box = inputRef.current;
-      if (!box) return;
-      box.value = toggleSkillRef(box.value, name);
-      // Fires the box's own input handler: the draft is saved and the composer sees the change.
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-      box.focus();
-      const end = box.value.length;
-      box.setSelectionRange(end, end);
-    },
-    [inputRef],
-  );
-  return { refs, track, toggle };
+  return { refs, track };
 }
 
-/** Toolbar button + popover listing the repo's skills and commands; a click writes `/<name>` in the message. */
-export function SkillPicker({
-  skills,
-  loaded,
-  used,
-  onToggle,
-  onOpen,
-}: {
-  skills: RepoSkill[];
-  loaded: boolean;
-  used: string[];
-  onToggle: (name: string) => void;
-  onOpen: () => void;
-}) {
-  const [open, setOpen] = useState(false);
+/**
+ * Toolbar button: types "/" at the caret (after a space when needed), which opens the message box's
+ * skill menu. The badge counts the skills the message invokes.
+ */
+export function SkillsButton({ inputRef, used }: { inputRef: React.RefObject<HTMLTextAreaElement | null>; used: string[] }) {
   return (
-    <Popover
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (o) onOpen();
+    <Button
+      size="sm"
+      variant="ghost"
+      className={cn("gap-1 px-2", used.length > 0 && "text-signal-ink")}
+      title={used.length > 0 ? `Uses ${used.map((n) => `/${n}`).join(", ")}. Type / in the message for this repo's skills` : "Type / in the message for this repo's Claude Code skills and commands"}
+      aria-label="Skills"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        const box = inputRef.current;
+        if (!box) return;
+        box.focus();
+        const before = box.value.slice(0, box.selectionStart);
+        const text = before && !/\s$/.test(before) ? " /" : "/";
+        if (!document.execCommand("insertText", false, text)) {
+          box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }}
     >
-      <PopoverTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cn("gap-1 px-2", used.length > 0 && "text-signal-ink")}
-          title="Use one of this repo's Claude Code skills or commands"
-          aria-label="Skills"
-        >
-          <SparklesIcon />
-          Skills
-          {used.length > 0 && <span className="num rounded-full bg-signal px-1.5 text-[10px] leading-4 text-on-signal">{used.length}</span>}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent side="top">
-        <div className="flex items-center justify-between px-3 pt-2 pb-1">
-          <span className="label-mono truncate">Repo skills &amp; commands</span>
-        </div>
-        <div className="scroll-quiet max-h-80 overflow-auto">
-          {skills.length === 0 ? (
-            <p className="px-3 pb-3 text-[13px] leading-relaxed text-muted-foreground">
-              {loaded ? (
-                <>
-                  None in this repo. Add them under <code className="font-mono text-[12px]">.claude/skills/</code> or{" "}
-                  <code className="font-mono text-[12px]">.claude/commands/</code>.
-                </>
-              ) : (
-                "Loading…"
-              )}
-            </p>
-          ) : (
-            <ul className="p-1 pt-0" role="listbox" aria-multiselectable aria-label="Repo skills and commands">
-              {skills.map((s) => {
-                const on = used.includes(s.name);
-                return (
-                  <li key={s.name}>
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={on}
-                      onClick={() => onToggle(s.name)}
-                      className="flex w-full cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-(--color-focus)"
-                    >
-                      <span
-                        className={cn(
-                          "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
-                          on ? "border-ink bg-ink text-paper" : "border-rule-strong bg-surface",
-                        )}
-                        aria-hidden
-                      >
-                        {on && <CheckIcon className="size-3" />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="truncate font-mono text-[12px] font-medium text-ink">/{s.name}</span>
-                          {s.argumentHint && <span className="truncate font-mono text-[11px] text-muted-foreground">{s.argumentHint}</span>}
-                          <span className="label-mono ml-auto shrink-0 text-[10px] text-muted-foreground">{s.kind}</span>
-                        </span>
-                        <span className="block truncate text-[11px] text-muted-foreground" title={s.description}>
-                          {s.description || "(no description)"}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-        <p className="border-t border-rule px-3 py-2 text-[11px] leading-snug text-muted-foreground">
-          Writes <code className="font-mono">/name</code> in your message; Claude Code runs it from there. Cursor ignores it.
-        </p>
-      </PopoverContent>
-    </Popover>
+      <SparklesIcon />
+      Skills
+      {used.length > 0 && <span className="num rounded-full bg-signal px-1.5 text-[10px] leading-4 text-on-signal">{used.length}</span>}
+    </Button>
   );
 }
 
-/** The indicator: the skills the message invokes, as chips (× takes `/<name>` out of the text). */
-export function SkillChips({ refs, skills, onRemove }: { refs: string[]; skills: RepoSkill[]; onRemove: (name: string) => void }) {
-  if (refs.length === 0) return null;
-  return (
-    <ul className="flex flex-wrap gap-1.5" aria-label="Skills this message uses">
-      {refs.map((name) => (
-        <li
-          key={name}
-          className="flex h-6 items-center gap-1 rounded-full border border-signal/40 bg-signal-soft pr-0.5 pl-2.5 font-mono text-[11px] font-medium text-signal-ink"
-          title={`Uses the ${skills.find((s) => s.name === name)?.kind ?? "skill"} /${name}: ${skills.find((s) => s.name === name)?.description ?? ""}`}
-        >
-          <SparklesIcon className="size-3" />/{name}
-          <button
-            type="button"
-            aria-label={`Don't use /${name}`}
-            onClick={() => onRemove(name)}
-            className="flex size-5 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-signal/20"
-          >
-            <XIcon className="size-3" />
-          </button>
-        </li>
-      ))}
-    </ul>
+/**
+ * The list typing "/" opens under (or over) the message box: each matching skill or command with what
+ * it does. Arrow keys move, Enter or Tab picks, Esc closes; the box keeps the focus throughout.
+ */
+export function SkillMenu({
+  anchor,
+  skills,
+  loaded,
+  query,
+  active,
+  onHover,
+  onPick,
+}: {
+  anchor: DOMRect;
+  skills: RepoSkill[];
+  loaded: boolean;
+  query: string;
+  active: number;
+  onHover: (index: number) => void;
+  onPick: (name: string) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  const below = window.innerHeight - anchor.bottom;
+  const above = anchor.top > below;
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 8 - Math.min(anchor.width, window.innerWidth - 16)));
+  const style: React.CSSProperties = {
+    left,
+    width: Math.min(anchor.width, window.innerWidth - 16),
+    maxHeight: Math.max(120, Math.min(320, (above ? anchor.top : below) - 12)),
+    ...(above ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
+  };
+  return createPortal(
+    <div
+      className="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-rule bg-popover text-popover-foreground shadow-float"
+      style={style}
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      {skills.length === 0 ? (
+        <p className="px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground">
+          {!loaded ? (
+            "Loading skills…"
+          ) : query ? (
+            <>No skill matches <span className="font-mono">/{query}</span>.</>
+          ) : (
+            <>
+              No skills in this repo. Add them under <code className="font-mono text-[11px]">.claude/skills/</code> or{" "}
+              <code className="font-mono text-[11px]">.claude/commands/</code>.
+            </>
+          )}
+        </p>
+      ) : (
+        <ul ref={list} className="scroll-quiet min-h-0 flex-1 overflow-auto p-1" role="listbox" aria-label="Repo skills and commands">
+          {skills.map((s, i) => (
+            <li
+              key={s.name}
+              data-index={i}
+              role="option"
+              aria-selected={i === active}
+              onMouseMove={() => i !== active && onHover(i)}
+              onClick={() => onPick(s.name)}
+              className={cn(
+                "flex cursor-pointer gap-x-3 gap-y-0.5 rounded-md px-2 py-1.5 max-sm:flex-col",
+                i === active ? "bg-paper-2" : "",
+              )}
+            >
+              <span className="flex shrink-0 items-start gap-1 sm:w-48">
+                <ChevronRightIcon className={cn("mt-0.5 size-3.5 shrink-0", i === active ? "text-signal-ink" : "invisible")} aria-hidden />
+                <span className="min-w-0">
+                  <span className={cn("block truncate font-mono text-[12px] font-medium", i === active ? "text-signal-ink" : "text-ink")}>
+                    /{s.name}
+                  </span>
+                  {s.argumentHint && <span className="block truncate font-mono text-[11px] text-muted-foreground">{s.argumentHint}</span>}
+                </span>
+              </span>
+              <span className="line-clamp-3 min-w-0 flex-1 text-[12px] leading-snug text-muted-foreground max-sm:pl-4.5" title={s.description}>
+                {s.description || "(no description)"} <span className="label-mono text-[10px]">({s.kind})</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="shrink-0 border-t border-rule px-3 py-1.5 text-[11px] text-muted-foreground">
+        <kbd className="font-mono">↑↓</kbd> move · <kbd className="font-mono">↵</kbd>/<kbd className="font-mono">tab</kbd> pick ·{" "}
+        <kbd className="font-mono">esc</kbd> close. Claude Code runs it from your message; Cursor ignores it.
+      </p>
+    </div>,
+    document.body,
   );
 }
 

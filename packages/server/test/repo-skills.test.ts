@@ -1,7 +1,7 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Repo, skillRefs, toggleSkillRef } from "@my-ai-slaves/shared";
+import { type Repo, matchSkills, skillRefs, skillSegments, slashQuery } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
 import { ClaudeStreamParser } from "../src/providers/claude-code/parse-stream";
 import { listRepoSkills, parseFrontmatter } from "../src/services/repo-skills";
@@ -75,12 +75,40 @@ describe("repo skills and commands", () => {
     expect(skillRefs("/unknown", names)).toEqual([]);
   });
 
-  it("picking a skill writes /name at the start of the message; picking it again takes it out", () => {
-    expect(toggleSkillRef("fix the bug", "review")).toBe("/review fix the bug");
-    expect(toggleSkillRef("", "review")).toBe("/review ");
-    expect(toggleSkillRef("/review fix the bug", "review")).toBe("fix the bug");
-    expect(toggleSkillRef("fix it /review now", "review")).toBe("fix it now");
-    expect(toggleSkillRef("/reviewer x", "review")).toBe("/review /reviewer x");
+  it("finds the /word being typed at the caret", () => {
+    expect(slashQuery("/", 1)).toEqual({ start: 0, query: "" });
+    expect(slashQuery("fix it /rev", 11)).toEqual({ start: 7, query: "rev" });
+    expect(slashQuery("a\n/front:co x", 11)).toEqual({ start: 2, query: "front:co" });
+    expect(slashQuery("/review x", 3)).toBeNull();
+    expect(slashQuery("src/rev", 7)).toBeNull();
+    expect(slashQuery("/review ", 8)).toBeNull();
+  });
+
+  it("matches skills by name first, then description", () => {
+    const list = [
+      { name: "update-config", description: "Change settings" },
+      { name: "review", description: "Review a pull request" },
+      { name: "frontend:component", description: "New React component" },
+      { name: "preview", description: "Open it" },
+    ];
+    const names = (q: string) => matchSkills(list, q).map((s) => s.name);
+    expect(names("")).toEqual(["update-config", "review", "frontend:component", "preview"]);
+    expect(names("rev")).toEqual(["review", "preview"]);
+    expect(names("CON")).toEqual(["update-config"]);
+    expect(names("comp")).toEqual(["frontend:component"]);
+    expect(names("react")).toEqual(["frontend:component"]);
+    expect(names("zzz")).toEqual([]);
+  });
+
+  it("cuts the text into plain runs and highlighted /name words", () => {
+    const names = ["review", "a.b"];
+    expect(skillSegments("/review 12 and /reviewer\n/a.b", names)).toEqual([
+      { text: "/review", skill: "review" },
+      { text: " 12 and /reviewer\n" },
+      { text: "/a.b", skill: "a.b" },
+    ]);
+    expect(skillSegments("no skills here", names)).toEqual([{ text: "no skills here" }]);
+    expect(skillSegments("", names)).toEqual([]);
   });
 
   it("shows Claude's Skill tool call as the /name it ran", () => {

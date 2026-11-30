@@ -12,7 +12,7 @@ import {
   useRepoPromptSets,
 } from "@/components/prompt-picker";
 import { RepoPicker, type RepoSelection } from "@/components/repo-picker";
-import { SkillChips, SkillPicker, useRepoSkills, useSkillRefs } from "@/components/skill-picker";
+import { SkillsButton, useRepoSkills, useSkillRefs } from "@/components/skill-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -299,14 +299,14 @@ export function Composer({
               </button>
             </div>
           )}
-          {bound.ids.length + repoSets.count + skillUse.refs.length > 0 && (
+          {bound.ids.length + repoSets.count > 0 && (
             <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
-              <SkillChips refs={skillUse.refs} skills={repoSkills.skills} onRemove={skillUse.toggle} />
               <BoundPromptChips sections={sections} />
             </div>
           )}
           <MessageInput
             inputRef={input}
+            skills={repoSkills}
             draft={COMPOSER_DRAFT}
             aria-label="Task message"
             onHasText={setHasText}
@@ -317,7 +317,7 @@ export function Composer({
             }}
             onPaste={files.onPaste}
             onSubmit={() => void submit()}
-            placeholder="Describe the task. Paste or drop screenshots and files."
+            placeholder="Describe the task. Type / for skills. Paste or drop screenshots and files."
             className="max-h-72 min-h-24 max-lg:max-h-40 max-lg:min-h-16"
           />
           <SendBlockedNote reason={blocked} />
@@ -332,13 +332,7 @@ export function Composer({
               sections={sections}
               footer="Sent in order: global base prompt, the ticked repo prompts, the ticked saved prompts, then your message."
             />
-            <SkillPicker
-              skills={repoSkills.skills}
-              loaded={repoSkills.loaded}
-              used={skillUse.refs}
-              onToggle={skillUse.toggle}
-              onOpen={() => void repoSkills.reload()}
-            />
+            <SkillsButton inputRef={input} used={skillUse.refs} />
             <label className="ml-1 flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap text-muted-foreground select-none">
               <Switch
                 checked={preview}

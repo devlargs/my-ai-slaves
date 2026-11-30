@@ -25,7 +25,7 @@ import {
   useBoundPrompts,
   usePromptLibrary,
 } from "@/components/prompt-picker";
-import { SkillChips, SkillMark, SkillPicker, useRepoSkills, useSkillRefs } from "@/components/skill-picker";
+import { SkillMark, SkillsButton, useRepoSkills, useSkillRefs } from "@/components/skill-picker";
 import { TaskStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -227,14 +227,14 @@ export function ReplyBox({
     <div className="border-t border-rule bg-paper px-4 lg:px-6 py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10">
       <DropZone attachments={files}>
         <div className="rounded-lg border border-rule-strong bg-surface transition-[border-color,box-shadow] duration-150 focus-within:border-signal/60 focus-within:ring-3 focus-within:ring-signal/10">
-          {bound.ids.length + skillUse.refs.length > 0 && (
+          {bound.ids.length > 0 && (
             <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
-              <SkillChips refs={skillUse.refs} skills={repoSkills.skills} onRemove={skillUse.toggle} />
               <BoundPromptChips sections={[librarySection(library, bound)]} />
             </div>
           )}
           <MessageInput
             inputRef={input}
+            skills={repoSkills}
             draft={replyDraft(taskId)}
             aria-label="Reply"
             onHasText={setHasText}
@@ -263,13 +263,7 @@ export function ReplyBox({
               sections={[librarySection(library, bound)]}
               footer={`Sent before your reply. ${hint}`}
             />
-            <SkillPicker
-              skills={repoSkills.skills}
-              loaded={repoSkills.loaded}
-              used={skillUse.refs}
-              onToggle={skillUse.toggle}
-              onOpen={() => void repoSkills.reload()}
-            />
+            <SkillsButton inputRef={input} used={skillUse.refs} />
             <span className="flex max-w-full min-w-0" title={MODE_TITLE}>
               <Select
                 aria-label="Mode"
