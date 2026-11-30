@@ -1039,7 +1039,9 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     const { queue, repo, received } = await setup();
     const running = await queue.create({ repo: repo.id, message: "SLOW first job" });
     const queued = await queue.create({ repo: repo.id, message: "second job" });
-    await waitFor(async () => queue.replay(running.id).events.length > 0);
+    // Wait until the CLI has really read its prompt: the run's first event can come before that,
+    // and a shutdown then would stop it before it logs what it received.
+    await waitFor(async () => (await received()).length > 0);
     await queue.shutdown({ resume: true });
     const after = await queue.list();
     expect(after.find((t) => t.id === running.id)?.status).toBe("interrupted");
