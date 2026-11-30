@@ -367,7 +367,15 @@ export class RepoGit {
    */
   async rebasePlan(repo: Repo, onto: string): Promise<RebasePlan> {
     if (!onto || onto.startsWith("-") || /[\s\0]/.test(onto)) throw new Error(`Not a branch or commit: ${onto}`);
-    return { onto, commits: parseRebasePlan(await this.git(repo, rebasePlanArgs(onto))) };
+    return { onto, commits: parseRebasePlan(await this.git(repo, rebasePlanArgs(await this.branchRef(repo, onto)))) };
+  }
+
+  /** A branch's full ref (`refs/heads/x`, else `refs/remotes/x`), so a same-named tag isn't used; else `name` as is. */
+  private async branchRef(repo: Repo, name: string): Promise<string> {
+    for (const full of [`refs/heads/${name}`, `refs/remotes/${name}`]) {
+      if ((await this.git(repo, ["rev-parse", "-q", "--verify", full], [1])).trim()) return full;
+    }
+    return name;
   }
 
   /** Read-only diff of a branch made by an older version of the app (`ai/<task-id>`), for tasks still queued. */

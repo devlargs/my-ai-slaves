@@ -100,9 +100,14 @@ export class RepoActions {
     this.idleListeners.push(listener);
   }
 
-  private async git(repo: Repo, args: string[], opts: { env?: Record<string, string>; ok?: number[]; timeoutMs?: number } = {}) {
+  private async git(
+    repo: Repo,
+    args: string[],
+    opts: { env?: Record<string, string>; ok?: number[]; timeoutMs?: number; input?: string } = {},
+  ) {
     const extraEnv = { GIT_TERMINAL_PROMPT: "0", ...opts.env };
-    return (await runOn(repo.host, "git", args, repo.path, { extraEnv, okExitCodes: opts.ok, timeoutMs: opts.timeoutMs })).stdout;
+    const { ok: okExitCodes, timeoutMs, input } = opts;
+    return (await runOn(repo.host, "git", args, repo.path, { extraEnv, okExitCodes, timeoutMs, input })).stdout;
   }
 
   /** Undo/Redo's own commands: tagged so the reflog reader skips them. */
@@ -410,12 +415,22 @@ export class RepoActions {
     return { remote, name: ref.slice(remote.length + 1) };
   }
 
-  /** A branch or remote branch that exists, for merge / rebase / checkout. */
-  private async checkRef(repo: Repo, ref: string): Promise<"local" | "remote"> {
+  /**
+   * A branch or remote branch that exists, for merge / rebase / checkout, with its full ref: git resolves a
+   * bare name to a tag before a branch, so a same-named tag would otherwise be used instead of the branch.
+   */
+  private async checkRef(repo: Repo, ref: string): Promise<{ kind: "local" | "remote"; full: string }> {
     if (!safeRef(ref)) throw badRequest(`"${ref}" isn't a branch.`);
-    if (await this.exists(repo, `refs/heads/${ref}`)) return "local";
-    if (await this.exists(repo, `refs/remotes/${ref}`)) return "remote";
+    if (await this.exists(repo, `refs/heads/${ref}`)) return { kind: "local", full: `refs/heads/${ref}` };
+    if (await this.exists(repo, `refs/remotes/${ref}`)) return { kind: "remote", full: `refs/remotes/${ref}` };
     throw conflict(`There's no branch named ${ref}. Refresh and try again.`);
+  }
+
+  /** Git's own merge message for a branch (`Merge branch 'x' into y`), worded with the short name, not the full ref. */
+  private async mergeMessage(repo: Repo, ref: string, target: { kind: "local" | "remote"; full: string }): Promise<string> {
+    const hash = (await this.git(repo, ["rev-parse", "--verify", `${target.full}^{commit}`])).trim();
+    const what = target.kind === "local" ? "branch" : "remote-tracking branch";
+    return (await this.git(repo, ["fmt-merge-msg"], { input: `${hash}\t\t${what} '${ref}' of .\n` })).trim();
   }
 
   private async checkCommit(repo: Repo, commit: string): Promise<string> {
@@ -505,13 +520,18 @@ export class RepoActions {
           return this.view(await this.sync(repo));
         }
         case "merge": {
-          await this.checkRef(repo, action.ref);
+          const target = await this.checkRef(repo, action.ref);
           if ((await this.currentRef(repo)) === action.ref) throw badRequest("A branch can't be merged into itself.");
           await this.notMidOperation(repo);
           const h = await this.sync(repo);
           const before = await this.head(repo);
+          // The full ref (never a same-named tag), with git's message for the short name (its log too, if merge.log is set).
+          const message = await this.mergeMessage(repo, action.ref, target);
           try {
-            await this.git(repo, ["merge", "--no-edit", action.ref], { env: { ...env, GIT_EDITOR: "true" }, ...slow });
+            await this.git(repo, ["merge", "--no-edit", "--no-log", "-m", message, target.full], {
+              env: { ...env, GIT_EDITOR: "true" },
+              ...slow,
+            });
           } catch (error) {
             // Stopped on conflicts: left in progress, for the WIP panel to resolve and commit, or abort.
             if ((await this.exists(repo, "MERGE_HEAD")) && (await this.conflicted(repo)).length > 0) return this.view(h);
@@ -527,23 +547,23 @@ export class RepoActions {
         }
         case "rebase":
         case "interactive-rebase": {
-          await this.checkRef(repo, action.ref);
+          const { full } = await this.checkRef(repo, action.ref);
           await this.notMidOperation(repo);
           const h = await this.sync(repo);
           const before = await this.head(repo);
           const rebaseEnv: Record<string, string> = { ...env, GIT_EDITOR: "true" };
           const args = ["-c", "rebase.missingCommitsCheck=error", "rebase", "--no-autosquash"];
           if (action.op === "interactive-rebase") {
-            const plan = parseRebasePlan(await this.git(repo, rebasePlanArgs(action.ref)));
+            const plan = parseRebasePlan(await this.git(repo, rebasePlanArgs(full)));
             Object.assign(rebaseEnv, rebaseTodoEnv(action.steps, plan.map((c) => c.hash)));
             args.push("-i");
           }
-          args.push(action.ref);
+          args.push(full);
           await this.orAbort(repo, ["rebase", "--abort"], () => this.git(repo, args, { env: rebaseEnv, ...slow }));
           return this.moved(repo, h, before, action.op === "rebase" ? `rebase onto ${action.ref}` : `interactive rebase onto ${action.ref}`);
         }
         case "checkout": {
-          const kind = await this.checkRef(repo, action.ref);
+          const { kind } = await this.checkRef(repo, action.ref);
           await this.notMidOperation(repo);
           try {
             if (kind === "local") {

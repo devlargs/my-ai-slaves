@@ -147,11 +147,13 @@ export function runOn(
     okExitCodes?: number[];
     /** Keep at most this many bytes of stdout: past it the command is stopped and `truncated` is set (instead of failing). */
     capBytes?: number;
+    /** Written to the command's stdin, which is then closed. */
+    input?: string;
   } = {},
 ): Promise<{ stdout: string; stderr: string; truncated?: boolean }> {
   const inv = localInvocation(host, { command, args, cwd, env: options.extraEnv });
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       inv.command,
       inv.args,
       {
@@ -177,6 +179,10 @@ export function runOn(
         } else resolve({ stdout: String(stdout), stderr: String(stderr) });
       },
     );
+    if (options.input !== undefined) {
+      child.stdin?.on("error", () => {}); // a command that exits without reading it fails on its exit code
+      child.stdin?.end(options.input);
+    }
   });
 }
 

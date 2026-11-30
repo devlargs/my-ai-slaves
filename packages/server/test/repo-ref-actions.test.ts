@@ -147,6 +147,48 @@ describe("RepoActions.refAction (the graph's right-click menu)", () => {
     expect(sh(path, "show", "--name-only", "--format=", "HEAD").split("\n").sort()).toEqual(["f1.txt", "f3.txt"]);
   });
 
+  it("merges and rebases onto the branch, never a tag with the same name", async () => {
+    // Branch `release` and a tag `release` on another commit: git alone would pick the tag.
+    const { path, repo, m1, f1 } = await forked();
+    sh(path, "checkout", "-q", "-b", "release", "main");
+    const r1 = await commit(path, "r.txt", "release work");
+    // The tag sits on top of `feature one`, so a plan built on it would leave that commit out.
+    sh(path, "checkout", "-q", "-b", "decoy", f1);
+    await commit(path, "evil.txt", "not what you clicked");
+    sh(path, "tag", "release");
+    sh(path, "checkout", "-q", "feature");
+    const featureHead = sh(path, "rev-parse", "HEAD");
+
+    const actions = new RepoActions();
+    await actions.refAction(repo, { op: "merge", ref: "release" }, identity);
+    expect(sh(path, "rev-parse", "HEAD^2")).toBe(r1);
+    expect(sh(path, "log", "-1", "--format=%s")).toBe("Merge branch 'release' into feature");
+    expect(sh(path, "ls-files")).not.toContain("evil.txt");
+    sh(path, "reset", "-q", "--hard", featureHead);
+
+    // A remote-tracking branch keeps git's own wording too.
+    sh(path, "update-ref", "refs/remotes/origin/release", r1);
+    sh(path, "tag", "origin/release", "decoy");
+    await actions.refAction(repo, { op: "merge", ref: "origin/release" }, identity);
+    expect(sh(path, "rev-parse", "HEAD^2")).toBe(r1);
+    expect(sh(path, "log", "-1", "--format=%s")).toBe("Merge remote-tracking branch 'origin/release' into feature");
+    sh(path, "reset", "-q", "--hard", featureHead);
+
+    const plan = await new RepoGit().rebasePlan(repo, "release");
+    expect(plan.commits.map((c) => c.subject)).toEqual(["feature one", "feature two"]);
+    await actions.refAction(repo, { op: "rebase", ref: "release" }, identity);
+    expect(sh(path, "rev-parse", "HEAD~2")).toBe(r1);
+    sh(path, "reset", "-q", "--hard", featureHead);
+
+    await actions.refAction(
+      repo,
+      { op: "interactive-rebase", ref: "release", steps: plan.commits.map((c) => ({ hash: c.hash, action: "pick" as const })) },
+      identity,
+    );
+    expect(sh(path, "rev-parse", "HEAD~2")).toBe(r1);
+    expect(sh(path, "rev-parse", "HEAD~3")).toBe(m1);
+  });
+
   it("interactive rebase refuses steps that don't match the branch", async () => {
     const { path, repo, f1 } = await forked();
     sh(path, "checkout", "-q", "feature");
