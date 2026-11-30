@@ -106,6 +106,27 @@ export interface Visibility {
   accounts: { id: string; provider: ProviderId; host: string | null; hidden: boolean }[];
 }
 
+// ── SSH hosts on this computer (Settings → SSH hosts) ───────────────────────
+/**
+ * GET /api/ssh-hosts → SshHosts · PUT /api/ssh-hosts (body SetSshHostRequest) → SshHosts.
+ * A repo's or subscription's `host` is the ~/.ssh/config alias of the computer that added it; another
+ * computer can know the same server by another name, and maps it here (never synced).
+ */
+export interface SshHosts {
+  hosts: {
+    /** The alias saved on the repos / subscriptions. */
+    host: string;
+    /** What ssh is given on this computer instead, or null for `host` itself. */
+    alias: string | null;
+    /** `host` is a Host entry in this computer's ~/.ssh/config. */
+    inConfig: boolean;
+    /** Names of the (shown) repos and subscriptions that use it. */
+    usedBy: string[];
+  }[];
+  /** This computer's ~/.ssh/config Host entries, with their HostName. */
+  local: { host: string; hostname: string | null }[];
+}
+
 // ── Repos ───────────────────────────────────────────────────────────────────
 /** Whether the repo can be reached right now (checked in the background). */
 export interface RepoAvailability {

@@ -19,6 +19,7 @@ import {
   RepoSlug,
   ReposFile,
   SettingsFile,
+  SshHostsFile,
   UsageLimitsFile,
 } from "@my-ai-slaves/shared";
 import type { z } from "zod";
@@ -48,6 +49,8 @@ export interface DataStores {
   cloud: JsonStore<CloudFile>;
   /** `.data/cloud-session.json`: Firebase's saved login. Never served or logged. */
   cloudSession: JsonStore<CloudSessionFile>;
+  /** `ssh-hosts.json`: this computer's names for the saved SSH hosts. Only written once one is set. */
+  sshHosts: JsonStore<SshHostsFile>;
   /**
    * Called after a file cloud sync covers was saved (settings, accounts, repos, prompts, a repo's
    * prompts). Nothing else is watched, so queue / activity writes cost nothing extra.
@@ -156,6 +159,7 @@ export async function openDataStores(
   // Cloud sync's own files: only written once you use sync, so a data folder that never did stays as it is.
   const cloud = new JsonStore({ file: paths.cloud, schema: CloudFile, optional: true, ...common });
   const cloudSession = new JsonStore({ file: paths.cloudSession, schema: CloudSessionFile, optional: true, ...common });
+  const sshHosts = new JsonStore({ file: paths.sshHosts, schema: SshHostsFile, optional: true, ...common });
 
   const knowledgeStores = new Map<string, JsonStore<KnowledgeFile>>();
   const knowledge = (repoSlug: string) => {
@@ -175,7 +179,7 @@ export async function openDataStores(
   };
 
   const report: Record<string, LoadOutcome> = {};
-  for (const store of [settings, accounts, repos, queue, prompts, githubIssues, usageLimits, cloud, cloudSession]) {
+  for (const store of [settings, accounts, repos, queue, prompts, githubIssues, usageLimits, cloud, cloudSession, sshHosts]) {
     report[store.file] = await store.load();
   }
 
@@ -287,6 +291,7 @@ export async function openDataStores(
       knowledge,
       cloud,
       cloudSession,
+      sshHosts,
       recoveries,
       onSyncedChange: (listener) => void syncListeners.push(listener),
       onQueueChangedElsewhere: (listener) => void queueListeners.push(listener),

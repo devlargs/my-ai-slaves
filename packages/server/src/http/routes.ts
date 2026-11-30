@@ -23,6 +23,7 @@ import {
   SetLabelColorRequest,
   SetRepoPathRequest,
   SettingsFile,
+  SetSshHostRequest,
   SetVisibilityRequest,
   UpdatePromptRequest,
   UpdateRepoPromptRequest,
@@ -46,6 +47,7 @@ import type { RepoGit } from "../services/repo-git";
 import { identityOf } from "../services/queue-service";
 import type { RepoService } from "../services/repo-service";
 import { listRepoSkills } from "../services/repo-skills";
+import { readSshHosts, setSshAlias } from "../services/ssh-hosts";
 import type { ScriptService } from "../services/script-service";
 import { saveSettings } from "../services/settings";
 import { readHidden, readVisibility, shownUsage } from "../services/visibility";
@@ -163,6 +165,20 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     await Promise.all([accounts.publish(), queue.publish()]);
     void queue.tick(); // a repo shown again runs its waiting tasks; a hidden account is skipped from now on
     return readVisibility(stores);
+  });
+
+  // ── SSH hosts on this computer (Settings → SSH hosts) ─────────────────────
+  // A saved host is the alias of the computer that added it; this one can call the server something else.
+  app.get("/api/ssh-hosts", () => readSshHosts(stores));
+  app.put("/api/ssh-hosts", async (req) => {
+    const body = parseBody(SetSshHostRequest, req.body);
+    await setSshAlias(stores, body.host, body.alias);
+    // Look again with the new name: a repo that comes back runs its waiting tasks.
+    for (const r of await repos.list()) if (r.host === body.host) void repos.checkAvailability(r).then(() => queue.publish());
+    for (const a of await accounts.listRaw()) {
+      if (a.host === body.host) void accounts.checkAuth(a.id).then(() => queue.tick(), () => undefined);
+    }
+    return readSshHosts(stores);
   });
 
   // ── accounts ──────────────────────────────────────────────────────────────

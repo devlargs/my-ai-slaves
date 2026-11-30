@@ -49,7 +49,9 @@ import type {
   TaskView,
   UpdateRepoRequest,
   UpdateSettingsRequest,
+  SetSshHostRequest,
   SetVisibilityRequest,
+  SshHosts,
   Visibility,
 } from "@my-ai-slaves/shared";
 import { markUnauthorized } from "./store";
@@ -111,6 +113,8 @@ export const api = {
 
   getVisibility: () => request<Visibility>("GET", "/visibility"),
   setVisibility: (body: SetVisibilityRequest) => request<Visibility>("PUT", "/visibility", body),
+  getSshHosts: () => request<SshHosts>("GET", "/ssh-hosts"),
+  setSshHost: (body: SetSshHostRequest) => request<SshHosts>("PUT", "/ssh-hosts", body),
   getAccounts: () => request<AccountView[]>("GET", "/accounts"),
   createAccount: (body: CreateAccountRequest) => request<AccountView>("POST", "/accounts", body),
   orderAccounts: (ids: string[]) => request<unknown>("PUT", "/accounts/order", { ids }),

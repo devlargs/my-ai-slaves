@@ -31,6 +31,8 @@ export function dataPaths(dataDir: string, ownDir: string | null = null) {
     cloud: join(own, "cloud.json"),
     /** Firebase's saved login (refresh token): never read into logs or responses. */
     cloudSession: join(own, "cloud-session.json"),
+    /** What saved SSH hosts are called in this computer's ~/.ssh/config (never synced). */
+    sshHosts: join(own, "ssh-hosts.json"),
     /** Which platform the folder is (written once a second platform opens it). */
     platforms: join(dataDir, "platforms.json"),
     /** This platform's own part of a shared folder, or null when the folder is this platform's. */

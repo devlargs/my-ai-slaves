@@ -18,6 +18,7 @@ import { RepoService } from "./services/repo-service";
 import { RepoActions } from "./services/repo-actions";
 import { RepoGit } from "./services/repo-git";
 import { ScriptService } from "./services/script-service";
+import { applySshAliases } from "./services/ssh-hosts";
 import { AttachmentStore } from "./storage/attachment-store";
 import { openDataStores } from "./storage/data-stores";
 import { NewerDataFileError } from "./storage/json-store";
@@ -50,6 +51,8 @@ const stores = await openDataStores({ dataDir: resolveDataDir(), activityFlushDe
     return new Promise<never>(() => {});
   },
 );
+// This computer's names for saved SSH hosts, before anything runs ssh.
+await applySshAliases(stores);
 const adapters = createAdapters();
 const hub = new WsHub();
 const accounts = new AccountService(stores, adapters, hub);

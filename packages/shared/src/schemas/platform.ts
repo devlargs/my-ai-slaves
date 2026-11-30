@@ -61,3 +61,14 @@ export const PlatformSettingsFile = z.object({
     .default({ "claude-code": null, "cursor-agent": null }),
 });
 export type PlatformSettingsFile = z.infer<typeof PlatformSettingsFile>;
+
+/**
+ * `ssh-hosts.json` (next to this computer's cloud.json: `.data/` or `.data/<platform>/`): what a repo's or
+ * subscription's SSH host is called in this computer's ~/.ssh/config, when it differs. The host saved on
+ * a repo is the alias of the computer that added it (`dev` on the Mac); the PC may know the same server
+ * as `tinsel.dev`. Shared alias → this computer's alias. Never synced; only written once you set one.
+ */
+export const SshHostsFile = z.object({
+  aliases: z.record(z.string(), z.string().min(1)).default({}),
+});
+export type SshHostsFile = z.infer<typeof SshHostsFile>;

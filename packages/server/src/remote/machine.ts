@@ -73,6 +73,21 @@ export const REMOTE_PID_MARKER = "__SLAVES_PID__";
 
 const HOST_RE = /^[A-Za-z0-9_][A-Za-z0-9._@:-]*$/;
 
+/**
+ * This computer's names for saved SSH hosts (`.data/ssh-hosts.json`): a repo added on the Mac keeps
+ * the Mac's alias (`dev`); the PC may call the same server something else in its ~/.ssh/config.
+ */
+let hostAliases: ReadonlyMap<string, string> = new Map();
+
+export function setSshAliases(aliases: Record<string, string>): void {
+  hostAliases = new Map(Object.entries(aliases));
+}
+
+/** The name ssh is given on this computer for a saved host. */
+export function sshHostFor(host: string): string {
+  return hostAliases.get(host) ?? host;
+}
+
 /** A host alias must never look like an ssh option or contain shell syntax. */
 export function assertHost(host: string): string {
   if (!HOST_RE.test(host)) throw new Error(`"${host}" isn't a valid SSH host name.`);
@@ -123,7 +138,7 @@ export function localInvocation(
   if (!host) return { command: cmd.command, args: cmd.args };
   return {
     command: sshBin(),
-    args: [...sshOptions(), opts.tty ? "-tt" : "-T", assertHost(host), remoteCommand(cmd)],
+    args: [...sshOptions(), opts.tty ? "-tt" : "-T", assertHost(sshHostFor(host)), remoteCommand(cmd)],
   };
 }
 

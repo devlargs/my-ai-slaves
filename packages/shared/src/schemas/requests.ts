@@ -33,6 +33,13 @@ export const SetVisibilityRequest = z.object({
 });
 export type SetVisibilityRequest = z.infer<typeof SetVisibilityRequest>;
 
+/** PUT /api/ssh-hosts: what a saved SSH host is called on this computer (null = the same name). */
+export const SetSshHostRequest = z.object({
+  host: z.string().min(1),
+  alias: z.string().min(1).nullable(),
+});
+export type SetSshHostRequest = z.infer<typeof SetSshHostRequest>;
+
 /** POST /api/logins/:loginId/code */
 export const LoginCodeRequest = z.object({ code: z.string() });
 export type LoginCodeRequest = z.infer<typeof LoginCodeRequest>;

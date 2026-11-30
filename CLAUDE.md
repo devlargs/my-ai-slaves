@@ -289,6 +289,10 @@ desktop app also uses 3005 and refuses to start if it's taken).
   deleting one never logs the server out) and only serve repos on the same host. Never run
   `cursor-agent status` on a server: old versions start a login instead. Repos are checked for
   reachability every minute; unreachable ones show disabled with an alert, and their tasks wait.
+  A saved `host` is the alias of the computer that added it; another computer that knows the same server
+  by another name maps it on Settings → SSH hosts (`services/ssh-hosts.ts`, `ssh-hosts.json` next to this
+  computer's `cloud.json`, never synced; `machine.ts` `sshHostFor` swaps it in for every ssh command), so
+  the repo and its account stay one entry on both computers.
   Tests use `test/fixtures/fake-ssh.mjs` (`SLAVES_SSH_BIN`), which runs the remote command locally.
 - **macOS and Windows:** everything must work on both. Use `node:path` (`join`, `delimiter`), not
   hard-coded `/` or `:`; no POSIX-only shell tricks in npm scripts or spawns (use Node, as
