@@ -301,6 +301,29 @@ describe("RepoActions.refAction (the graph's right-click menu)", () => {
     expect(sh(remote, "branch", "--list", "only-remote")).toBe("");
   });
 
+  it("checking out a remote branch its local branch is behind brings the local one up to it", async () => {
+    const { path, repo, m1 } = await forked();
+    // origin/main is one commit ahead of main; feature is checked out.
+    sh(path, "remote", "add", "origin", path);
+    const ahead = sh(path, "commit-tree", "-p", m1, "-m", "upstream work", `${m1}^{tree}`);
+    sh(path, "update-ref", "refs/remotes/origin/main", ahead);
+    sh(path, "checkout", "-q", "feature");
+    const actions = new RepoActions();
+    await actions.refAction(repo, { op: "checkout", ref: "origin/main" }, identity);
+    expect(sh(path, "branch", "--show-current")).toBe("main");
+    expect(sh(path, "rev-parse", "main")).toBe(ahead);
+
+    // Already on it and up to date: nothing moves. Diverged (local has its own commit): only checked out.
+    await actions.refAction(repo, { op: "checkout", ref: "origin/main" }, identity);
+    expect(sh(path, "rev-parse", "main")).toBe(ahead);
+    const own = await commit(path, "own.txt", "local only");
+    sh(path, "update-ref", "refs/remotes/origin/main", m1);
+    sh(path, "checkout", "-q", "feature");
+    await actions.refAction(repo, { op: "checkout", ref: "origin/main" }, identity);
+    expect(sh(path, "branch", "--show-current")).toBe("main");
+    expect(sh(path, "rev-parse", "main")).toBe(own);
+  });
+
   it("compares a commit with the working directory", async () => {
     const { path, repo, m1 } = await forked();
     await writeFile(join(path, "a.txt"), "changed\n");

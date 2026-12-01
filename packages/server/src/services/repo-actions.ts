@@ -164,6 +164,14 @@ export class RepoActions {
     return branch || this.head(repo);
   }
 
+  /** True when `ref` is strictly behind `target`: an ancestor of it, at another commit (a fast-forward away). */
+  private async isBehind(repo: Repo, ref: string, target: string): Promise<boolean> {
+    const [a, b] = await Promise.all([ref, target].map(async (r) => (await this.git(repo, ["rev-parse", "--verify", `${r}^{commit}`])).trim()));
+    if (a === b) return false;
+    // Exit 0 = an ancestor; 1 (not one) throws.
+    return this.git(repo, ["merge-base", "--is-ancestor", a!, b!]).then(() => true, () => false);
+  }
+
   private async exists(repo: Repo, ref: string): Promise<boolean> {
     return (await this.git(repo, ["rev-parse", "-q", "--verify", ref], { ok: [1] })).trim() !== "";
   }
@@ -567,16 +575,20 @@ export class RepoActions {
           return this.moved(repo, h, before, action.op === "rebase" ? `rebase onto ${action.ref}` : `interactive rebase onto ${action.ref}`);
         }
         case "checkout": {
-          const { kind } = await this.checkRef(repo, action.ref);
+          const { kind, full } = await this.checkRef(repo, action.ref);
           await this.notMidOperation(repo);
           try {
             if (kind === "local") {
               await this.git(repo, ["checkout", action.ref, "--"]);
             } else {
-              // A remote branch: check out its local branch, or make one that tracks it.
+              // A remote branch: check out its local branch, or make one that tracks it. A local branch that is
+              // behind it (the remote one is ahead, nothing to merge) is brought up to it, like a pull.
               const { name } = await this.splitRemoteRef(repo, action.ref);
-              if (await this.exists(repo, `refs/heads/${name}`)) await this.git(repo, ["checkout", name, "--"]);
-              else await this.git(repo, ["checkout", "-b", await this.newBranchName(repo, name), "--track", action.ref, "--"]);
+              if (await this.exists(repo, `refs/heads/${name}`)) {
+                const behind = await this.isBehind(repo, `refs/heads/${name}`, full);
+                await this.git(repo, ["checkout", name, "--"]);
+                if (behind) await this.git(repo, ["merge", "--ff-only", full], { env, ...slow });
+              } else await this.git(repo, ["checkout", "-b", await this.newBranchName(repo, name), "--track", action.ref, "--"]);
             }
           } catch (error) {
             throw checkoutBlocked(error, action.ref) ?? error;
@@ -743,7 +755,7 @@ export function fromReflog(entry: ReflogEntry, before: string): Action | null {
  */
 export function checkoutBlocked(error: unknown, ref: string): Error | null {
   const text = error instanceof CommandError ? error.stderr : error instanceof Error ? error.message : "";
-  const blocks = [...text.matchAll(/error: [^\n]*would be (?:overwritten|removed) by checkout[^\n]*\n((?:[ \t]+[^\n]*\n?)+)/g)];
+  const blocks = [...text.matchAll(/error: [^\n]*would be (?:overwritten|removed) by (?:checkout|merge)[^\n]*\n((?:[ \t]+[^\n]*\n?)+)/g)];
   if (blocks.length === 0) {
     return /resolve your current index first/.test(text) ? conflict(`Can't check out ${ref}: there are unresolved conflicts. Resolve or abort them first.`) : null;
   }
