@@ -12,11 +12,12 @@ import {
   XIcon,
 } from "lucide-react";
 import { PREVIEWABLE_IMAGE_TYPES } from "@my-ai-slaves/shared";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { AttachmentList } from "@/components/attachments";
 import { Markdown } from "@/components/markdown";
 import { SkillMark } from "@/components/skill-picker";
 import { Switch } from "@/components/ui/switch";
+import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/store";
 import { cn, storageGet, storageSet } from "@/lib/utils";
 
@@ -60,8 +61,8 @@ export function LiveOutput({
   const items = useStoreTransition((s) => s.live[taskId]?.items ?? NO_ITEMS, [taskId]);
   const streaming = useStoreTransition((s) => s.live[taskId]?.streaming ?? "", [taskId]);
   const rawLines = useStoreTransition((s) => (raw ? (s.live[taskId]?.raw ?? NO_RAW) : NO_RAW), [taskId, raw]);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  // Follows the output as it streams, unless you scroll up; scrolling back down follows again.
+  const { ref: scrollRef, pin, release } = useStickToBottom<HTMLDivElement>(taskId);
 
   const itemCount = items.length;
   const rawCount = rawLines.length;
@@ -72,17 +73,14 @@ export function LiveOutput({
   const shownRaw = hiddenRaw > 0 ? rawLines.slice(hiddenRaw) : rawLines;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when content grows
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [itemCount, rawCount, streamingLength, raw, full]);
+  useEffect(() => pin(), [itemCount, rawCount, streamingLength, raw, full]);
 
   const showEarlier = (hidden: number, step: number, more: (step: number) => void) =>
     hidden > 0 && (
       <button
         type="button"
         onClick={() => {
-          stick.current = false;
+          release();
           more(step);
         }}
         className="mb-1 cursor-pointer self-start text-[11px] text-muted-foreground underline-offset-2 hover:text-ink hover:underline"
@@ -110,10 +108,6 @@ export function LiveOutput({
       </div>
       <div
         ref={scrollRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
         className="scroll-quiet min-h-0 flex-1 overflow-auto rounded-lg border border-rule bg-surface"
       >
         {raw && rawLines.length === 0 ? (

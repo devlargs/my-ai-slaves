@@ -1,11 +1,12 @@
 import type { RepoScripts, ScriptRun, ScriptRunInfo, ServerMessage } from "@my-ai-slaves/shared";
 import { ChevronRightIcon, Loader2Icon, PlayIcon, SquareIcon, TerminalIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { ws } from "@/lib/store";
+import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { cn } from "@/lib/utils";
 import { isWindowActive } from "@/lib/window-active";
 
@@ -172,21 +173,13 @@ function RunBadge({ run }: { run: ScriptRunInfo }) {
 
 /** The run's output; stays scrolled to the bottom unless you scroll up. */
 export function ScriptOutput({ output }: { output: string }) {
-  const ref = useRef<HTMLPreElement>(null);
-  const pinned = useRef(true);
+  const { ref, pin } = useStickToBottom<HTMLPreElement>();
   const text = clean(output);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the output grows
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
+  useLayoutEffect(() => pin(), [text]);
   return (
     <pre
       ref={ref}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
       className="max-h-72 min-h-16 overflow-auto border-t border-rule bg-paper-2/60 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-2"
     >
       {text || (
