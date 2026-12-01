@@ -1,9 +1,10 @@
-import { memo } from "react";
+import { CheckIcon, CopyIcon } from "lucide-react";
+import { type ComponentProps, memo, useEffect, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { tooComplexForMarkdown } from "@/lib/markdown-limits";
-import { cn } from "@/lib/utils";
+import { cn, copyToClipboard } from "@/lib/utils";
 
 /*
  * The agent's replies are markdown (headings, tables, lists, code). Rendered here with the app's
@@ -41,12 +42,7 @@ const components: Components = {
       {...p}
     />
   ),
-  pre: ({ node: _, ...p }) => (
-    <pre
-      className="scroll-quiet my-2 overflow-x-auto rounded-md border border-rule bg-paper-2 px-3 py-2.5 font-mono text-[11.5px] leading-relaxed"
-      {...p}
-    />
-  ),
+  pre: ({ node: _, ...p }) => <CodeBlock {...p} />,
   table: ({ node: _, ...p }) => (
     <div className="scroll-quiet my-2 overflow-x-auto rounded-md border border-rule">
       <table className="w-full border-collapse text-left text-[12.5px]" {...p} />
@@ -76,4 +72,36 @@ export const Markdown = memo(function Markdown({ children, className }: { childr
 
 function PlainText({ text }: { text: string }) {
   return <pre className="font-sans whitespace-pre-wrap wrap-break-word">{text}</pre>;
+}
+
+/** A fenced code block with a copy button in its top-right corner (copies the block's text as shown). */
+function CodeBlock(props: ComponentProps<"pre">) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <div className="group/code relative my-2">
+      <pre
+        ref={ref}
+        className="scroll-quiet overflow-x-auto rounded-md border border-rule bg-paper-2 py-2.5 pr-10 pl-3 font-mono text-[11.5px] leading-relaxed"
+        {...props}
+      />
+      <button
+        type="button"
+        title={copied ? "Copied" : "Copy"}
+        aria-label={copied ? "Copied" : "Copy code"}
+        className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded border border-rule bg-surface text-muted-foreground opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-ink focus-visible:opacity-100 max-lg:opacity-100"
+        onClick={() => {
+          const text = (ref.current?.textContent ?? "").replace(/\n$/, "");
+          void copyToClipboard(text).then((ok) => ok && setCopied(true));
+        }}
+      >
+        {copied ? <CheckIcon className="size-3.5 text-success-ink" /> : <CopyIcon className="size-3.5" />}
+      </button>
+    </div>
+  );
 }
