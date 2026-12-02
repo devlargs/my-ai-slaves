@@ -14,8 +14,11 @@ on:
   # Ship a release for an ignored-path commit (or re-run a failed one) on demand.
   workflow_dispatch:
 
+# Read-only by default: only the release job (which runs no npm install scripts)
+# gets contents: write. The build jobs run every dependency's install script, so
+# they must never hold a token that can publish a release the updater would trust.
 permissions:
-  contents: write
+  contents: read
 
 # One release at a time, and a run that has started is never cancelled:
 # stopping one between the version-bump push and publishing its release would
@@ -41,6 +44,8 @@ jobs:
   # commit), the run stops here and no version is minted.
   version:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.version.outputs.sha }}
@@ -51,6 +56,8 @@ jobs:
           ref: ${{ github.ref }}
           # Full history and tags, to find the last release and what came after it.
           fetch-depth: 0
+          # Nothing here pushes: leave no token in .git/config.
+          persist-credentials: false
 
       - name: Compute next patch version
         id: version
@@ -114,11 +121,16 @@ jobs:
             files: |
               packages/desktop/release/My-AI-Slaves-Setup.exe
     runs-on: ${{ matrix.os }}
+    # npm ci and electron-builder run third-party install scripts here: read-only
+    # token, and none left on disk for them to find.
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
