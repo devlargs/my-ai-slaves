@@ -148,8 +148,8 @@ export function Composer({
     ...(model !== DEFAULT_PICK && !CLAUDE_MODEL_ALIASES.some((m) => m === model) ? [{ value: model, label: model }] : []),
   ];
   const chainEmpty = currentRepo && currentRepo.accountChain.length === 0 && account === CHAIN;
-  // A pasted image (or any attached file) on its own is a valid task.
-  const hasContent = hasText || files.files.length > 0;
+  // A pasted image (or any attached file), or a bound saved prompt, on its own is a valid task.
+  const hasContent = hasText || files.files.length > 0 || bound.ids.length > 0;
   // A task with no repository has no account chain: its subscription must be picked.
   const needsAccount = bare && account === CHAIN;
   const canSend = Boolean(repo && hasContent) && !needsAccount && !busy && !files.uploading && !files.failed;
@@ -192,7 +192,7 @@ export function Composer({
 
   const submit = async (asDraft = false) => {
     const message = readMessage(input, COMPOSER_DRAFT);
-    if (!repo || !canSend || (!message.trim() && files.ids.length === 0)) return;
+    if (!repo || !canSend || (!message.trim() && files.ids.length === 0 && bound.ids.length === 0)) return;
     const reason = unsendableReason(input, COMPOSER_DRAFT);
     setBlocked(reason);
     if (reason) return;

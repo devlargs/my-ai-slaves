@@ -313,6 +313,17 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     ]);
   });
 
+  it("queues a task with no message when a saved prompt is bound: titled after the prompt, which is sent alone", async () => {
+    const { queue, repo, prompts, received } = await setup();
+    const review = await prompts.create("Review the branch", "REVIEW STEPS");
+    await expect(queue.create({ repo: repo.id, message: "  " })).rejects.toThrow("The task message is empty");
+    const created = await queue.create({ repo: repo.id, message: "", promptIds: [review.id] });
+    expect(created.title).toBe("Review the branch");
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    const [call] = await received();
+    expect(call?.prompt).toBe("GLOBAL RULES\n\nREPO RULES\n\nREVIEW STEPS");
+  });
+
   it("uses a bound prompt's latest text at run time, and skips (with a warning) one deleted before it ran", async () => {
     const { queue, repo, prompts, received, stores } = await setup();
     const a = await prompts.create("Style", "OLD STYLE");

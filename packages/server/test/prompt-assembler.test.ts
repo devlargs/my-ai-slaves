@@ -62,6 +62,13 @@ describe("assemblePrompt", () => {
 
   it("refuses an empty message", () => {
     expect(() => assemblePrompt({ globalBase: "G", repoPrompts: ["R"], message: "   " })).toThrow(EmptyMessageError);
+    expect(() => assemblePrompt({ globalBase: "G", boundPrompts: [" "], message: "" })).toThrow(EmptyMessageError);
+  });
+
+  it("a bound saved prompt on its own is a valid task", () => {
+    const { prompt, layers } = assemblePrompt({ globalBase: "G", repoPrompts: ["R"], boundPrompts: ["B"], message: "" });
+    expect(prompt).toBe("G\n\nR\n\nB");
+    expect(layers.find((l) => l.name === "message")).toEqual({ name: "message", included: false });
   });
 });
 

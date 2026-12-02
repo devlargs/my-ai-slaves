@@ -549,7 +549,9 @@ export class QueueService {
   /** `internal` is set by the app itself (never from a request body): where the task came from. */
   async create(req: CreateTaskRequest, internal: { source?: TaskSource } = {}): Promise<TaskView> {
     const message = req.message ?? "";
-    if (!message.trim() && !req.attachmentIds?.length) throw badRequest("The task message is empty. Type a message or attach a file.");
+    if (!message.trim() && !req.attachmentIds?.length && !req.promptIds?.length) {
+      throw badRequest("The task message is empty. Type a message, attach a file or bind a saved prompt.");
+    }
     const bare = req.repo === NO_REPO;
     const repo = bare ? noRepo() : await this.deps.repos.get(req.repo);
     const override = req.accountOverride || null;
@@ -566,6 +568,9 @@ export class QueueService {
     }
     const attachments = await this.deps.attachments.resolve(req.attachmentIds);
     const promptIds = await this.deps.prompts.validate(req.promptIds);
+    if (!message.trim() && attachments.length === 0 && promptIds.length === 0) {
+      throw badRequest("The task message is empty. Type a message, attach a file or bind a saved prompt.");
+    }
     // Not given (API, scripts) = the repo's default prompts, as the composer pre-ticks them.
     const repoPrompts = bare ? null : await this.deps.repos.prompts(repo.id);
     const repoPromptIds = !repoPrompts ? [] : req.repoPromptIds === undefined ? await repoPrompts.defaultIds() : await repoPrompts.validate(req.repoPromptIds);
@@ -579,8 +584,11 @@ export class QueueService {
     // Only the skills the message really invokes (`/<name>` in it) are kept: the text is what the CLI expands.
     const skills = skillRefs(message, req.skills ?? []);
 
-    // An attachments-only task is titled after its files.
-    const firstLine = message.trim().split("\n")[0] || attachments.map((a) => a.name).join(", ");
+    // An attachments-only task is titled after its files; a prompts-only one after its bound prompts.
+    const firstLine =
+      message.trim().split("\n")[0] ||
+      attachments.map((a) => a.name).join(", ") ||
+      (await this.deps.prompts.resolve(promptIds)).prompts.map((p) => p.name).join(", ");
     const title = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
     const slug = slugify(firstLine.split(/\s+/).slice(0, 6).join(" ")) || "task";
 

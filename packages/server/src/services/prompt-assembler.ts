@@ -57,7 +57,7 @@ const isBlank = (text: string) => text.trim() === "";
 
 export class EmptyMessageError extends Error {
   constructor() {
-    super("The task message is empty. Type a message or attach a file.");
+    super("The task message is empty. Type a message, attach a file or bind a saved prompt.");
   }
 }
 
@@ -72,8 +72,8 @@ export function assemblePrompt({
   otherRepos = [],
   attachmentPaths = [],
 }: PromptLayers): AssembledPrompt {
-  // A pasted screenshot on its own is a valid task: the attachments list is then the message.
-  if (isBlank(message) && attachmentPaths.length === 0) throw new EmptyMessageError();
+  // A pasted screenshot, or a bound saved prompt, on its own is a valid task: it is then the message.
+  if (isBlank(message) && attachmentPaths.length === 0 && isBlank(joinBound(boundPrompts))) throw new EmptyMessageError();
   const ordered: [PromptLayerName, string][] = [
     ["global", globalBase],
     ["repo", joinBound(repoPrompts)],
@@ -96,8 +96,8 @@ export function assemblePrompt({
  * so only the reply itself is sent.
  */
 export function assembleReply(message: string, attachmentPaths: string[] = [], boundPrompts: string[] = []): AssembledPrompt {
-  if (isBlank(message) && attachmentPaths.length === 0) throw new EmptyMessageError();
   const bound = joinBound(boundPrompts);
+  if (isBlank(message) && attachmentPaths.length === 0 && bound === "") throw new EmptyMessageError();
   const files = attachmentsLayer(attachmentPaths);
   return {
     prompt: [bound, message, files].filter((t) => !isBlank(t)).join(LAYER_SEPARATOR),

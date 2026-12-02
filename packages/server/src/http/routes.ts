@@ -397,7 +397,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   // ── prompt preview ────────────────────────────────────────────────────────
   app.post("/api/prompt/preview", async (req) => {
     const body = parseBody(PromptPreviewRequest, req.body);
-    if (!body.message.trim() && !body.attachmentIds?.length) return { prompt: "", layers: [] };
+    if (!body.message.trim() && !body.attachmentIds?.length && !body.promptIds?.length) return { prompt: "", layers: [] };
     // No repository: the global base prompt, the bound prompts and the message, nothing else.
     const bare = body.repo === NO_REPO;
     const extras = bare ? [] : await repos.extras(await repos.getShown(body.repo), body.extraRepos);
