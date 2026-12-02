@@ -224,8 +224,9 @@ desktop app also uses 3005 and refuses to start if it's taken).
   Content-Security-Policy (`src/security/csp.ts`: everything `'self'`, no inline scripts, so keep
   index.html's early theme code in `public/theme-init.js`). The browser never contacts a third party:
   commit-graph avatars are off by default (Settings → General) and, when on, fetched by the server
-  (`/api/avatars/:hash`, `services/avatar-proxy.ts`: GitHub noreply → Gravatar → the author's GitHub picture via
-  `gh api search/commits` by email → Gravatar identicon). The commit panel lists `Co-authored-by:` trailers as Co-authors.
+  (`/api/avatars/:hash`, `services/avatar-proxy.ts`: the author's GitHub profile picture (straight from a noreply address,
+  else via `gh api search/commits` by email) → Gravatar → none; with no picture, or avatars off, the graph shows
+  the author's initials: first name + surname letter, `git-graph/initials.ts`). The commit panel lists `Co-authored-by:` trailers as Co-authors.
 - **Hidden repos and subscriptions (Settings → Security, a collapsed accordion below Desktop app):** `hidden` on a
   repo (`repos.json`) or account (`accounts.json`). The server leaves hidden ones out of every response
   (`services/visibility.ts`: repo and account lists, chains, tasks, history, usage, notifications); only

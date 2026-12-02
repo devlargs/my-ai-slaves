@@ -5,9 +5,9 @@ import { runOn } from "../remote/machine";
  * Commit-graph avatars, fetched by the server (only when Settings → "Show author avatars" is on), so the
  * browser never contacts a third party and the page's CSP can keep `img-src 'self'`.
  *
- * Like GitKraken, an author's picture is looked up in this order: their GitHub picture when the email is a
- * GitHub noreply address, their Gravatar, their GitHub account's picture (found through the `gh` CLI's own
- * login by searching commits for the email), and Gravatar's generated identicon when none of those has one.
+ * An author's picture is looked up in this order: their GitHub profile picture (straight from a GitHub
+ * noreply address, else the account found through the `gh` CLI's own login by searching commits for the
+ * email), then their Gravatar; with neither, the graph shows their initials (first name + surname).
  * Kept in memory: a day for a picture, a few minutes after a failure, at most MAX_ENTRIES.
  */
 export interface Avatar {
@@ -137,26 +137,28 @@ export class AvatarProxy {
     return entry.avatar;
   }
 
-  /** `temporary`: a fallback served because a lookup failed for now; tried again after MISS_MS. */
+  /**
+   * GitHub first (the noreply address's account, else the account `gh` finds for the email), then Gravatar,
+   * then nothing (the graph shows the author's initials). `temporary`: the GitHub lookup failed for now, so
+   * whatever was served is tried again after MISS_MS.
+   */
   private async download(hash: string, size: number): Promise<{ avatar: Avatar | null; temporary: boolean }> {
     const email = emails.get(hash);
-    const noreply = email ? noreplyAvatarUrl(email, size) : null;
-    if (noreply) {
-      const avatar = await this.image(noreply);
-      if (avatar) return { avatar, temporary: false };
-    }
-    const gravatar = await this.image(`https://gravatar.com/avatar/${hash}?s=${size}&d=404`);
-    if (gravatar) return { avatar: gravatar, temporary: false };
     let temporary = false;
-    if (email && !noreply) {
-      const url = await this.githubUrl(hash, email).catch(() => {
-        temporary = true;
-        return null;
-      });
-      const avatar = url ? await this.image(sized(url, size)) : null;
+    if (email) {
+      const noreply = noreplyAvatarUrl(email, size);
+      const url =
+        noreply ??
+        (await this.githubUrl(hash, email)
+          .then((found) => (found ? sized(found, size) : null))
+          .catch(() => {
+            temporary = true;
+            return null;
+          }));
+      const avatar = url ? await this.image(url) : null;
       if (avatar) return { avatar, temporary: false };
     }
-    return { avatar: await this.image(`https://gravatar.com/avatar/${hash}?s=${size}&d=identicon`), temporary };
+    return { avatar: await this.image(`https://gravatar.com/avatar/${hash}?s=${size}&d=404`), temporary };
   }
 
   private githubUrl(hash: string, email: string): Promise<string | null> {

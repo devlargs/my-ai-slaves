@@ -75,7 +75,7 @@ export interface RouteDeps {
   issues: GithubIssueWatcher;
   /** Settings sync through Firebase (all Firebase traffic is the server's). */
   cloud: CloudSync;
-  /** Commit-graph avatars; defaults to one that fetches from Gravatar. */
+  /** Commit-graph avatars; defaults to one that asks GitHub, then Gravatar. */
   avatars?: AvatarProxy;
 }
 
@@ -525,7 +525,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
 
   // Commit-graph avatars: only when Settings → "Show author avatars" is on, fetched by the server so the
-  // browser never talks to Gravatar. Off (the default) = 404 and the graph shows initials.
+  // browser never talks to GitHub or Gravatar. Off (the default) = 404 and the graph shows initials.
   app.get("/api/avatars/:hash", async (req, reply) => {
     const hash = (req.params as { hash: string }).hash;
     const size = Number((req.query as { s?: string }).s ?? 48);

@@ -42,8 +42,9 @@ export const SettingsFile = z.object({
   /** Used by repos that don't pick one. null = your git config. */
   defaultCommitterId: z.string().min(1).nullable().default(null),
   /**
-   * Show commit authors' Gravatar pictures in the commit graph. Off by default: when on, the server asks
-   * gravatar.com for each author's email hash, then GitHub through the gh CLI's login (the browser never does); when off, nothing leaves the machine.
+   * Show commit authors' pictures in the commit graph. Off by default: when on, the server asks GitHub (through
+   * the gh CLI's login) for each author's profile picture, then gravatar.com (the browser never does); with
+   * neither, or when off, the graph shows the author's initials and nothing leaves the machine.
    */
   commitAvatars: z.boolean().default(false),
   /**

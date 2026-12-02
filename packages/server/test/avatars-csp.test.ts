@@ -41,21 +41,21 @@ describe("AvatarProxy", () => {
     let calls = 0;
     const proxy = new AvatarProxy(async () => {
       calls++;
-      if (calls <= 2) return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
-      if (calls <= 4) throw new Error("offline");
+      if (calls <= 1) return new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } });
+      if (calls <= 2) throw new Error("offline");
       return png();
     }, () => now, noGithub);
     expect(await proxy.get(HASH, 48)).toBeNull();
     expect(await proxy.get(HASH, 48)).toBeNull(); // cached miss
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
     now += 6 * 60 * 1000;
     expect(await proxy.get(HASH, 48)).toBeNull(); // offline
     now += 6 * 60 * 1000;
     expect((await proxy.get(HASH, 48))?.type).toBe("image/png");
-    expect(calls).toBe(5);
+    expect(calls).toBe(3);
   });
 
-  it("uses the author's GitHub picture when Gravatar has none, looking each email up once", async () => {
+  it("uses the author's GitHub picture first, looking each email up once", async () => {
     const email = "Someone@Example.com";
     const id = avatarId(email);
     const urls: string[] = [];
@@ -63,7 +63,7 @@ describe("AvatarProxy", () => {
     const proxy = new AvatarProxy(
       async (url) => {
         urls.push(url);
-        return url.includes("gravatar.com") ? notFound() : png();
+        return png();
       },
       Date.now,
       async (e) => {
@@ -74,27 +74,48 @@ describe("AvatarProxy", () => {
     expect((await proxy.get(id, 48))?.type).toBe("image/png");
     expect((await proxy.get(id, 64))?.type).toBe("image/png");
     expect(lookups).toEqual(["someone@example.com"]);
-    expect(urls).toEqual([
-      `https://gravatar.com/avatar/${id}?s=48&d=404`,
-      "https://avatars.githubusercontent.com/u/42?v=4&s=48",
-      `https://gravatar.com/avatar/${id}?s=64&d=404`,
-      "https://avatars.githubusercontent.com/u/42?v=4&s=64",
-    ]);
+    expect(urls).toEqual(["https://avatars.githubusercontent.com/u/42?v=4&s=48", "https://avatars.githubusercontent.com/u/42?v=4&s=64"]);
   });
 
-  it("asks GitHub directly for a noreply address, and falls back to the identicon", async () => {
+  it("falls back to Gravatar when GitHub has no picture, and to none (initials) after that", async () => {
     const urls: string[] = [];
     const proxy = new AvatarProxy(async (url) => {
       urls.push(url);
-      return url.includes("d=identicon") ? png() : notFound();
+      return url.includes("gravatar.com") ? png() : notFound();
     }, Date.now, noGithub);
+    const id = avatarId("nobody@example.com");
+    expect((await proxy.get(id, 48))?.type).toBe("image/png");
+    expect(urls).toEqual([`https://gravatar.com/avatar/${id}?s=48&d=404`]);
+
+    const none = new AvatarProxy(async (url) => {
+      urls.push(url);
+      return notFound();
+    }, Date.now, async () => "https://avatars.githubusercontent.com/u/5?v=4");
+    const other = avatarId("ghost@example.com");
+    urls.length = 0;
+    expect(await none.get(other, 48)).toBeNull();
+    expect(urls).toEqual(["https://avatars.githubusercontent.com/u/5?v=4&s=48", `https://gravatar.com/avatar/${other}?s=48&d=404`]);
+    expect(urls.some((u) => u.includes("identicon"))).toBe(false);
+  });
+
+  it("asks GitHub directly for a noreply address, without a gh lookup", async () => {
+    const urls: string[] = [];
+    let lookups = 0;
+    const proxy = new AvatarProxy(
+      async (url) => {
+        urls.push(url);
+        return url.includes("githubusercontent") ? png() : notFound();
+      },
+      Date.now,
+      async () => {
+        lookups++;
+        return null;
+      },
+    );
     const id = avatarId("7+octo@users.noreply.github.com");
     expect((await proxy.get(id, 48))?.type).toBe("image/png");
-    expect(urls).toEqual([
-      "https://avatars.githubusercontent.com/u/7?s=48&v=4",
-      `https://gravatar.com/avatar/${id}?s=48&d=404`,
-      `https://gravatar.com/avatar/${id}?s=48&d=identicon`,
-    ]);
+    expect(urls).toEqual(["https://avatars.githubusercontent.com/u/7?s=48&v=4"]);
+    expect(lookups).toBe(0);
     expect(noreplyAvatarUrl("octo@users.noreply.github.com", 32)).toBe("https://github.com/octo.png?size=32");
     expect(noreplyAvatarUrl("me@example.com", 32)).toBeNull();
   });
@@ -104,7 +125,7 @@ describe("AvatarProxy", () => {
     let lookups = 0;
     const id = avatarId("flaky@example.com");
     const proxy = new AvatarProxy(
-      async (url) => (url.includes("gravatar.com/avatar") && url.includes("d=404") ? notFound() : png()),
+      async () => png(),
       () => now,
       async () => {
         lookups++;
@@ -112,7 +133,7 @@ describe("AvatarProxy", () => {
         return "https://avatars.githubusercontent.com/u/9?v=4";
       },
     );
-    expect(await proxy.get(id, 48)).not.toBeNull(); // the identicon for now
+    expect(await proxy.get(id, 48)).not.toBeNull(); // Gravatar for now
     expect(await proxy.get(id, 48)).not.toBeNull();
     expect(lookups).toBe(1);
     now += 6 * 60 * 1000;

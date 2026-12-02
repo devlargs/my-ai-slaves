@@ -7,15 +7,17 @@ import { cn } from "@/lib/utils";
 import { ROW, DOT } from "./layout";
 import type { RefGroup } from "./view-state";
 
-export const initial = (name: string) => name.trim().charAt(0).toUpperCase() || "?";
+import { initial } from "./initials";
+
+export { initial };
 /**
- * The author's Gravatar (by SHA-256 email hash), fetched through this app's server so the browser never
- * contacts gravatar.com. Only used when Settings → "Show author avatars" is on.
+ * The author's GitHub picture, else Gravatar (by SHA-256 email hash), fetched through this app's server so
+ * the browser never contacts a third party. Only used when Settings → "Show author avatars" is on.
  */
 export const avatarUrl = (hash: string, size: number) => `/api/avatars/${hash}?s=${size}`;
 
 /**
- * The commit's mark on its lane: the author's initial in a ring of the lane's colour, with their Gravatar
+ * The commit's mark on its lane: the author's initials in a ring of the lane's colour, with their picture
  * over it when avatars are on (the initial shows while it loads or when there is none). Merges get a dashed ring.
  */
 export function CommitAvatar({
@@ -48,7 +50,7 @@ export function CommitAvatar({
         y={cy}
         dy="0.35em"
         textAnchor="middle"
-        fontSize={11}
+        fontSize={initial(commit.author).length > 1 ? 9 : 11}
         fontWeight={600}
         fill={color}
         style={{ userSelect: "none" }}
