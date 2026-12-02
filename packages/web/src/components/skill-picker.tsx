@@ -110,7 +110,12 @@ export function SkillMenu({
 }) {
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+    // Scroll only the list (scrollIntoView could scroll the page under it too).
+    const box = list.current;
+    const row = box?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    if (!box || !row) return;
+    if (row.offsetTop < box.scrollTop) box.scrollTop = row.offsetTop - 4;
+    else if (row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight + 4;
   }, [active]);
   const below = window.innerHeight - anchor.bottom;
   const above = anchor.top > below;
@@ -123,6 +128,7 @@ export function SkillMenu({
   };
   return createPortal(
     <div
+      data-skill-menu
       className="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-rule bg-popover text-popover-foreground shadow-float"
       style={style}
       onMouseDown={(e) => e.preventDefault()}
@@ -141,7 +147,7 @@ export function SkillMenu({
           )}
         </p>
       ) : (
-        <ul ref={list} className="scroll-quiet min-h-0 flex-1 overflow-auto p-1" role="listbox" aria-label="Repo skills and commands">
+        <ul ref={list} className="scroll-quiet relative min-h-0 flex-1 overflow-auto p-1" role="listbox" aria-label="Repo skills and commands">
           {skills.map((s, i) => (
             <li
               key={s.name}

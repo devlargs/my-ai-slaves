@@ -134,11 +134,16 @@ export function MessageInput({
   useEffect(() => {
     if (!slash) return;
     const close = () => setSlash(null);
+    // The menu's own list scrolling (arrow keys wrapping, its scrollbar, the wheel) keeps it open.
+    const scrolled = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest("[data-skill-menu]")) return;
+      close();
+    };
     window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", scrolled, true);
     return () => {
       window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", scrolled, true);
     };
   }, [slash]);
 
