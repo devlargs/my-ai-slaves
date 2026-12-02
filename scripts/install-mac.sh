@@ -11,6 +11,37 @@
 # opens it. The in-app updater does the same for every later update.
 set -euo pipefail
 
+# Copies $SRC to $DEST. Next to the old app first, then swapped in, so a failed copy or move
+# leaves the old one in place. Every step checks its own status: this runs as an `if` condition,
+# where bash turns `set -e` off for every command inside it.
+install_app() {
+  local sudo="$1"
+  # an earlier attempt that couldn't put the old app back left it as .old: restore it, never delete it
+  if [ ! -e "$DEST" ] && [ -e "$DEST.old" ]; then $sudo mv "$DEST.old" "$DEST" || return 1; fi
+  $sudo rm -rf "$DEST.new" "$DEST.old" || return 1
+  if ! $sudo ditto "$SRC" "$DEST.new"; then $sudo rm -rf "$DEST.new" 2>/dev/null; return 1; fi
+  if [ -e "$DEST" ]; then
+    if ! $sudo mv "$DEST" "$DEST.old"; then $sudo rm -rf "$DEST.new" 2>/dev/null; return 1; fi
+  fi
+  if ! $sudo mv "$DEST.new" "$DEST"; then
+    [ -e "$DEST.old" ] && $sudo mv "$DEST.old" "$DEST" 2>/dev/null
+    $sudo rm -rf "$DEST.new" 2>/dev/null
+    return 1
+  fi
+  $sudo rm -rf "$DEST.old" 2>/dev/null || true
+  $sudo xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+}
+
+# Tries as this user, then with sudo (a non-admin account can't write /Applications)
+install_or_sudo() {
+  if install_app ""; then return 0; fi
+  echo "$INSTALL_DIR needs an administrator password:"
+  install_app "sudo" || fail "could not install into $INSTALL_DIR; the previous app (if any) was left as it was"
+  sudo chown -R "$(id -un)" "$DEST" || fail "installed, but could not make $DEST yours"
+}
+
+fail() { echo "Error: $*" >&2; exit 1; }
+
 # Everything runs from main, called on the last line: with `curl … | bash`, bash has then read
 # the whole script before any command runs, so nothing can swallow the rest of it from stdin.
 main() {
@@ -20,8 +51,6 @@ APP_NAME="My AI Slaves"
 # MY_AI_SLAVES_INSTALL_DIR installs somewhere else (a test copy) and leaves a running app alone
 INSTALL_DIR="${MY_AI_SLAVES_INSTALL_DIR:-/Applications}"
 DEST="$INSTALL_DIR/$APP_NAME.app"
-
-fail() { echo "Error: $*" >&2; exit 1; }
 
 [ "$(uname -s)" = "Darwin" ] || fail "this installer is for macOS (on Windows, run My-AI-Slaves-Setup.exe)"
 
@@ -82,24 +111,11 @@ if [ -z "${MY_AI_SLAVES_INSTALL_DIR:-}" ] && pgrep -xq "$APP_NAME"; then
   for _ in $(seq 1 40); do pgrep -xq "$APP_NAME" || break; sleep 0.5; done
 fi
 
-# Copy next to the old app first, then swap, so a failed copy leaves the old one in place
-install_app() {
-  local sudo="$1"
-  $sudo rm -rf "$DEST.new"
-  $sudo ditto "$SRC" "$DEST.new"
-  $sudo rm -rf "$DEST"
-  $sudo mv "$DEST.new" "$DEST"
-  $sudo xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
-}
 echo "Installing into ${INSTALL_DIR}…"
-if ! install_app "" 2>/dev/null; then
-  echo "$INSTALL_DIR needs an administrator password:"
-  install_app "sudo"
-  sudo chown -R "$(id -un)" "$DEST"
-fi
-
+install_or_sudo
 echo "Installed $APP_NAME $TAG ($ARCH)."
 [ -n "${MY_AI_SLAVES_INSTALL_DIR:-}" ] || open "$DEST"
 }
 
-main "$@"
+# MY_AI_SLAVES_INSTALL_LIB=1 only defines the functions (the tests source it to run install_or_sudo)
+[ -n "${MY_AI_SLAVES_INSTALL_LIB:-}" ] || main "$@"
