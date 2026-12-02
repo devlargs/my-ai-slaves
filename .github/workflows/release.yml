@@ -95,9 +95,16 @@ jobs:
       matrix:
         include:
           # One DMG per CPU (arm64 for Apple Silicon, x64 for Intel), both built
-          # on the Apple Silicon runner. The in-app updater picks the one ending
-          # in -<arch>.dmg for the Mac it runs on.
-          - os: macos-latest
+          # on one runner: nothing in the build is compiled for the runner's CPU
+          # (esbuild output is plain JS, node-pty ships prebuilds for both, and
+          # electron-builder downloads Electron per arch). The in-app updater
+          # picks the one ending in -<arch>.dmg for the Mac it runs on.
+          #
+          # The Intel runner, not macos-latest (Apple Silicon): GitHub keeps
+          # running out of macOS arm64 runners ("The job was not acquired by
+          # Runner of type hosted even after multiple attempts"), which cancelled
+          # the job and blocked every release behind it.
+          - os: macos-15-intel
             platform: mac
             files: |
               packages/desktop/release/My-AI-Slaves-arm64.dmg

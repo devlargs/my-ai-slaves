@@ -59,8 +59,10 @@ jobs:
     strategy:
       # Let every platform finish, so one run shows every platform's problem.
       fail-fast: false
+      # macOS on the Intel runner: GitHub keeps running out of macOS arm64 runners
+      # (macos-latest), and a job that gets none is cancelled, failing the release.
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     # The server suite starts its fake CLIs (test/fixtures/*.mjs) directly, which Windows
     # can't do yet, so Windows reports its results without holding a release back until
