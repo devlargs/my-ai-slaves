@@ -132,7 +132,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
               <ReviewActions task={task} onDone={() => setTab("history")} />
             </div>
           )}
-          <LiveOutput taskId={task.id} />
+          <LiveOutput taskId={task.id} running={task.status === "running"} />
         </TabsContent>
         <TabsContent value="diff" className="flex min-h-0 flex-col">
           {reviewable && (

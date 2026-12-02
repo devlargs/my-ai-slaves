@@ -41,10 +41,13 @@ export function LiveOutput({
   taskId,
   labels = TASK_LABELS,
   emptyText = "No output yet. It streams here while the task runs.",
+  running = false,
 }: {
   taskId: string;
   labels?: UserLabels;
   emptyText?: string;
+  /** The task is running now: shows that it's still working while nothing else moves. */
+  running?: boolean;
 }) {
   const [raw, setRaw] = useState(false);
   const [full, setFullState] = useState(() => storageGet(FULL_VIEW_KEY) === "1");
@@ -71,6 +74,10 @@ export function LiveOutput({
   const hiddenRaw = Math.max(0, rawLines.length - rawLimit);
   const shownItems = hiddenItems > 0 ? items.slice(hiddenItems) : items;
   const shownRaw = hiddenRaw > 0 ? rawLines.slice(hiddenRaw) : rawLines;
+  // Between tool calls (every one ticked) and before the reply streams, the agent is still thinking:
+  // say so, or the output looks finished.
+  const toolPending = items.some((i) => i.type === "tool" && i.ok === null);
+  const working = running && !streaming && !toolPending;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when content grows
   useEffect(() => pin(), [itemCount, rawCount, streamingLength, raw, full]);
@@ -112,7 +119,7 @@ export function LiveOutput({
       >
         {raw && rawLines.length === 0 ? (
           <p className="p-4 text-[13px] text-muted-foreground">No raw output kept for this task.</p>
-        ) : !raw && items.length === 0 && !streaming ? (
+        ) : !raw && items.length === 0 && !streaming && !working ? (
           <p className="p-4 text-[13px] text-muted-foreground">{emptyText}</p>
         ) : raw ? (
           <pre className="flex min-h-full flex-col bg-paper-2 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-2">
@@ -137,6 +144,7 @@ export function LiveOutput({
                 <span className="mt-1 inline-block h-3.5 w-0.75 animate-pulse rounded-full bg-signal align-middle motion-reduce:animate-none" />
               </div>
             )}
+            {working && <WorkingRow />}
           </div>
         )}
       </div>
@@ -238,6 +246,16 @@ const LiveRow = memo(function LiveRow({ item, labels, full }: { item: LiveItem; 
       );
   }
 });
+
+/** Shown under the output while the task runs and nothing is streaming or pending. */
+function WorkingRow() {
+  return (
+    <div role="status" className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-muted-foreground">
+      <LoaderIcon className="pause-when-inactive size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+      Working…
+    </div>
+  );
+}
 
 /**
  * One tool call. Compact: a line each (command and error cut to fit); a click opens that one call.
