@@ -181,6 +181,7 @@ desktop app also uses 3005 and refuses to start if it's taken).
   `outcomeLabel`): green when it worked (gone after 4 s), red with git's message when it failed (stays until closed). Its Hide / Solo / Pin to Left (and a stash's Hide) only change the view (localStorage); its "Create
   worktree" and "Explain Branch Changes" items are left out on purpose.
   Undo/Redo read HEAD's reflog (their own commands are tagged `my-ai-slaves` via GIT_REFLOG_ACTION).
+  The toolbar's GitHub button (shown when origin is on GitHub, from the pulls response's `slug`) opens the repo on GitHub.
   The sidebar's Pull Requests group (`GET /api/repos/:id/pulls`, `GithubIssueWatcher.pullRequests`) lists the
   repo's open GitHub PRs through the `gh` CLI's own login, read-only, when the graph opens or is refreshed (never
   polled); clicking one selects its branch (local, else origin's), or opens it on GitHub when that isn't fetched.

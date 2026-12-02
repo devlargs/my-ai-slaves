@@ -542,6 +542,7 @@ export function GitGraphDialog({
                 storageSet(PULL_KEY, mode);
               }}
               onAction={(a) => void act(a)}
+              githubSlug={pulls?.slug ?? null}
             />
           </div>
           <Button

@@ -13,6 +13,7 @@ import {
 import { useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn, storageGet } from "@/lib/utils";
+import { openUrl } from "./sidebar";
 
 export const PULL_KEY = "git-graph.pull-mode";
 const PULL_LABELS: Record<PullMode, string> = {
@@ -25,6 +26,15 @@ export const storedPullMode = (): PullMode => {
   const v = storageGet(PULL_KEY);
   return v && v in PULL_LABELS ? (v as PullMode) : "pull-ff";
 };
+
+/** GitHub's mark (lucide has no brand icons). */
+function GithubMark() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-1.96c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+    </svg>
+  );
+}
 
 export type GitAction = "undo" | "redo" | "pull" | "push" | "branch" | "stash" | "pop" | "ref";
 
@@ -63,7 +73,7 @@ function ToolButton({
   );
 }
 
-/** Undo, Redo, Pull (with its default mode), Push, Branch, Stash and Pop, like GitKraken's toolbar. */
+/** Undo, Redo, Pull (with its default mode), Push, Branch, Stash and Pop, like GitKraken's toolbar, then GitHub (opens the repo there). */
 export function GitToolbar({
   history,
   current,
@@ -73,6 +83,7 @@ export function GitToolbar({
   pullMode,
   onPullMode,
   onAction,
+  githubSlug,
 }: {
   history: GitHistory | null;
   /** The checked-out branch, what Push sends; null on a detached HEAD. */
@@ -85,6 +96,8 @@ export function GitToolbar({
   pullMode: PullMode;
   onPullMode: (mode: PullMode) => void;
   onAction: (action: GitAction) => void;
+  /** origin's owner/name when it is on GitHub; null hides the GitHub button. */
+  githubSlug: string | null;
 }) {
   const [menu, setMenu] = useState(false);
   const off = acting !== null || history === null;
@@ -203,6 +216,14 @@ export function GitToolbar({
         disabled={off || !topStash}
         onClick={() => onAction("pop")}
       />
+      {githubSlug && (
+        <ToolButton
+          icon={<GithubMark />}
+          label="GitHub"
+          title={`Open ${githubSlug} on GitHub`}
+          onClick={() => openUrl(`https://github.com/${githubSlug}`)}
+        />
+      )}
     </div>
   );
 }
