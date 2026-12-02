@@ -153,12 +153,14 @@ jobs:
               }
             }
 
-            // The run's failed jobs (latest attempt), each with its failed steps.
+            // The run's failed jobs (latest attempt), each with its failed steps. A job GitHub found
+            // no runner for ends `cancelled` (not `failure`) while the run itself fails, so a cancelled
+            // job of a failed run counts too (a run cancelled by hand ends `cancelled` and never gets here).
             async function failedJobs() {
               const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
                 owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
               });
-              const failed = jobs.filter((job) => job.conclusion === 'failure' || job.conclusion === 'timed_out');
+              const failed = jobs.filter((job) => ['failure', 'timed_out', 'cancelled'].includes(job.conclusion));
               core.info(`${jobs.length} jobs, ${failed.length} failed`);
               return failed;
             }
