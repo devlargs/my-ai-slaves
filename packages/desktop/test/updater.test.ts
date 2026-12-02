@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { macUpdateTarget, MAC_UPDATE_SCRIPT } from "../src/updater/mac-update";
 import { installerFileName, staleUpdateEntries, UPDATE_DIR_PREFIX } from "../src/updater/paths";
 import {
+  combineReleaseAnswers,
   isAllowedUpdateUrl,
   isIntelBuildOnAppleSilicon,
   isRateLimited,
@@ -82,6 +83,27 @@ describe("the Intel build on an Apple Silicon Mac (Rosetta)", () => {
     expect(resolveUpdate(release(), "0.3.0", "darwin", "arm64", { sameVersion: true })).toBeNull();
     // Without it (the right build already), the same version is no update.
     expect(resolveUpdate(release(), "0.2.0", "darwin", "arm64")).toBeNull();
+  });
+});
+
+describe("combineReleaseAnswers", () => {
+  it("finds a release /releases/latest has but the lagging list leaves out", () => {
+    const list = [release({ tag_name: "v0.1.86" }), release({ tag_name: "v0.1.85" })];
+    const combined = combineReleaseAnswers(list, release({ tag_name: "v0.1.87" }));
+    expect(resolveUpdateFromReleases(combined, "0.1.86", "darwin", "x64")?.version).toBe("0.1.87");
+  });
+
+  it("finds one the list has but a lagging /releases/latest doesn't", () => {
+    const combined = combineReleaseAnswers([release({ tag_name: "v0.1.87" })], release({ tag_name: "v0.1.86" }));
+    expect(resolveUpdateFromReleases(combined, "0.1.86", "win32", "x64")?.version).toBe("0.1.87");
+  });
+
+  it("uses whichever answer came back, and is null when neither did", () => {
+    expect(combineReleaseAnswers(null, release())).toHaveLength(1);
+    expect(combineReleaseAnswers([release()], null)).toHaveLength(1);
+    expect(combineReleaseAnswers([], null)).toEqual([]);
+    expect(combineReleaseAnswers(null, null)).toBeNull();
+    expect(combineReleaseAnswers({ message: "Not Found" }, [release()])).toBeNull();
   });
 });
 

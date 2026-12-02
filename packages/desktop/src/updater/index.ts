@@ -7,8 +7,10 @@ import { createUpdateDir, installUpdate, installerPathIn, removeStaleUpdates } f
 export { isQuittingForUpdate } from "./install";
 import {
   isIntelBuildOnAppleSilicon,
+  combineReleaseAnswers,
   isRateLimited,
   LATEST_RELEASE_PAGE_URL,
+  LATEST_RELEASE_URL,
   machineArch,
   type PendingUpdate,
   RECENT_RELEASES_URL,
@@ -84,23 +86,37 @@ export function createUpdater(deps: UpdaterDeps): Updater {
   const checkFlight = singleFlight(async (): Promise<DesktopUpdateState> => {
     set({ status: "checking", error: null });
     try {
-      let { status, body } = await fetchGitHubJson(RECENT_RELEASES_URL, null);
-      // Rate-limited without a token (shared IP, many checks): retry with the user's own one.
-      if (isRateLimited(status)) {
-        const token = await deps.getToken();
-        if (token) ({ status, body } = await fetchGitHubJson(RECENT_RELEASES_URL, token));
-      }
+      const fetchOne = async (url: string) => {
+        let answer = await fetchGitHubJson(url, null);
+        // Rate-limited without a token (shared IP, many checks): retry with the user's own one.
+        if (isRateLimited(answer.status)) {
+          const token = await deps.getToken();
+          if (token) answer = await fetchGitHubJson(url, token);
+        }
+        return answer;
+      };
+      // Both, since either can lag behind a newly published release (see release.ts).
+      const [list, latest] = await Promise.allSettled([fetchOne(RECENT_RELEASES_URL), fetchOne(LATEST_RELEASE_URL)]);
+      const answers = [list, latest].map((r) => (r.status === "fulfilled" ? r.value : null));
+      const body = combineReleaseAnswers(
+        answers[0]?.status === 200 ? answers[0].body : null,
+        answers[1]?.status === 200 ? answers[1].body : null,
+      );
       const checkedAt = new Date().toISOString();
-      if (isRateLimited(status)) {
-        pending = null;
-        set({
-          status: "error",
-          error: "GitHub is rate-limiting update checks from this network. Try again later, or log in the GitHub CLI (gh auth login).",
-          checkedAt,
-        });
-        return state;
+      if (!body) {
+        if (answers.some((a) => isRateLimited(a?.status))) {
+          pending = null;
+          set({
+            status: "error",
+            error: "GitHub is rate-limiting update checks from this network. Try again later, or log in the GitHub CLI (gh auth login).",
+            checkedAt,
+          });
+          return state;
+        }
+        const failed = answers.find((a) => a !== null);
+        if (failed) throw new Error(`GitHub answered HTTP ${failed.status}`);
+        throw list.status === "rejected" ? list.reason : new Error("GitHub didn't answer");
       }
-      if (status !== 200) throw new Error(`GitHub answered HTTP ${status}`);
       const update = resolveUpdateFromReleases(body, app.getVersion(), process.platform, arch, { sameVersion: rosetta });
       pending = update;
       if (!update) {

@@ -6,12 +6,24 @@ import { isNewerVersion, isSameVersion } from "./version";
 
 export const REPO = "devlargs/my-ai-slaves";
 /**
- * The newest releases, newest first. Checks read this list rather than only
- * /releases/latest: GitHub can keep answering "latest" with the previous
- * release for a while after a new one is published (a CI release goes from
- * draft to published), which left "Check for updates" saying "up to date".
+ * The newest releases, newest first, and the one GitHub marks latest. A check
+ * reads both and takes the highest version in either: each can lag behind a
+ * newly published release for hours (the list was seen leaving out a release
+ * that /releases/latest already returned, and the other way round), which left
+ * "Check for updates" saying "up to date".
  */
 export const RECENT_RELEASES_URL = `https://api.github.com/repos/${REPO}/releases?per_page=20`;
+export const LATEST_RELEASE_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+
+/**
+ * The releases to pick from: the list's entries plus the latest release, from
+ * whichever answers came back (null for one that failed). Null when neither did.
+ */
+export function combineReleaseAnswers(list: unknown, latest: unknown): unknown[] | null {
+  const releases: unknown[] = Array.isArray(list) ? [...list] : [];
+  if (typeof latest === "object" && latest !== null && !Array.isArray(latest)) releases.push(latest);
+  return Array.isArray(list) || releases.length > 0 ? releases : null;
+}
 /** Asset downloads go through the API, which serves a public repo's assets without a token. */
 const ASSET_API_PREFIX = `https://api.github.com/repos/${REPO}/releases/assets/`;
 
