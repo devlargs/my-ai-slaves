@@ -22,6 +22,7 @@ import { useApi } from "@/lib/hooks";
 import { cn, formatTime, storageSet } from "@/lib/utils";
 import { type WipSection, WipPanel, CommitPanel, CommitFileView, ComparePanel } from "./details";
 import { autoGraphWidth } from "./columns";
+import { LocalExistsBar } from "./local-exists-bar";
 import { GraphHeader, useColumnWidths } from "./header";
 import { dateDividers } from "./date-groups";
 import { PAGE, ROW, DOT, OVERSCAN, layout, x, WIP, wipCommit, edgePath } from "./layout";
@@ -108,6 +109,8 @@ export function GitGraphDialog({
     notify(false, outcomeLabel(action, false), e instanceof Error ? e.message : String(e));
   /** Why a double-clicked branch couldn't be checked out. */
   const [checkoutAlert, setCheckoutAlert] = useState<{ ref: string; message: string } | null>(null);
+  /** A double-clicked remote branch whose same-named local branch is elsewhere: GitKraken's "A local 'x' already exists" bar. */
+  const [localExists, setLocalExists] = useState<{ ref: string; name: string } | null>(null);
   const [pullMode, setPullMode] = useState<PullMode>(storedPullMode);
   /** The inline branch-name field: at the checked-out commit (Branch button) or a right-clicked one. */
   const [naming, setNaming] = useState<{ at: string | null } | null>(null);
@@ -360,11 +363,22 @@ export function GitGraphDialog({
     }
   };
 
-  /** Double click on a branch (label or sidebar row): check it out. A refusal shows as an alert. */
-  const checkout = async (ref: string) => {
+  /**
+   * Double click on a branch (label or sidebar row): check it out. A refusal shows as an alert. A remote branch
+   * whose same-named local branch is at another commit and not just behind it (that one is fast-forwarded) asks
+   * first, in the bar above the graph: a new branch here, or the local one reset to it.
+   */
+  const checkout = async (ref: string, choice?: { reset?: boolean; as?: string }) => {
     if (acting !== null || !graph || ref === graph.head) return;
+    const remote = graph.remote.find((r) => r.ref === ref);
+    const local = remote && graph.local.find((b) => b.name === remote.name);
+    if (!choice && remote && local && local.commit !== remote.commit && !(local.upstream === ref && local.ahead === 0)) {
+      setLocalExists({ ref, name: local.name });
+      return;
+    }
+    setLocalExists(null);
     try {
-      await runRef({ op: "checkout", ref }, true, true);
+      await runRef({ op: "checkout", ref, ...choice }, true, true);
     } catch (e) {
       setCheckoutAlert({ ref, message: e instanceof Error ? e.message : String(e) });
     }
@@ -494,6 +508,10 @@ export function GitGraphDialog({
           if (naming) {
             e.preventDefault();
             setNaming(null);
+          }
+          if (localExists) {
+            e.preventDefault();
+            setLocalExists(null);
           }
         }}
       >
@@ -639,6 +657,16 @@ export function GitGraphDialog({
               <CommitFileView files={detail.files} patch={detail.patch} truncated={detail.truncated} path={openFile} onBack={() => jump(detail.hash)} onOpen={setOpenFile} />
             ) : (
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-rule bg-surface">
+                {localExists && (
+                  <LocalExistsBar
+                    key={localExists.ref}
+                    name={localExists.name}
+                    busy={acting !== null}
+                    onCreate={(as) => void checkout(localExists.ref, { as })}
+                    onReset={() => void checkout(localExists.ref, { reset: true })}
+                    onCancel={() => setLocalExists(null)}
+                  />
+                )}
                 <GraphHeader widths={cols} graphWidth={graphWidth} onResize={resizeColumn} />
                 <div
                   ref={scroller}

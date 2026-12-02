@@ -322,6 +322,35 @@ describe("RepoActions.refAction (the graph's right-click menu)", () => {
     await actions.refAction(repo, { op: "checkout", ref: "origin/main" }, identity);
     expect(sh(path, "branch", "--show-current")).toBe("main");
     expect(sh(path, "rev-parse", "main")).toBe(own);
+
+    // "Create Branch Here": a new branch tracking the remote one; main stays where it was.
+    sh(path, "checkout", "-q", "feature");
+    await actions.refAction(repo, { op: "checkout", ref: "origin/main", as: "main-2" }, identity);
+    expect(sh(path, "branch", "--show-current")).toBe("main-2");
+    expect(sh(path, "rev-parse", "main-2")).toBe(m1);
+    expect(sh(path, "rev-parse", "--abbrev-ref", "main-2@{upstream}")).toBe("origin/main");
+    expect(sh(path, "rev-parse", "main")).toBe(own);
+    await expect(actions.refAction(repo, { op: "checkout", ref: "origin/main", as: "main" }, identity)).rejects.toThrow(/already exists/);
+
+    // "Reset Local to Here": main moved to origin/main and checked out.
+    await actions.refAction(repo, { op: "checkout", ref: "origin/main", reset: true }, identity);
+    expect(sh(path, "branch", "--show-current")).toBe("main");
+    expect(sh(path, "rev-parse", "main")).toBe(m1);
+  });
+
+  it("merges with a merge commit even when a fast-forward would do", async () => {
+    const { path, repo, f2 } = await newRepo().then(async (r) => {
+      sh(r.path, "checkout", "-q", "-b", "staging");
+      await commit(r.path, "s1.txt", "staging one");
+      const f2 = await commit(r.path, "s2.txt", "staging two");
+      sh(r.path, "checkout", "-q", "main");
+      return { ...r, f2 };
+    });
+    const before = sh(path, "rev-parse", "HEAD");
+    await new RepoActions().refAction(repo, { op: "merge", ref: "staging" }, identity);
+    expect(sh(path, "log", "-1", "--format=%P").split(" ")).toEqual([before, f2]);
+    expect(sh(path, "log", "-1", "--format=%s")).toBe("Merge branch 'staging'");
+    expect(sh(path, "branch", "--show-current")).toBe("main");
   });
 
   it("compares a commit with the working directory", async () => {

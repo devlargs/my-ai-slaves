@@ -171,11 +171,11 @@ desktop app also uses 3005 and refuses to start if it's taken).
   Pull, Push (the checked-out branch, to its upstream), Branch, Stash (every change, untracked too) and Pop (stash@{0}), and the WIP panel's Stage / Unstage file (or all) and Commit (summary + description,
   amend, skip hooks; uses the repo's committer), and the right-click menu on a branch or commit
   (GitKraken's: pull/push/set upstream, merge, rebase, interactive rebase, checkout, create branch,
-  cherry-pick, reset soft/mixed/hard, revert, rename/delete branch, tags; a conflicting rebase/
+  cherry-pick (merge is always `--no-ff`: a merge commit, never a fast-forward), reset soft/mixed/hard, revert, rename/delete branch, tags; a conflicting rebase/
   cherry-pick/revert is aborted; a merge that stops on conflicts is left in progress and the WIP panel
   becomes GitKraken's "Merge conflicts detected" panel: conflicted files (Mark Resolved = stage), resolved
   files, Commit and Merge / Abort Merge; a merge that fails for another reason shows a red "Merge Failed" alert), a double click on a local or remote branch (label or sidebar row: checks it out; a remote branch whose local branch is behind it fast-forwards that local branch, like a pull,
-  and an alert says why when it can't: a merge in progress, changes that would be overwritten), and the sidebar's Stashes group (right-click: apply, pop, delete,
+  and an alert says why when it can't: a merge in progress, changes that would be overwritten; one whose same-named local branch is ahead or diverged gets GitKraken's "A local 'x' already exists" bar above the graph: Create Branch Here (a new tracking branch) / Reset Local to Here (`checkout -B`) / Cancel), and the sidebar's Stashes group (right-click: apply, pop, delete,
   edit message, hide; each stash is also drawn in the graph above the commit it was made on, dotted down to it; clicking it in the sidebar or the graph selects it and previews its diff, GitKraken-style, untracked files of a `stash -u` included) change the repo **only when you click them**, and are refused while a
   task runs there. Every one of them ends with an alert in the top-right corner (`git-graph/toasts.tsx`, titles from
   `outcomeLabel`): green when it worked (gone after 4 s), red with git's message when it failed (stays until closed). Its Hide / Solo / Pin to Left (and a stash's Hide) only change the view (localStorage); its "Create

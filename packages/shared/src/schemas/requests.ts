@@ -156,8 +156,12 @@ export const GitRefAction = z.discriminatedUnion("op", [
   z.object({ op: z.literal("rebase"), ref: RefName }),
   /** Rebase the checked-out branch onto `ref`, with the commits reordered / squashed / reworded / dropped. */
   z.object({ op: z.literal("interactive-rebase"), ref: RefName, steps: z.array(RebaseStep).min(1).max(2000) }),
-  /** Check out a local branch; a remote one gets a local tracking branch (or checks out the existing one). */
-  z.object({ op: z.literal("checkout"), ref: RefName }),
+  /**
+   * Check out a local branch; a remote one gets a local tracking branch (or checks out the existing one).
+   * For a remote branch whose same-named local branch is elsewhere: `reset` moves that local branch to it
+   * first ("Reset Local to Here"), `as` makes a new local branch with that name tracking it instead.
+   */
+  z.object({ op: z.literal("checkout"), ref: RefName, reset: z.boolean().optional(), as: RefName.optional() }),
   /** A new branch at `commit`, checked out. */
   z.object({ op: z.literal("create-branch"), name: RefName, commit: Sha }),
   z.object({ op: z.literal("cherry-pick"), commit: Sha }),

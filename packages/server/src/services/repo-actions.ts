@@ -539,7 +539,9 @@ export class RepoActions {
           // The full ref (never a same-named tag), with git's message for the short name (its log too, if merge.log is set).
           const message = await this.mergeMessage(repo, action.ref, target);
           try {
-            await this.git(repo, ["merge", "--no-edit", "--no-log", "-m", message, target.full], {
+            // Always a merge commit (GitKraken's merge), even when a fast-forward would do: the branch's
+            // commits stay on their own line in the graph instead of looking rebased onto this one.
+            await this.git(repo, ["merge", "--no-ff", "--no-edit", "--no-log", "-m", message, target.full], {
               env: { ...env, GIT_EDITOR: "true" },
               ...slow,
             });
@@ -584,7 +586,14 @@ export class RepoActions {
               // A remote branch: check out its local branch, or make one that tracks it. A local branch that is
               // behind it (the remote one is ahead, nothing to merge) is brought up to it, like a pull.
               const { name } = await this.splitRemoteRef(repo, action.ref);
-              if (await this.exists(repo, `refs/heads/${name}`)) {
+              if (action.as !== undefined) {
+                // "Create Branch Here": a new local branch tracking it, under another name.
+                await this.git(repo, ["checkout", "-b", await this.newBranchName(repo, action.as), "--track", action.ref, "--"]);
+              } else if (action.reset && (await this.exists(repo, `refs/heads/${name}`))) {
+                // "Reset Local to Here": the local branch moved to the remote one and checked out. Like a
+                // checkout, local changes that would be overwritten stop it.
+                await this.git(repo, ["checkout", "-B", name, full, "--"]);
+              } else if (await this.exists(repo, `refs/heads/${name}`)) {
                 const behind = await this.isBehind(repo, `refs/heads/${name}`, full);
                 await this.git(repo, ["checkout", name, "--"]);
                 if (behind) await this.git(repo, ["merge", "--ff-only", full], { env, ...slow });
