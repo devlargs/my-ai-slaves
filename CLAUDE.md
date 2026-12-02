@@ -124,13 +124,14 @@ that `needsPath` here and the `blockedAccounts`; only written once you use sync)
 `cloud-session.json` (Firebase Auth's saved login / refresh token: treat like `cli-config/`, never read into
 logs or responses). It can contain the user's API tokens.
 **One folder, a Mac and a PC** (`storage/platform-layout.ts`, `shared/schemas/platform.ts`): a data folder on a synced
-drive can be opened on both. The platform that used it first (`platforms.json` `root`, written when a second one opens
-it; worked out from `cloud.json`'s "Mac"/"PC", else the repo paths' shape) keeps the files above exactly as they are.
+drive can be opened on both. The platform that used it first (`platforms.json` `root`, written when a new folder is created and
+never moved after; for an older folder that has none, written when a second platform opens it, worked out from the
+first local account's `configDir` separator (`cli-config\x` = a PC), else `cloud.json`'s "Mac"/"PC", else the repo paths' shape) keeps the files above exactly as they are.
 Another platform keeps its own part in `.data/<platform>/` (`windows/`, `mac/`, `linux/`): `repos.json` (its repo
 paths), `accounts.json` (its subscriptions' status), `settings.json` (its CLI commands), `cloud.json`,
 `cloud-session.json` and `cli-config/<account>/` (its own logins and cloud sync id). `stores.repos` / `accounts` /
 `settings` show those merged in and write them back there (`PlatformView`), so services never see the split; a
-task's `runningOn` keeps one platform from marking the other's running tasks interrupted. A folder only one platform
+task's `runningOn` keeps one platform from marking the other's running tasks interrupted. An existing folder only one platform
 ever opened gets no new file. Everything else (queue, history, activity, prompts, the repo and account lists) is shared;
 with cloud sync signed in, only the active machine runs tasks.
 What a newer build on the other computer wrote and this one can't read is **kept, never stripped**

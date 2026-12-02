@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Account,
@@ -25,7 +25,10 @@ export interface PlatformLayout {
   root: PlatformKey;
   /** `.data/<platform>/` when this platform isn't the folder's own, else null. */
   ownDir: string | null;
-  /** The root had to be worked out and isn't this platform: platforms.json should record it. */
+  /**
+   * platforms.json should record the root: it had to be worked out and isn't this platform, or the
+   * folder is new (nothing in it yet), so the platform creating it is its root from the start.
+   */
   record: boolean;
 }
 
@@ -46,9 +49,21 @@ export function pathPlatform(path: string): PlatformKey | null {
   return null;
 }
 
+/** The files every start creates: a folder with none of them has never been used. */
+const FIRST_FILES = ["settings.json", "accounts.json", "repos.json", "queue.json"];
+
+const exists = (file: string) =>
+  access(file).then(
+    () => true,
+    () => false,
+  );
+
 /**
- * Which platform the folder is: platforms.json if it says, else the computer its cloud sync was set
- * up on (cloud.json's "Mac" / "PC"), else what its local repo paths look like, else this one.
+ * Which platform the folder is: platforms.json if it says; a new folder is this platform's (and says
+ * so in platforms.json at once, so a second platform opening it later never takes it over); else the
+ * platform its first local subscription was added on (the separator in its `configDir`, written once
+ * and never synced), else the computer its cloud sync was set up on (cloud.json's "Mac" / "PC"), else
+ * what its local repo paths look like, else this one.
  */
 export async function resolvePlatformLayout(dataDir: string, platform: NodeJS.Platform): Promise<PlatformLayout> {
   const here = platformKey(platform);
@@ -62,9 +77,8 @@ export async function resolvePlatformLayout(dataDir: string, platform: NodeJS.Pl
   const recorded = (await readJson(join(dataDir, "platforms.json")))?.root;
   if (recorded === "mac" || recorded === "windows" || recorded === "linux") return done(recorded, false);
 
-  const kind = (await readJson(join(dataDir, "cloud.json")))?.machineName;
-  if (kind === "Mac") return done("mac", true);
-  if (kind === "PC") return done("windows", true);
+  const used = await Promise.all(FIRST_FILES.map((f) => exists(join(dataDir, f))));
+  if (!used.some(Boolean)) return { ...done(here, false), record: true };
 
   const repos = (await readJson(join(dataDir, "repos.json")))?.repos;
   const votes = new Map<PlatformKey, number>();
@@ -76,8 +90,34 @@ export async function resolvePlatformLayout(dataDir: string, platform: NodeJS.Pl
     }
   }
   const top = [...votes].sort((a, b) => b[1] - a[1])[0];
+
+  const creator = accountsPlatform((await readJson(join(dataDir, "accounts.json")))?.accounts, here, votes);
+  if (creator) return done(creator, true);
+  // cloud.json comes after: while both computers still used the top-level files, the last to sign in renamed it.
+  const kind = (await readJson(join(dataDir, "cloud.json")))?.machineName;
+  if (kind === "Mac") return done("mac", true);
+  if (kind === "PC") return done("windows", true);
   if (top) return done(top[0], true);
   return done(here, false);
+}
+
+/**
+ * The platform the folder's first local subscription was added on: its `configDir` is
+ * `join("cli-config", id)`, so `cli-config\\id` on a PC and `cli-config/id` on a Mac or Linux.
+ * `/` can't tell a Mac from Linux: this one if it is either, else whichever the repo paths say, else Mac.
+ */
+export function accountsPlatform(accounts: unknown, here: PlatformKey, votes = new Map<PlatformKey, number>()): PlatformKey | null {
+  if (!Array.isArray(accounts)) return null;
+  for (const a of accounts as { configDir?: unknown; host?: unknown }[]) {
+    if (a?.host || typeof a?.configDir !== "string" || !a.configDir) continue;
+    const absolute = pathPlatform(a.configDir);
+    if (absolute) return absolute;
+    if (a.configDir.includes("\\")) return "windows";
+    if (!a.configDir.includes("/")) continue;
+    if (here !== "windows") return here;
+    return (votes.get("linux") ?? 0) > (votes.get("mac") ?? 0) ? "linux" : "mac";
+  }
+  return null;
 }
 
 /** What a store exposes to the services (a JsonStore, or one of the platform views below). */

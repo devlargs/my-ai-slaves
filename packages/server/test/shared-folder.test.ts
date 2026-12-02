@@ -191,6 +191,48 @@ describe("a data folder shared by a Mac and a PC", () => {
     expect(pc.platform).toMatchObject({ here: "windows", root: "windows", ownDir: null });
   });
 
+  it("a folder that starts empty stays the first computer's, whatever the second one adds", async () => {
+    const first = await open("darwin");
+    expect(first.platform).toMatchObject({ here: "mac", root: "mac", ownDir: null });
+    expect(JSON.parse(await readFile(join(dir, "platforms.json"), "utf8"))).toMatchObject({ root: "mac" });
+    await first.cloud.update((c) => {
+      c.machineId = "mac-machine-id";
+    });
+
+    const pc = await open("win32");
+    expect(pc.platform).toMatchObject({ here: "windows", root: "mac", ownDir: join(dir, "windows") });
+    expect(pc.paths.cliConfigDir).toBe(join(dir, "windows", "cli-config"));
+    await pc.repos.update((f) => {
+      f.repos.push(repo(PC_PATH) as (typeof f.repos)[number]);
+    });
+    await pc.cloud.update((c) => {
+      c.machineName = "PC";
+    });
+
+    const mac = await open("darwin");
+    expect(mac.platform).toMatchObject({ here: "mac", root: "mac", ownDir: null });
+    expect(mac.paths.cliConfigDir).toBe(join(dir, "cli-config"));
+    expect((await mac.cloud.read()).machineId).toBe("mac-machine-id");
+    expect(await exists(join(dir, "mac"))).toBe(false);
+  });
+
+  it("an older folder both computers used as their own stays with the one whose subscription came first", async () => {
+    // Made by a build that recorded nothing: the Mac logged in first, then the PC added a repo and signed in to sync.
+    await writeFile(join(dir, "accounts.json"), JSON.stringify({ accounts: [account] }));
+    await writeFile(join(dir, "repos.json"), JSON.stringify({ repos: [repo(PC_PATH)] }));
+    await writeFile(join(dir, "cloud.json"), JSON.stringify({ machineId: "pc-machine-id", machineName: "PC" }));
+    const mac = await open("darwin");
+    expect(mac.platform).toMatchObject({ here: "mac", root: "mac", ownDir: null });
+    const pc = await open("win32");
+    expect(pc.platform).toMatchObject({ here: "windows", root: "mac", ownDir: join(dir, "windows") });
+    expect(JSON.parse(await readFile(join(dir, "platforms.json"), "utf8"))).toMatchObject({ root: "mac" });
+
+    // A subscription first added on a PC (`cli-config\work`) makes it the PC's.
+    await rm(join(dir, "platforms.json"));
+    await writeFile(join(dir, "accounts.json"), JSON.stringify({ accounts: [{ ...account, configDir: "cli-config\\work" }] }));
+    expect((await open("darwin")).platform).toMatchObject({ here: "mac", root: "windows", ownDir: join(dir, "mac") });
+  });
+
   it("a queue change made by the other computer reaches this one's page, and its own changes don't count", async () => {
     await macFolder();
     const mac = await open("darwin");

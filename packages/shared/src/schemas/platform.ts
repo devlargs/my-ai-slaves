@@ -26,7 +26,7 @@ export function platformKey(platform: string): PlatformKey {
   return "linux";
 }
 
-/** `.data/platforms.json`: which platform's files are the folder's own (written once a second platform opens it). */
+/** `.data/platforms.json`: which platform's files are the folder's own (written when a new folder is created, or for an older one once a second platform opens it). */
 export const PlatformsFile = z.object({
   root: PlatformKey.nullable().default(null),
 });

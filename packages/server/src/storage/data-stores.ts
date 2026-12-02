@@ -119,7 +119,7 @@ export async function openDataStores(
   };
 
   if (layout.record) {
-    // A second platform opened the folder: write down whose it is, so that never changes.
+    // A new folder, or a second platform opened it: write down whose it is, so that never changes.
     const platforms = new JsonStore({ file: paths.platforms, schema: PlatformsFile, optional: true, ...common });
     await platforms.load();
     await platforms.update((f) => {
