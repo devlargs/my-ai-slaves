@@ -294,7 +294,17 @@ export class RepoActions {
   stage(repo: Repo, paths: string[] | null): Promise<void> {
     return this.exclusive(repo, async () => {
       if (paths === null) {
-        await this.git(repo, ["add", "-A"]);
+        // Staging a conflicted file marks it resolved, so "everything" leaves those out (#78): each is
+        // resolved on its own (Mark Resolved), never as a side effect of staging the rest.
+        // (An exclude pathspec doesn't do it: `add -A` resolves unmerged entries anyway.)
+        const conflicts = new Set(await this.conflicted(repo));
+        if (conflicts.size === 0) {
+          await this.git(repo, ["add", "-A"]);
+          return;
+        }
+        const changed = await this.git(repo, ["ls-files", "-z", "--full-name", "--modified", "--deleted", "--others", "--exclude-standard"]);
+        const files = [...new Set(changed.split("\0"))].filter((file) => file && !conflicts.has(file));
+        for (const batch of chunks(files, PATH_BATCH)) await this.git(repo, ["--literal-pathspecs", "add", "-A", "--", ...batch]);
         return;
       }
       for (const batch of chunks(checkPaths(paths), PATH_BATCH)) {
@@ -314,8 +324,21 @@ export class RepoActions {
         else for (const batch of chunks(list, PATH_BATCH)) await this.git(repo, ["--literal-pathspecs", "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ...batch]);
         return;
       }
-      if (list === null) await this.git(repo, ["reset", "-q", "HEAD", "--"]);
-      else for (const batch of chunks(list, PATH_BATCH)) await this.git(repo, ["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...batch]);
+      if (list === null) {
+        // A plain `reset` also ends a merge / cherry-pick / revert in progress (MERGE_HEAD and the
+        // conflicts go, #78). Mid-operation, reset only the staged files, leaving the conflicted ones be.
+        if (!(await this.midOperation(repo))) {
+          await this.git(repo, ["reset", "-q", "HEAD", "--"]);
+          return;
+        }
+        const conflicts = new Set(await this.conflicted(repo));
+        const staged = (await this.git(repo, ["diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD", "--"]))
+          .split("\0")
+          .filter((file) => file && !conflicts.has(file));
+        for (const batch of chunks(staged, PATH_BATCH)) await this.git(repo, ["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...batch]);
+        return;
+      }
+      for (const batch of chunks(list, PATH_BATCH)) await this.git(repo, ["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...batch]);
     });
   }
 
@@ -468,6 +491,14 @@ export class RepoActions {
       if (files.length > 0) throw conflict(conflictMessage(what, files));
       throw error;
     }
+  }
+
+  /** A merge / cherry-pick / revert / rebase stopped part way, waiting on you. */
+  private async midOperation(repo: Repo): Promise<boolean> {
+    for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"]) {
+      if (await this.exists(repo, ref)) return true;
+    }
+    return (await this.conflicted(repo)).length > 0;
   }
 
   /** The files a stopped merge / rebase / cherry-pick / revert left in conflict. */

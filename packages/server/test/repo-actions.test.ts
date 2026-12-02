@@ -246,4 +246,58 @@ describe("RepoActions", () => {
     await expect(actions.stage(repo, null)).rejects.toThrow(/task is running/);
     await expect(actions.commit(repo, { summary: "x" }, null)).rejects.toThrow(/task is running/);
   });
+
+  describe("Stage All / Unstage All during a conflicted merge (#78)", () => {
+    async function conflictedMerge() {
+      const { path, repo } = await newRepo();
+      sh(path, "checkout", "-q", "-b", "feat");
+      await writeFile(join(path, "f.txt"), "b\n");
+      await writeFile(join(path, "clean.txt"), "from feat\n");
+      sh(path, "add", ".");
+      sh(path, "commit", "-q", "-m", "b");
+      sh(path, "checkout", "-q", "main");
+      await commit(path, "f.txt", "c");
+      try {
+        sh(path, "merge", "--no-ff", "feat");
+      } catch {
+        // Stops on the conflict in f.txt; clean.txt is merged and staged.
+      }
+      await writeFile(join(path, "extra.txt"), "untracked\n");
+      await writeFile(join(path, "a.txt"), "edited\n");
+      return { path, repo };
+    }
+    const conflicts = (path: string) => sh(path, "diff", "--name-only", "--diff-filter=U");
+
+    it("Unstage All keeps the merge and its conflicts", async () => {
+      const { path, repo } = await conflictedMerge();
+      sh(path, "add", "a.txt");
+      await new RepoActions().unstage(repo, null);
+      expect(sh(path, "rev-parse", "-q", "--verify", "MERGE_HEAD")).not.toBe("");
+      expect(conflicts(path)).toBe("f.txt");
+      expect(sh(path, "diff", "--cached", "--name-only")).toBe("f.txt");
+      expect(sh(path, "status", "--porcelain")).toContain("AA f.txt");
+    });
+
+    it("Stage All leaves the conflicted files conflicted, and Commit still refuses", async () => {
+      const { path, repo } = await conflictedMerge();
+      const actions = new RepoActions();
+      await actions.stage(repo, null);
+      expect(conflicts(path)).toBe("f.txt");
+      const status = sh(path, "status", "--porcelain");
+      expect(status).toContain("A  extra.txt");
+      expect(status).toContain("M  a.txt");
+      await expect(actions.commit(repo, { summary: "merge" } as never, null)).rejects.toThrow(/conflicts/);
+      expect(sh(path, "rev-parse", "-q", "--verify", "MERGE_HEAD")).not.toBe("");
+    });
+
+    it("Stage All with no merge going still stages everything", async () => {
+      const { path, repo } = await newRepo();
+      await writeFile(join(path, "new.txt"), "n\n");
+      await rm(join(path, "a.txt"));
+      await new RepoActions().stage(repo, null);
+      expect(sh(path, "status", "--porcelain").split("\n").sort()).toEqual(["A  new.txt", "D  a.txt"]);
+      await new RepoActions().unstage(repo, null);
+      expect(sh(path, "diff", "--cached", "--name-only")).toBe("");
+    });
+  });
 });
