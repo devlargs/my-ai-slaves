@@ -257,7 +257,7 @@ jobs:
           echo "::notice::main moved during the build; v$VERSION was not released. A new run releases the current main."
 
   # GitHub sends no workflow_run event for a run started with GITHUB_TOKEN (the "start a new
-  # run" step above), so ci-failure-issues.yml never hears how such a run ended: it would neither
+  # run" step above, or ci-failure-issues.yml re-running a run that got no macOS/Windows runner), so ci-failure-issues.yml never hears how such a run ended: it would neither
   # open an issue when it fails nor close one when it passes. Such a run asks for its own report;
   # the tracker waits for it to finish. Runs started by a person are reported through
   # workflow_run as usual, so they skip this (no double report).

@@ -35,8 +35,11 @@ on:
 
 permissions:
   issues: write
-  actions: read
+  # write: to re-run a Release that failed only because GitHub had no runner for it (see below).
+  actions: write
   contents: read
+  # Reads the "job was not acquired by Runner" annotation on a failed job.
+  checks: read
 
 # One tracker run per (workflow, branch) at a time and never cancelled, so two runs finishing
 # together can't both miss the open issue and create duplicates. A run reported by ID joins the
@@ -218,8 +221,68 @@ jobs:
               return truncate(body, MAX_BODY);
             }
 
+            // GitHub sometimes has no hosted runner free (macOS arm64 most often): the job waits,
+            // then fails with "The job was not acquired by Runner of type hosted even after multiple
+            // attempts" without running a step. That says nothing about the code, and a Release that
+            // fails this way never ships the commit (nothing else re-runs it), so such a run is
+            // re-run (its failed jobs and what depends on them) instead of being reported, up to
+            // MAX_ATTEMPTS. A failure in any step, or one past the last attempt, is reported as usual.
+            const MAX_ATTEMPTS = 4;
+            const INFRA = /not acquired by Runner|lost communication with the server|runner has received a shutdown signal|could not find any (hosted )?runner/i;
+
+            async function isInfraFailure(job) {
+              try {
+                const annotations = await github.paginate(github.rest.checks.listAnnotations, {
+                  owner, repo, check_run_id: job.id, per_page: 100,
+                });
+                if (annotations.some((a) => a.annotation_level === 'failure' && INFRA.test(a.message ?? ''))) return true;
+              } catch (error) {
+                core.info(`Could not read the annotations of job ${job.id} (${job.name}): ${error.message}`);
+              }
+              // Never picked up by a runner: no step ran at all.
+              return !job.runner_name && (job.steps ?? []).length === 0;
+            }
+
+            // Re-runs the run's failed jobs when every one of them failed for want of a runner.
+            // Only the newest Release run on the branch: an older one would build a commit main has
+            // moved past (the newer run already covers it).
+            async function retriedInfraFailure() {
+              if (run.name !== 'Release') return false;
+              if (run.run_attempt >= MAX_ATTEMPTS) {
+                core.info(`Attempt ${run.run_attempt} of ${MAX_ATTEMPTS}: not re-running again`);
+                return false;
+              }
+              const jobs = await failedJobs();
+              if (jobs.length === 0) return false;
+              for (const job of jobs) {
+                if (!(await isInfraFailure(job))) {
+                  core.info(`${job.name} failed in a step: a real failure`);
+                  return false;
+                }
+              }
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: run.workflow_id, branch, per_page: 10,
+              });
+              const newer = data.workflow_runs.find((r) => r.id > run.id && r.event !== 'workflow_run');
+              if (newer) {
+                core.info(`Run ${newer.id} is newer and releases the branch tip; not re-running ${run.id}`);
+                return false;
+              }
+              // workflow_run and release.yml's own report can both bring the same attempt here:
+              // only the first re-runs it.
+              const latest = (await github.rest.actions.getWorkflowRun({ owner, repo, run_id: run.id })).data;
+              if (latest.status !== 'completed' || latest.run_attempt !== run.run_attempt) {
+                core.info(`Run ${run.id} is already on attempt ${latest.run_attempt} (${latest.status})`);
+                return true;
+              }
+              await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id });
+              core.notice(`${jobs.map((j) => j.name).join(', ')} got no runner; re-running the failed jobs of run #${run.run_number} (attempt ${run.run_attempt + 1} of ${MAX_ATTEMPTS})`);
+              return true;
+            }
+
             // A failed or timed-out run: comment on the open issue, or open one.
             async function onFailure() {
+              if (await retriedInfraFailure()) return;
               await ensureLabel();
               const issue = await findOpenIssue();
               if (issue) {
