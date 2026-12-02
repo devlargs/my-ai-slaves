@@ -655,6 +655,26 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await expect(queue.create({ repo: repo.id, message: "x", replacesDraft: task.id })).rejects.toThrow(/not a draft/);
   });
 
+  it("takes a task back to the composer as a draft in its place, stopping a running one first", async () => {
+    const { queue, repo, stores } = await setup();
+    const running = await queue.create({ repo: repo.id, message: "SLOW sent too ear", model: "opus", mode: "plan" });
+    const pending = await queue.create({ repo: repo.id, message: "also not finish", repoPromptIds: [] });
+    const last = await queue.create({ repo: repo.id, message: "SLOW stays" });
+    await waitFor(async () => queue.replay(running.id).events.length > 0);
+
+    const draft = await queue.editAsDraft(pending.id);
+    expect(draft).toMatchObject({ status: "draft", message: "also not finish", repo: repo.id, repoPromptIds: [] });
+    const stopped = await queue.editAsDraft(running.id);
+    expect(stopped).toMatchObject({ status: "draft", message: "SLOW sent too ear", model: "opus", mode: "plan", session: null });
+    expect((await queue.list()).map((t) => t.id)).toEqual([stopped.id, draft.id, last.id]);
+    expect(await queue.editAsDraft(draft.id)).toMatchObject({ id: draft.id, status: "draft" });
+
+    const outcomes = Object.fromEntries((await queue.history()).map((h) => [h.taskId, h.outcome]));
+    expect(outcomes).toMatchObject({ [running.id]: "discarded", [pending.id]: "discarded" });
+    expect((await stores.activity.forTask(running.id)).at(-1)?.detail).toContain("Stopped and taken back to the composer");
+    await queue.discard(last.id);
+  });
+
   it("discarding a draft leaves nothing in history", async () => {
     const { queue, repo } = await setup();
     const draft = await queue.create({ repo: repo.id, message: "never mind", draft: true });

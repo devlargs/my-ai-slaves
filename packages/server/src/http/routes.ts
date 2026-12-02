@@ -443,6 +443,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     await queue.retry(params(req).id);
     return { ok: true };
   });
+  app.post("/api/tasks/:id/edit", async (req) => queue.editAsDraft(params(req).id));
   app.post("/api/tasks/:id/restore", async (req) => {
     await queue.restore(params(req).id);
     return { ok: true };

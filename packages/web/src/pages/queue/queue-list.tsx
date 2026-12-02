@@ -1,5 +1,5 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useMemo } from "react";
 import { SortableList } from "@/components/sortable-list";
 import { SkillMark } from "@/components/skill-picker";
@@ -131,6 +131,26 @@ export function QueueList({
             )}
           </div>
           <div className="flex shrink-0 flex-col gap-1">
+            {editable(task) && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={
+                  task.status === "running"
+                    ? "Edit: stop the run and put the message back in the composer as a draft (the repo is left as it is)"
+                    : "Edit: put the message back in the composer as a draft, off the queue until you queue it again"
+                }
+                aria-label={`Edit ${task.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void attempt(api.editTask(task.id)).then((draft) => {
+                    if (draft) onOpenDraft(draft.id);
+                  });
+                }}
+              >
+                <PencilIcon />
+              </Button>
+            )}
             {task.status === "running" && (
               <Button
                 size="icon-sm"
@@ -196,3 +216,9 @@ export function QueueList({
     />
   );
 }
+
+/** A message sent too soon can go back to the composer until the conversation has moved on (a reply). */
+const editable = (task: TaskView) =>
+  ["pending", "running", "interrupted", "needs-review"].includes(task.status) &&
+  task.replies.length === 0 &&
+  task.pendingReply === null;

@@ -970,6 +970,81 @@ export class QueueService {
   }
 
   /**
+   * Take a task back to the composer (a message sent before it was finished): it leaves the queue like a
+   * discarded one (stopped first if it runs; the repo is left as it is, its record stays in History) and a
+   * draft with the same message, repos, prompts, files and picks takes its place, to be edited and queued
+   * again. A task with replies can't: its first message is no longer what the session is about.
+   */
+  async editAsDraft(id: string): Promise<TaskView> {
+    let task = await this.getTask(id);
+    if (task.status === "draft") return { ...task, waitingNote: null };
+    if (task.replies.length > 0 || task.pendingReply !== null) {
+      throw conflict("This task already has replies. Reply to it instead, or discard it.");
+    }
+    const wasRunning = task.status === "running";
+    if (wasRunning) task = await this.stopForDiscard(id);
+    let draft: Task | undefined;
+    await this.stores.queue.update((q) => {
+      const at = q.tasks.findIndex((t) => t.id === id);
+      const old = q.tasks[at];
+      if (!old) throw notFound(`Task "${id}" is not in the queue.`);
+      if (old.status === "running") throw conflict("The task is still stopping. Try again in a moment.");
+      const slug = old.id.replace(/^task_\d+_/, "") || "task";
+      const stamp = this.stamp();
+      draft = {
+        id: `task_${String(q.nextTaskNumber).padStart(4, "0")}_${slug}`,
+        title: old.title,
+        repo: old.repo,
+        extraRepos: old.extraRepos,
+        status: "draft",
+        message: old.message,
+        attachments: old.attachments,
+        promptIds: old.promptIds,
+        repoPromptIds: old.repoPromptIds,
+        accountOverride: old.accountOverride,
+        model: old.model,
+        effort: old.effort,
+        mode: old.mode,
+        ...(old.skills?.length ? { skills: old.skills } : {}),
+        currentAccount: null,
+        checkout: null,
+        branch: null,
+        session: null,
+        replies: [],
+        pendingReply: null,
+        fallbacks: 0,
+        resumeOnStart: false,
+        source: old.source,
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+      q.nextTaskNumber += 1;
+      // The draft keeps the task's place; its files move with it (so they aren't released).
+      q.tasks.splice(at, 1, draft);
+    });
+    this.buffers.delete(id);
+    this.waitingNotes.delete(id);
+    const late = this.live.get(id);
+    if (late) {
+      late.cancelRequested = true;
+      await late.handle.cancel().catch(() => {});
+    }
+    const created = draft as Task;
+    this.log({
+      taskId: id,
+      repo: task.repo,
+      account: task.currentAccount,
+      event: "discarded",
+      detail: `${wasRunning ? "Stopped and taken" : "Taken"} back to the composer to edit (draft ${created.id}). The repo was left as it is.`,
+      data: task.session ? { session: task.session } : undefined,
+    });
+    this.deps.broadcaster.taskStatus(id, "done", "Taken back to edit");
+    await this.publish();
+    void this.tick();
+    return { ...created, waitingNote: null };
+  }
+
+  /**
    * Stop a running task and wait for its run to wind down (finishRun marks it interrupted).
    * Covers a task that is still starting: waits for its process to attach, then stops it.
    */
