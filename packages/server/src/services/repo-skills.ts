@@ -2,7 +2,7 @@ import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Repo, type RepoSkill, type RepoSkills, SkillName } from "@my-ai-slaves/shared";
 import { scriptOn, shq } from "../remote/machine";
-import { personalSkillFolders, personalSkillsDir } from "./personal-skills";
+import { personalCommandFiles, personalCommandsDir, personalPlugins, personalSkillFolders, personalSkillsDir } from "./personal-skills";
 
 /**
  * A repo's own Claude Code skills and custom commands, read from its checkout (read-only): what the
@@ -11,8 +11,10 @@ import { personalSkillFolders, personalSkillsDir } from "./personal-skills";
  *   .claude/commands/a/b.md          → /a:b
  * A skill wins over a command of the same name (as in Claude Code); `user-invocable: false` ones are
  * left out (Claude doesn't run those when you type their name).
- * Your personal skills (`~/.claude/skills` of the computer the task runs on: this one, or the SSH host) are
- * listed too, marked `personal`; a run loads them (personal-skills.ts). The repo's own wins a name clash here.
+ * What you installed for yourself in `~/.claude` of the computer the task runs on (this one, or the SSH host) is
+ * listed too, marked `personal`: your skills, your commands (`commands/<name>.md`) and, on this computer, your
+ * plugins' skills and commands (`/<plugin>:<name>`); a run loads them (personal-skills.ts). The repo's own wins
+ * a name clash here.
  */
 
 /** Only the top of each file is read: the frontmatter and the first line are all that's shown. */
@@ -25,8 +27,10 @@ const MAX_DEPTH = 4;
 export interface SkillFile {
   path: string;
   head: string;
-  /** From `~/.claude/skills`, not the repo. */
+  /** From `~/.claude`, not the repo. */
   personal?: boolean;
+  /** From this plugin of yours: its names are `<plugin>:<name>`. */
+  plugin?: string;
 }
 
 /** The `key: value` lines of a leading `---` block (one level, quotes stripped), and the text after it. */
@@ -64,6 +68,7 @@ function toSkill(file: SkillFile): RepoSkill | null {
     kind = "command";
     name = parts.slice(1).join(":").slice(0, -".md".length);
   } else return null;
+  if (file.plugin) name = `${file.plugin}:${name}`;
   if (!SkillName.safeParse(name).success) return null;
   const description = (fields.description || firstLine(body)).slice(0, 300);
   return {
@@ -71,7 +76,8 @@ function toSkill(file: SkillFile): RepoSkill | null {
     kind,
     description,
     ...(fields["argument-hint"] ? { argumentHint: fields["argument-hint"].slice(0, 120) } : {}),
-    ...(file.personal && kind === "skill" ? { personal: true as const } : {}),
+    ...(file.personal ? { personal: true as const } : {}),
+    ...(file.plugin ? { plugin: file.plugin } : {}),
   };
 }
 
@@ -100,16 +106,15 @@ async function readHead(path: string): Promise<string> {
   }
 }
 
-/** This computer: the files under `<repo>/.claude/`, with "/" in their paths on every OS. */
-async function localFiles(repoPath: string): Promise<SkillFile[]> {
-  const root = join(repoPath, ".claude");
+/** This computer: the skills and commands under a `.claude`-like folder, with "/" in their paths on every OS. */
+async function localFiles(root: string, mark: Partial<SkillFile> = {}): Promise<SkillFile[]> {
   const found: SkillFile[] = [];
   const list = async (rel: string[]) => (await readdir(join(root, ...rel), { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name));
   for (const dir of await list(["skills"])) {
     // A linked skill folder counts too (`npx skills add` links them in).
     if (found.length >= MAX_FILES || (!dir.isDirectory() && !dir.isSymbolicLink())) continue;
     const head = await readHead(join(root, "skills", dir.name, "SKILL.md")).catch(() => null);
-    if (head !== null) found.push({ path: `skills/${dir.name}/SKILL.md`, head });
+    if (head !== null) found.push({ path: `skills/${dir.name}/SKILL.md`, head, ...mark });
   }
   const walk = async (rel: string[]) => {
     for (const entry of await list(rel)) {
@@ -118,7 +123,7 @@ async function localFiles(repoPath: string): Promise<SkillFile[]> {
       if (entry.isDirectory() && next.length <= MAX_DEPTH) await walk(next);
       else if (entry.isFile() && entry.name.endsWith(".md")) {
         const head = await readHead(join(root, ...next)).catch(() => null);
-        if (head !== null) found.push({ path: next.join("/"), head });
+        if (head !== null) found.push({ path: next.join("/"), head, ...mark });
       }
     }
   };
@@ -126,14 +131,20 @@ async function localFiles(repoPath: string): Promise<SkillFile[]> {
   return found;
 }
 
-/** This computer's personal skills, as `skills/<dir>/SKILL.md` files. */
+/** This computer's `~/.claude`: your skills, your top-level commands, and your plugins' skills and commands. */
 async function personalFiles(): Promise<SkillFile[]> {
-  const dir = personalSkillsDir();
   const found: SkillFile[] = [];
-  for (const name of await personalSkillFolders(dir)) {
-    const head = await readHead(join(dir, name, "SKILL.md")).catch(() => null);
+  const skills = personalSkillsDir();
+  for (const name of await personalSkillFolders(skills)) {
+    const head = await readHead(join(skills, name, "SKILL.md")).catch(() => null);
     if (head !== null) found.push({ path: `skills/${name}/SKILL.md`, head, personal: true });
   }
+  const commands = personalCommandsDir();
+  for (const name of await personalCommandFiles(commands)) {
+    const head = await readHead(join(commands, `${name}.md`)).catch(() => null);
+    if (head !== null) found.push({ path: `commands/${name}.md`, head, personal: true });
+  }
+  for (const plugin of await personalPlugins()) found.push(...(await localFiles(plugin.dir, { personal: true, plugin: plugin.name })));
   return found;
 }
 
@@ -142,7 +153,7 @@ const SEP = "\u001e";
 
 /**
  * An SSH repo: one `sh` script lists the files and prints the top of each, on the server: the repo's, then the
- * server's own `~/.claude/skills` (its remote accounts run with that login), marked with a leading "~/".
+ * server's own `~/.claude` skills and commands (its remote accounts run with that login), marked with a leading "~/".
  */
 async function remoteFiles(host: string, repoPath: string): Promise<SkillFile[]> {
   const print = (mark: string) =>
@@ -153,7 +164,7 @@ async function remoteFiles(host: string, repoPath: string): Promise<SkillFile[]>
     print(""),
     "fi",
     'if cd "$HOME/.claude" 2>/dev/null; then',
-    `find -L skills -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null | head -n ${MAX_FILES} |`,
+    `{ find -L skills -mindepth 2 -maxdepth 2 -name SKILL.md; find -L commands -maxdepth 1 -name '*.md'; } 2>/dev/null | head -n ${MAX_FILES} |`,
     print("~/"),
     "fi",
     "exit 0",
@@ -171,6 +182,6 @@ async function remoteFiles(host: string, repoPath: string): Promise<SkillFile[]>
 }
 
 export async function listRepoSkills(repo: Repo): Promise<RepoSkills> {
-  const files = repo.host ? await remoteFiles(repo.host, repo.path) : [...(await localFiles(repo.path)), ...(await personalFiles())];
+  const files = repo.host ? await remoteFiles(repo.host, repo.path) : [...(await localFiles(join(repo.path, ".claude"))), ...(await personalFiles())];
   return { skills: skillsFromFiles(files) };
 }

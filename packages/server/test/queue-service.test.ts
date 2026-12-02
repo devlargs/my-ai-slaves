@@ -216,11 +216,11 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
   });
 
   it("gives a local Claude account your personal ~/.claude/skills through --add-dir, with no prompt text", async () => {
-    const skillsDir = join(await tempDir(), "skills");
-    await mkdir(join(skillsDir, "hallmark"), { recursive: true });
-    await writeFile(join(skillsDir, "hallmark", "SKILL.md"), "---\ndescription: Design system\n---\nx\n");
-    const saved = process.env.SLAVES_CLAUDE_SKILLS_DIR;
-    process.env.SLAVES_CLAUDE_SKILLS_DIR = skillsDir;
+    const home = await tempDir();
+    await mkdir(join(home, "skills", "hallmark"), { recursive: true });
+    await writeFile(join(home, "skills", "hallmark", "SKILL.md"), "---\ndescription: Design system\n---\nx\n");
+    const saved = process.env.SLAVES_CLAUDE_HOME;
+    process.env.SLAVES_CLAUDE_HOME = home;
     try {
       const { queue, repo, received } = await setup();
       const created = await queue.create({ repo: repo.id, message: "/hallmark tidy it" });
@@ -232,7 +232,7 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
       const bridge = call?.args[at + 1] as string;
       expect(await readFile(join(bridge, ".claude", "skills", "hallmark", "SKILL.md"), "utf8")).toContain("Design system");
     } finally {
-      process.env.SLAVES_CLAUDE_SKILLS_DIR = saved;
+      process.env.SLAVES_CLAUDE_HOME = saved;
     }
   });
 

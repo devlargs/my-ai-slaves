@@ -165,7 +165,7 @@ export function SkillMenu({
                 </span>
               </span>
               <span className="line-clamp-3 min-w-0 flex-1 text-[12px] leading-snug text-muted-foreground max-sm:pl-4.5" title={s.description}>
-                {s.description || "(no description)"} <span className="label-mono text-[10px]">({s.personal ? "personal " : ""}{s.kind})</span>
+                {s.description || "(no description)"} <span className="label-mono text-[10px]">({s.plugin ? `plugin ${s.plugin} ` : s.personal ? "personal " : ""}{s.kind})</span>
               </span>
             </li>
           ))}

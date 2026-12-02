@@ -202,11 +202,16 @@ desktop app also uses 3005 and refuses to start if it's taken).
   (or its Skills button, which types it) opens a menu of the main repo's own
   `.claude/skills/<dir>/SKILL.md` (`/<frontmatter name, else dir>`) and `.claude/commands/**/*.md` (`/a:b`), read-only,
   locally or over SSH (a skill hides a command of the same name; `user-invocable: false` ones are left out),
-  plus your **personal skills** (`~/.claude/skills` of the computer that runs the task, linked folders too; marked
-  "personal", the repo's own wins a name clash). A local account's own `CLAUDE_CONFIG_DIR` hides `~/.claude/skills` from
-  Claude, so every local Claude run gets one more `--add-dir`: `<tmp>/my-ai-slaves-personal-skills/<id>/.claude/skills/<dir>`,
-  links (junctions on Windows) to your skill folders (`services/personal-skills.ts`; only links are ever deleted;
-  `SLAVES_CLAUDE_SKILLS_DIR` overrides the folder, the tests point it at an empty one). Remote accounts use the server's `~/.claude`. The menu filters as you type
+  plus everything **you installed for yourself** in `~/.claude` of the computer that runs the task: personal skills
+  (`skills/`, linked folders too), personal commands (`commands/<name>.md`) and, locally, your plugins' skills and commands
+  (`/<plugin>:<name>`: user-scope plugins in `plugins/installed_plugins.json` not turned off in `settings.json`; hooks-only
+  plugins are left out). They're marked "personal" (or "plugin x"), the repo's own wins a name clash. A local account's own
+  `CLAUDE_CONFIG_DIR` hides `~/.claude` from Claude, so every local Claude run gets one more `--add-dir`:
+  `<tmp>/my-ai-slaves-personal-skills/<id>/.claude/skills/<dir>`, links (junctions on Windows) to your skill folders plus a
+  copied skill folder per personal command (Claude loads skills, not commands, from an `--add-dir`), and a `--plugin-dir` per
+  such plugin the account hasn't installed itself (`services/personal-skills.ts`; only links and its own command folders are
+  ever deleted; `SLAVES_CLAUDE_HOME` overrides `~/.claude`, the tests point it at an empty one). Remote accounts use the server's `~/.claude`.
+  Project tools like Spec Kit (`specify init`) install their skills into the repo's `.claude/skills/`, so they show as the repo's own. The menu filters as you type
   (`matchSkills`), arrows / Enter / Tab / Esc work in it, and picking one only completes `/<name> ` where it was typed: Claude Code expands a `/<name>` found anywhere in a `-p`
   prompt, so **no text is added** and the prompt order above is unchanged. The names the message really contains
   (`skillRefs`) are stored on the task / reply (`skills`, optional) and logged on `queued` / `reply` / `started`; the
