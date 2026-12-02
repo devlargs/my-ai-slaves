@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO } from "@my-ai-slaves/shared";
+import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO, type Task } from "@my-ai-slaves/shared";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { RepoGit } from "../src/services/repo-git";
@@ -941,6 +941,41 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await queue.markFinished(created.id);
     await queue.restore(created.id);
     expect((await queue.list()).find((t) => t.id === created.id)?.status).toBe("needs-review");
+  });
+
+  it("a GitHub-issue task keeps its source through Edit → queue, Back to queue and a History reply", async () => {
+    const { queue, repo } = await setup();
+    const source = { kind: "github-issue" as const, repo: "owner/repo", number: 81, url: "https://github.com/owner/repo/issues/81" };
+    const finished: Task[] = [];
+    queue.onTaskFinished(async (t) => {
+      finished.push(t);
+    });
+
+    // Edit → composer → Queue.
+    const original = await queue.create({ repo: repo.id, message: "SLOW fix the issue" }, { source });
+    const draft = await queue.editAsDraft(original.id);
+    expect(draft.source).toEqual(source);
+    const edited = await queue.create({ repo: repo.id, message: "fix the issue", replacesDraft: draft.id });
+    expect(edited.source).toEqual(source);
+    await waitFor(taskWith(queue, edited.id, "needs-review"));
+    await queue.markFinished(edited.id);
+    await waitFor(async () => finished.length === 1);
+    expect(finished[0]?.source).toEqual(source);
+
+    // Back to queue from History.
+    await queue.restore(edited.id);
+    expect((await queue.list()).find((t) => t.id === edited.id)?.source).toEqual(source);
+    await queue.markFinished(edited.id);
+    await waitFor(async () => finished.length === 2);
+    expect(finished[1]?.source).toEqual(source);
+
+    // A reply from History.
+    await queue.reply(edited.id, "one more thing");
+    expect((await queue.list()).find((t) => t.id === edited.id)?.source).toEqual(source);
+    await waitFor(taskWith(queue, edited.id, "needs-review"));
+    await queue.markFinished(edited.id);
+    await waitFor(async () => finished.length === 3);
+    expect(finished[2]?.source).toEqual(source);
   });
 
   it("Back to queue brings a failed task back interrupted, so it can be retried", async () => {

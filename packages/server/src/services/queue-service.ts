@@ -18,7 +18,7 @@ import {
   Task,
   type TaskMode,
   TaskSession,
-  type TaskSource,
+  TaskSource,
   type TaskView,
 } from "@my-ai-slaves/shared";
 import { mkdir } from "node:fs/promises";
@@ -599,6 +599,8 @@ export class QueueService {
       if (replaced !== undefined && !q.tasks.some((t) => t.id === replaced && t.status === "draft")) {
         throw conflict(`Task "${replaced}" is not a draft.`);
       }
+      const at = replaced === undefined ? -1 : q.tasks.findIndex((t) => t.id === replaced);
+      replacedDraft = at === -1 ? undefined : q.tasks[at];
       const id = `task_${String(q.nextTaskNumber).padStart(4, "0")}_${slug}`;
       q.nextTaskNumber += 1;
       const stamp = this.stamp();
@@ -626,12 +628,11 @@ export class QueueService {
         pendingReply: null,
         fallbacks: 0,
         resumeOnStart: false,
-        source: internal.source ?? null,
+        // An edited draft keeps where it came from (a GitHub issue): app-set, never from the request.
+        source: internal.source ?? replacedDraft?.source ?? null,
         createdAt: stamp,
         updatedAt: stamp,
       };
-      const at = replaced === undefined ? -1 : q.tasks.findIndex((t) => t.id === replaced);
-      replacedDraft = at === -1 ? undefined : q.tasks[at];
       // A saved-again draft keeps its place; a queued one goes to the back like any new task.
       if (at !== -1 && draft) q.tasks.splice(at, 1, task);
       else {
@@ -654,7 +655,7 @@ export class QueueService {
       account: override,
       event: "queued",
       detail: `Queued: ${created.title}`,
-      data: { title: created.title, message, accountOverride: override, model: created.model, effort: created.effort, mode: created.mode, attachments, promptIds, repoPromptIds, extraRepos, ...(skills.length ? { skills } : {}) },
+      data: { title: created.title, message, accountOverride: override, model: created.model, effort: created.effort, mode: created.mode, attachments, promptIds, repoPromptIds, extraRepos, ...(skills.length ? { skills } : {}), ...(created.source ? { source: created.source } : {}) },
     });
     await this.publish();
     void this.tick();
@@ -885,6 +886,7 @@ export class QueueService {
       mode: repo.id === NO_REPO ? "ask" : field(Task.shape.mode, queuedData.mode, "auto"),
       ...(Array.isArray(queuedData.skills) && queuedData.skills.length ? { skills: field(Task.shape.skills, queuedData.skills, undefined) } : {}),
       checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
+      source: field(TaskSource.nullable(), queuedData.source ?? null, null),
     };
     return { task, entries, repo, session, override };
   }
