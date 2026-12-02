@@ -1,0 +1,105 @@
+#!/bin/bash
+# Installs (or updates) My AI Slaves on macOS without the
+# '"My AI Slaves" Not Opened / Apple could not verify…' dialog.
+#
+#   curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
+#
+# The app isn't notarized (no Apple Developer ID), and macOS only blocks it when the
+# DMG carries the com.apple.quarantine flag a browser adds to every download. curl
+# adds none, so this downloads the latest release's DMG for this Mac's chip, checks it
+# against the sha256 GitHub publishes for it, copies the app into /Applications and
+# opens it. The in-app updater does the same for every later update.
+set -euo pipefail
+
+# Everything runs from main, called on the last line: with `curl … | bash`, bash has then read
+# the whole script before any command runs, so nothing can swallow the rest of it from stdin.
+main() {
+
+REPO="devlargs/my-ai-slaves"
+APP_NAME="My AI Slaves"
+# MY_AI_SLAVES_INSTALL_DIR installs somewhere else (a test copy) and leaves a running app alone
+INSTALL_DIR="${MY_AI_SLAVES_INSTALL_DIR:-/Applications}"
+DEST="$INSTALL_DIR/$APP_NAME.app"
+
+fail() { echo "Error: $*" >&2; exit 1; }
+
+[ "$(uname -s)" = "Darwin" ] || fail "this installer is for macOS (on Windows, run My-AI-Slaves-Setup.exe)"
+
+# hw.optional.arm64 is 1 on Apple Silicon even when this shell runs under Rosetta
+if [ "$(sysctl -in hw.optional.arm64 2>/dev/null)" = "1" ]; then ARCH="arm64"; else ARCH="x64"; fi
+ASSET="My-AI-Slaves-$ARCH.dmg"
+
+echo "Looking up the latest release…"
+RELEASE_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/latest")" \
+  || fail "could not read the latest release from GitHub"
+
+# JSON through JavaScript for Automation: built into every macOS, unlike jq or python3
+read_asset() {
+  local js
+  js="$(mktemp -t my-ai-slaves-json)"
+  cat >"$js" <<'JS'
+function run(argv) {
+  const release = JSON.parse(argv[2]);
+  const asset = (release.assets || []).find((a) => a.name === argv[0]);
+  if (argv[1] === "tag") return release.tag_name || "";
+  if (!asset) return "";
+  if (argv[1] === "url") return asset.browser_download_url || "";
+  const m = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest || "");
+  return m ? m[1].toLowerCase() : "";
+}
+JS
+  /usr/bin/osascript -l JavaScript "$js" "$ASSET" "$1" "$RELEASE_JSON"
+  rm -f "$js"
+}
+
+URL="$(read_asset url)"
+SHA="$(read_asset sha)"
+TAG="$(read_asset tag)"
+[ -n "$URL" ] || fail "the latest release has no $ASSET"
+[ -n "$SHA" ] || fail "GitHub published no sha256 for $ASSET, so it can't be checked"
+
+WORK="$(mktemp -d -t my-ai-slaves-install)"
+MNT="$WORK/mnt"
+cleanup() {
+  [ -d "$MNT" ] && hdiutil detach "$MNT" -quiet 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+echo "Downloading $ASSET (${TAG})…"
+curl -fL --progress-bar -o "$WORK/$ASSET" "$URL" || fail "download failed"
+ACTUAL="$(shasum -a 256 "$WORK/$ASSET" | awk '{print $1}')"
+[ "$ACTUAL" = "$SHA" ] || fail "sha256 mismatch (expected $SHA, got $ACTUAL); nothing was installed"
+
+mkdir -p "$MNT"
+hdiutil attach "$WORK/$ASSET" -nobrowse -noautoopen -quiet -mountpoint "$MNT" || fail "could not open the DMG"
+SRC="$(find "$MNT" -maxdepth 1 -name '*.app' -type d -print -quit)"
+[ -n "$SRC" ] || fail "no app found in the DMG"
+
+if [ -z "${MY_AI_SLAVES_INSTALL_DIR:-}" ] && pgrep -xq "$APP_NAME"; then
+  echo "Quitting the running ${APP_NAME}…"
+  osascript -e "tell application \"$APP_NAME\" to quit" >/dev/null 2>&1 || true
+  for _ in $(seq 1 40); do pgrep -xq "$APP_NAME" || break; sleep 0.5; done
+fi
+
+# Copy next to the old app first, then swap, so a failed copy leaves the old one in place
+install_app() {
+  local sudo="$1"
+  $sudo rm -rf "$DEST.new"
+  $sudo ditto "$SRC" "$DEST.new"
+  $sudo rm -rf "$DEST"
+  $sudo mv "$DEST.new" "$DEST"
+  $sudo xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+}
+echo "Installing into ${INSTALL_DIR}…"
+if ! install_app "" 2>/dev/null; then
+  echo "$INSTALL_DIR needs an administrator password:"
+  install_app "sudo"
+  sudo chown -R "$(id -un)" "$DEST"
+fi
+
+echo "Installed $APP_NAME $TAG ($ARCH)."
+[ -n "${MY_AI_SLAVES_INSTALL_DIR:-}" ] || open "$DEST"
+}
+
+main "$@"

@@ -29,7 +29,13 @@ it's checked out; you review what changed, then mark the task finished or discar
 
 ## Install
 
-Download the latest installer from the
+**macOS**: install from Terminal, so macOS never shows *"My AI Slaves" Not Opened* (see below):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
+```
+
+Or download the latest installer from the
 [Releases page](https://github.com/devlargs/my-ai-slaves/releases/latest):
 
 | System                    | File                      |
@@ -47,23 +53,28 @@ Requires macOS 13 or later. You also need the CLIs you want to use installed on 
 
 ### macOS: "My AI Slaves" Not Opened
 
-The app isn't signed with an Apple Developer ID or notarized, so on first launch macOS says
-*Apple could not verify "My AI Slaves" is free of malware*. Click **Done** (not Move to Trash), then:
+The app isn't signed with an Apple Developer ID or notarized, and macOS blocks it when it was
+downloaded by a browser (*Apple could not verify "My AI Slaves" is free of malware*). To never see
+that, **install from Terminal instead of the browser**:
 
-1. Open the DMG and drag **My AI Slaves** into **Applications**.
-2. In Terminal, remove the download quarantine flag:
+```bash
+curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
+```
 
-   ```bash
-   xattr -dr com.apple.quarantine "/Applications/My AI Slaves.app"
-   ```
+It downloads the latest DMG for your Mac's chip, checks it against the sha256 GitHub publishes,
+puts the app in **Applications** (asking for your password only if that folder needs it), and opens
+it. `curl` doesn't add the quarantine flag a browser does, so macOS has nothing to ask. Run it again
+any time to reinstall or update; updates installed from inside the app don't trigger the dialog either.
 
-3. Open the app normally.
+Already downloaded the DMG in a browser and got the dialog? Click **Done** (not Move to Trash),
+drag the app into **Applications**, then remove the flag:
 
-Alternatively: **System Settings → Privacy & Security**, scroll to *"My AI Slaves" was blocked…*,
-click **Open Anyway** and confirm. (On macOS 15 Sequoia and later, right-click → Open no longer
-bypasses this.)
+```bash
+xattr -dr com.apple.quarantine "/Applications/My AI Slaves.app"
+```
 
-You only need to do this once per install. Updates installed from inside the app don't trigger it again.
+Or: **System Settings → Privacy & Security** → *"My AI Slaves" was blocked…* → **Open Anyway**.
+(On macOS 15 Sequoia and later, right-click → Open no longer bypasses this.)
 
 ### Windows: "Windows protected your PC"
 
