@@ -134,9 +134,12 @@ export function MessageInput({
   useEffect(() => {
     if (!slash) return;
     const close = () => setSlash(null);
-    // The menu's own list scrolling (arrow keys wrapping, its scrollbar, the wheel) keeps it open.
+    // Only a scroll that moves the box closes it (the page, or a panel the box is in). Anything else keeps
+    // it open: the menu's own list, and the live output that scrolls itself down as a running task streams.
     const scrolled = (e: Event) => {
-      if (e.target instanceof Element && e.target.closest("[data-skill-menu]")) return;
+      const box = wrap.current ?? inputRef.current;
+      const target = e.target;
+      if (target instanceof Node && box && target !== document && !target.contains(box)) return;
       close();
     };
     window.addEventListener("resize", close);
@@ -145,7 +148,7 @@ export function MessageInput({
       window.removeEventListener("resize", close);
       window.removeEventListener("scroll", scrolled, true);
     };
-  }, [slash]);
+  }, [slash, inputRef]);
 
   const pick = (name: string) => {
     const box = inputRef.current;
