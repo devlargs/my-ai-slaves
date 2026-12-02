@@ -257,7 +257,7 @@ export function Composer({
               value={needsAccount ? "" : account}
               placeholder="Pick a subscription"
               onValueChange={setAccount}
-              className="h-7 w-auto max-w-full min-w-0 flex-auto border-transparent bg-transparent text-xs hover:bg-paper-2"
+              className="h-7 min-w-0 border-transparent bg-transparent text-xs hover:bg-paper-2"
               options={[
                 ...(bare ? [] : [{ value: CHAIN, label: "Repo's account chain" }]),
                 ...accounts.map((a) => ({ value: a.id, label: `${a.label} · ${a.status}` })),
@@ -277,7 +277,7 @@ export function Composer({
                 value={cursorOnly ? DEFAULT_PICK : model}
                 onValueChange={pickModel}
                 disabled={cursorOnly}
-                className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
+                className="h-7 min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
                 options={modelOptions}
               />
               <Select
@@ -285,7 +285,7 @@ export function Composer({
                 value={cursorOnly ? DEFAULT_PICK : effort}
                 onValueChange={pickEffort}
                 disabled={cursorOnly}
-                className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
+                className="h-7 min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
                 options={[
                   { value: DEFAULT_PICK, label: "Default effort" },
                   ...TASK_EFFORTS.map((e) => ({ value: e as string, label: EFFORT_LABELS[e] })),
@@ -301,7 +301,7 @@ export function Composer({
                 value={bare ? "ask" : mode}
                 disabled={bare}
                 onValueChange={(v) => setMode(v as TaskMode)}
-                className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
+                className="h-7 min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
                 options={MODE_OPTIONS}
               />
             </span>

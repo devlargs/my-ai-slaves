@@ -270,7 +270,7 @@ export function ReplyBox({
                 value={repo === NO_REPO ? "ask" : mode}
                 disabled={repo === NO_REPO}
                 onValueChange={(v) => setMode(v as TaskMode)}
-                className="h-7 w-auto min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
+                className="h-7 min-w-0 border-transparent bg-transparent text-xs whitespace-nowrap hover:bg-paper-2"
                 options={MODE_OPTIONS}
               />
             </span>

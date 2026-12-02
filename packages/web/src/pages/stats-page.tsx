@@ -115,7 +115,6 @@ export function StatsPage() {
           <>
             <Select
               aria-label="Time range"
-              className="w-36"
               value={range}
               onValueChange={(v) => setRange(v as Range)}
               options={RANGES}
