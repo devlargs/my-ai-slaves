@@ -271,6 +271,10 @@ describe("one active machine", () => {
       await mac.api("POST", `/api/repos/${repo.id}/scripts/run`, { script: "dev" }),
       await mac.api("DELETE", `/api/repos/${repo.id}`),
       await mac.api("PUT", "/api/visibility", { repos: [], accounts: [] }),
+      // A percent-encoded path still reaches the /api route (the router decodes it), so it is refused too.
+      await mac.api("PUT", "/%61pi/visibility", { repos: [], accounts: [] }),
+      await mac.api("PATCH", `/%61pi/repos/${repo.id}`, { name: "Renamed" }),
+      await mac.api("PATCH", `/api/%72epos/${repo.id}`, { name: "Renamed" }),
     ];
     for (const res of refused) {
       expect(res.status).toBe(423);
@@ -555,5 +559,10 @@ describe("lock guard (pure)", () => {
     expect(changesAnything("POST", "/api/cloud/sign-out")).toBe(false);
     expect(changesAnything("POST", "/api/prompt/preview")).toBe(false);
     expect(changesAnything("GET", "/ws")).toBe(false);
+    // Encoded paths: decided from the matched route, else from the decoded path.
+    expect(changesAnything("PUT", "/%61pi/visibility")).toBe(true);
+    expect(changesAnything("POST", "/%61pi/tasks/x/cancel", "/api/tasks/:id/cancel")).toBe(true);
+    expect(changesAnything("POST", "/%61pi/cloud/take-over", "/api/cloud/take-over")).toBe(false);
+    expect(changesAnything("POST", "/%E0%A4%A")).toBe(false);
   });
 });

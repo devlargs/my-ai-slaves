@@ -114,7 +114,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   // Another machine is the active one (cloud sync): nothing changes here until you take over.
   // Signed out, `lockedReason` is always null: no lease is read and nothing is refused.
   app.addHook("onRequest", async (req, reply) => {
-    if (!changesAnything(req.method, req.url)) return;
+    // The matched route, not the raw URL: the router decodes the path (`/%61pi/…` runs an /api route).
+    if (!changesAnything(req.method, req.url, req.routeOptions.url)) return;
     const reason = cloud.lockedReason();
     if (reason) return reply.code(423).send({ error: reason, locked: true });
   });

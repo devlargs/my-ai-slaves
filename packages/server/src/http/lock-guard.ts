@@ -10,9 +10,24 @@ const ALLOWED_WHILE_LOCKED = [
   /^\/api\/prompt\/preview$/, // assembles a preview, saves nothing
 ];
 
-/** Whether a request would change something (and so is refused while this machine is locked). */
-export function changesAnything(method: string, url: string): boolean {
+/**
+ * The path the lock decides on. Fastify's router matches the decoded path, so `/%61pi/tasks/x/cancel` runs
+ * `/api/tasks/:id/cancel`: decide from the route it matched (`route`, its pattern), never from the raw URL. With
+ * no matched route (a 404), the percent-decoded path is used, so an encoded `/api/` still counts as one.
+ */
+export function lockPath(url: string, route?: string): string {
+  if (route) return route;
   const path = url.split("?")[0] ?? url;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether a request would change something (and so is refused while this machine is locked). */
+export function changesAnything(method: string, url: string, route?: string): boolean {
+  const path = lockPath(url, route);
   if (!path.startsWith("/api/")) return false;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
   return !ALLOWED_WHILE_LOCKED.some((re) => re.test(path));
