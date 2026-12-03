@@ -256,18 +256,35 @@ jobs:
       # ("Unicorn!") page, so each installer is retried a few times; --clobber
       # replaces whatever a failed attempt left behind.
       #
-      # Creating the draft is retried too: GitHub has answered it with a passing
-      # "HTTP 403: Resource not accessible by integration" even though the token
-      # has contents: write (the same step passed minutes before and after). A
-      # draft that was made despite an error is reused, never duplicated.
+      # Creating the draft is retried too, and a draft that was made despite an
+      # error is reused, never duplicated.
+      #
+      # When main has moved past the built commit, this release would be dropped
+      # at the push below anyway, so it is dropped right here instead (moved=true).
+      # That also avoids a lasting "HTTP 403: Resource not accessible by
+      # integration": GitHub refuses GITHUB_TOKEN a release on a commit whose
+      # .github/workflows files differ from main's (a newer commit changed them),
+      # since the token has no workflows permission.
       - name: Create draft release
+        id: draft
         run: |
+          main_moved() {
+            [ "$(git ls-remote origin "refs/heads/${GITHUB_REF_NAME}" | cut -f1)" != "$SHA" ]
+          }
+          if main_moved; then
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           for attempt in 1 2 3 4 5; do
             if [ "$(gh release view "v$VERSION" --json isDraft -q .isDraft 2>/dev/null)" = "true" ]; then
               break
             fi
             if gh release create "v$VERSION" --draft --title "v$VERSION" --target "$SHA" --generate-notes; then
               break
+            fi
+            if main_moved; then
+              echo "moved=true" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
             if [ "$attempt" = 5 ]; then
               echo "::error::Creating the v$VERSION draft release failed $attempt times."
@@ -304,6 +321,7 @@ jobs:
       # a fresh run releases the new tip, which includes these changes.
       - name: Commit version bump and tag it
         id: bump
+        if: steps.draft.outputs.moved != 'true'
         run: |
           npm version "$VERSION" --no-git-tag-version
           git config user.name "Ralph Largo"
@@ -326,7 +344,9 @@ jobs:
       - name: Drop release and start a new run
         if: steps.bump.outputs.pushed != 'true'
         run: |
-          gh release delete "v$VERSION" --yes
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release delete "v$VERSION" --yes
+          fi
           gh workflow run release.yml --ref "${GITHUB_REF_NAME}"
           echo "::notice::main moved during the build; v$VERSION was not released. A new run releases the current main."
 
