@@ -100,7 +100,8 @@ packages/landing  the marketing site: static Vite + React page (no Tailwind; sty
                   data folder + demo git repos in /tmp (never .data), runs a second server on 3115 with scripts/demo-cli.mjs
                   standing in for claude/agent (no AI is called), queues real tasks through the API and screenshots
                   every page with headless Chrome (scripts/chrome.mjs, DevTools protocol, no extra dependency).
-scripts/install-mac.sh  the README's `curl … | bash` macOS installer: latest release's DMG for this chip, sha256-checked,
+scripts/install-mac.sh  the README's `curl … | bash` macOS installer (served as the latest release's `install-mac.sh` asset,
+                  uploaded by release.yml from the released commit, never from main): latest release's DMG for this chip, sha256-checked,
                   into /Applications. curl adds no quarantine flag, so the unnotarized app never gets Gatekeeper's
                   "Not Opened" dialog (a browser download does). Keep it in step with the DMG names in electron-builder.config.cjs.
 .github/workflows checks.yml (audit, typecheck, lint on Linux; tests on macOS and Windows,

@@ -277,10 +277,13 @@ jobs:
             sleep $((attempt * 15))
           done
           # Each installer's signature after it: an installer without its .sig is
-          # only ever offered for manual download.
+          # only ever offered for manual download. install-mac.sh is this commit's
+          # copy (the checkout above is the built SHA): the README's curl | bash
+          # runs releases/latest/download/install-mac.sh, never main's.
           for file in release/My-AI-Slaves-arm64.dmg release/My-AI-Slaves-arm64.dmg.sig \
             release/My-AI-Slaves-x64.dmg release/My-AI-Slaves-x64.dmg.sig \
-            release/My-AI-Slaves-Setup.exe release/My-AI-Slaves-Setup.exe.sig; do
+            release/My-AI-Slaves-Setup.exe release/My-AI-Slaves-Setup.exe.sig \
+            scripts/install-mac.sh; do
             for attempt in 1 2 3 4 5; do
               if gh release upload "v$VERSION" "$file" --clobber; then
                 break

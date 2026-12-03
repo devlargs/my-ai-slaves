@@ -32,7 +32,7 @@ it's checked out; you review what changed, then mark the task finished or discar
 **macOS**: install from Terminal, so macOS never shows *"My AI Slaves" Not Opened* (see below):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
+curl -fsSL https://github.com/devlargs/my-ai-slaves/releases/latest/download/install-mac.sh | bash
 ```
 
 Or download the latest installer from the
@@ -58,11 +58,14 @@ downloaded by a browser (*Apple could not verify "My AI Slaves" is free of malwa
 that, **install from Terminal instead of the browser**:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
+curl -fsSL https://github.com/devlargs/my-ai-slaves/releases/latest/download/install-mac.sh | bash
 ```
 
-It downloads the latest DMG for your Mac's chip, checks it against the sha256 GitHub publishes
-(which only shows the download is intact, not that the release is genuine: see [Updates](#updates)),
+The script is the `install-mac.sh` attached to the latest release, built from the same commit as
+that release's DMGs (not whatever `main` holds right now). It downloads the latest DMG for your Mac's
+chip, checks it against the sha256 GitHub publishes for it (a GitHub digest, not an independent
+signature: it shows the download is intact and is the file the release lists, not that the release is
+genuine, since whoever can replace a release asset sets its digest too; see [Updates](#updates)),
 puts the app in **Applications** (asking for your password only if that folder needs it), and opens
 it. `curl` doesn't add the quarantine flag a browser does, so macOS has nothing to ask. Run it again
 any time to reinstall or update; updates installed from inside the app don't trigger the dialog either.

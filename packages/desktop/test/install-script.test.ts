@@ -23,6 +23,15 @@ describe("install-mac.sh", () => {
     expect(text).toContain("xattr -dr com.apple.quarantine");
   });
 
+  it("is installed from the release's own asset, never from main (issue #96)", () => {
+    const root = path.join(__dirname, "..", "..", "..");
+    const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+    const release = fs.readFileSync(path.join(root, ".github", "workflows", "release.yml"), "utf8");
+    expect(readme).not.toContain("raw.githubusercontent.com");
+    expect(readme).toContain("releases/latest/download/install-mac.sh | bash");
+    expect(release).toContain("scripts/install-mac.sh; do");
+  });
+
   it("braces a variable followed by a non-ASCII character (bash would read it as part of the name)", () => {
     expect(text).not.toMatch(/\$[A-Za-z_][A-Za-z0-9_]*[^\p{ASCII}]/u);
   });

@@ -2,13 +2,19 @@
 # Installs (or updates) My AI Slaves on macOS without the
 # '"My AI Slaves" Not Opened / Apple could not verify…' dialog.
 #
-#   curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
+#   curl -fsSL https://github.com/devlargs/my-ai-slaves/releases/latest/download/install-mac.sh | bash
+#
+# That URL is this file as attached to the latest release by release.yml (built from the
+# release's own commit), never main's copy, so a change on main reaches installs only once
+# it ships in a release.
 #
 # The app isn't notarized (no Apple Developer ID), and macOS only blocks it when the
 # DMG carries the com.apple.quarantine flag a browser adds to every download. curl
 # adds none, so this downloads the latest release's DMG for this Mac's chip, checks it
 # against the sha256 GitHub publishes for it, copies the app into /Applications and
-# opens it. The in-app updater does the same for every later update.
+# opens it. That sha256 is GitHub's asset digest, not a signature: it proves the download is
+# the file the release lists, not that the release is genuine (whoever can replace an asset
+# sets its digest too). The in-app updater also checks each later update's Ed25519 .sig.
 set -euo pipefail
 
 # Copies $SRC to $DEST. Next to the old app first, then swapped in, so a failed copy or move
