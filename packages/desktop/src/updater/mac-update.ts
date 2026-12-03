@@ -88,7 +88,8 @@ DMG="$2"
 APP="$3"
 UPDATED=0
 
-# Wait for the old app to quit (it force-exits within a few seconds)
+# Wait for the old app to quit (its server stops runs first: up to ~25 s).
+# The new app waits for the port itself if the old server is still stopping
 for _ in $(seq 1 120); do
   kill -0 "$PID" 2>/dev/null || break
   sleep 0.5

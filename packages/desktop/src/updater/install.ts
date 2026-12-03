@@ -6,6 +6,7 @@ import { app } from "electron";
 import { hashFile } from "./download";
 import { MAC_UPDATE_SCRIPT, MAC_UPDATE_SCRIPT_NAME, macUpdateTarget } from "./mac-update";
 import { UPDATE_DIR_PREFIX, installerFileName, staleUpdateEntries } from "./paths";
+import { isFreshUpdateRestart, UPDATE_FORCE_EXIT_MS, UPDATE_RESTART_MARKER, updateRestartMarker } from "./restart";
 import { sameSha256 } from "./verify";
 
 // Running a downloaded update: the NSIS installer on Windows; on macOS a script
@@ -48,13 +49,37 @@ export function isQuittingForUpdate(): boolean {
   return quittingForUpdate;
 }
 
-// Quit so the installer (or the swap script) can replace this copy. Force-exit
-// after a moment so nothing can keep the old instance alive and block it. The
-// bundled server notices its parent is gone and stops on its own.
+const restartMarkerPath = () => path.join(app.getPath("userData"), UPDATE_RESTART_MARKER);
+
+/**
+ * True when this app was started by an update (the old app quit for it a moment ago), so its
+ * server may still be letting go of the port. Clears the marker.
+ */
+export function consumeUpdateRestart(): boolean {
+  let content: string | null = null;
+  try {
+    content = fs.readFileSync(restartMarkerPath(), "utf8");
+    fs.rmSync(restartMarkerPath(), { force: true });
+  } catch {
+    // No marker: a normal start.
+  }
+  return isFreshUpdateRestart(content, Date.now());
+}
+
+// Quit so the installer (or the swap script) can replace this copy. The quit
+// first stops the bundled server (main.ts's before-quit: running CLIs and repo
+// scripts are stopped, which can take its whole 20 s); the force-exit after
+// that is only for something that keeps the old instance alive and blocks the
+// update. The marker tells the new app to wait for the port if it starts first.
 function quitForUpdate() {
   quittingForUpdate = true;
+  try {
+    fs.writeFileSync(restartMarkerPath(), updateRestartMarker(Date.now()));
+  } catch {
+    // Without it the new app may only find the port still taken, as before.
+  }
   app.quit();
-  setTimeout(() => app.exit(0), 5000);
+  setTimeout(() => app.exit(0), UPDATE_FORCE_EXIT_MS);
 }
 
 // Starts the macOS update script, fully detached so it outlives this process.

@@ -6,7 +6,8 @@ import { changeDataFolder, ensureDataFolder } from "./data-folder";
 import { createTokenSource } from "./github-token";
 import { type ServerHandle, startServer } from "./server-process";
 import { serverBaseEnv } from "./shell-env";
-import { createUpdater, isQuittingForUpdate, type Updater } from "./updater";
+import { consumeUpdateRestart, createUpdater, isQuittingForUpdate, type Updater } from "./updater";
+import { UPDATE_PORT_WAIT_MS } from "./updater/restart";
 
 // My AI Slaves as a desktop app: starts the bundled server on the chosen data folder and shows the
 // same web UI `npm run dev` serves, in its own window. Everything the app does still happens in the
@@ -56,13 +57,24 @@ async function main() {
   updater = createUpdater({ getToken, onChange: onUpdateState });
   registerIpc();
 
-  if (await bootServer()) createWindow();
+  // Started by "Update and restart": the old app's server may still be stopping its runs and
+  // holding the port for a few seconds, so wait for it instead of saying it's taken.
+  if (await bootServer(consumeUpdateRestart() ? UPDATE_PORT_WAIT_MS : 0)) createWindow();
 }
 
-/** Starts the server and waits for it. False when it couldn't start (the app is quitting then). */
-async function bootServer(): Promise<boolean> {
-  server = await startServer({ entry: SERVER_ENTRY, webDir: WEB_DIR, dataDir, port: PORT, env: serverEnv, logFile: logFile() });
-  const result = await server.started;
+/**
+ * Starts the server and waits for it. False when it couldn't start (the app is quitting then).
+ * `portWaitMs`: keep trying this long while the port is taken.
+ */
+async function bootServer(portWaitMs = 0): Promise<boolean> {
+  const deadline = Date.now() + portWaitMs;
+  let result: Awaited<ServerHandle["started"]>;
+  for (;;) {
+    server = await startServer({ entry: SERVER_ENTRY, webDir: WEB_DIR, dataDir, port: PORT, env: serverEnv, logFile: logFile() });
+    result = await server.started;
+    if (result.ok || result.reason !== "port-in-use" || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
   if (result.ok) {
     server.onExit((code, signal) => void onServerDied(code, signal));
     server.onNotify(notify);

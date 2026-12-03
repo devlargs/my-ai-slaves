@@ -4,7 +4,7 @@ import type { DesktopUpdateState } from "@my-ai-slaves/shared";
 import { fetchGitHubJson, fetchSmallAsset, downloadVerified, HttpStatusError } from "./download";
 import { createUpdateDir, installUpdate, installerPathIn, removeStaleUpdates } from "./install";
 
-export { isQuittingForUpdate } from "./install";
+export { consumeUpdateRestart, isQuittingForUpdate } from "./install";
 import {
   isIntelBuildOnAppleSilicon,
   combineReleaseAnswers,

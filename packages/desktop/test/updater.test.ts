@@ -14,6 +14,13 @@ import {
   resolveUpdateFromReleases,
   sendsToken,
 } from "../src/updater/release";
+import {
+  isFreshUpdateRestart,
+  UPDATE_FORCE_EXIT_MS,
+  UPDATE_PORT_WAIT_MS,
+  UPDATE_RESTART_MAX_AGE_MS,
+  updateRestartMarker,
+} from "../src/updater/restart";
 import { singleFlight } from "../src/updater/single-flight";
 import { downloadProblem, isRedirectStatus, parseContentLength } from "../src/updater/verify";
 import { isNewerVersion, isSameVersion, parseVersion } from "../src/updater/version";
@@ -288,5 +295,22 @@ describe("singleFlight", () => {
     const c = flight.run();
     release();
     expect(await c).toBe(2);
+  });
+});
+
+describe("update restart marker", () => {
+  const now = 1_800_000_000_000;
+  it("is fresh right after the old app quit for an update", () => {
+    expect(isFreshUpdateRestart(updateRestartMarker(now - 5_000), now)).toBe(true);
+  });
+  it("is ignored when missing, unreadable or left over from long ago", () => {
+    expect(isFreshUpdateRestart(null, now)).toBe(false);
+    expect(isFreshUpdateRestart("not json", now)).toBe(false);
+    expect(isFreshUpdateRestart(JSON.stringify({ at: "x" }), now)).toBe(false);
+    expect(isFreshUpdateRestart(updateRestartMarker(now - UPDATE_RESTART_MAX_AGE_MS), now)).toBe(false);
+  });
+  it("outwaits the old server's stop: the force-exit and the port wait are longer than its 20 s", () => {
+    expect(UPDATE_FORCE_EXIT_MS).toBeGreaterThan(20_000);
+    expect(UPDATE_PORT_WAIT_MS).toBeGreaterThan(UPDATE_FORCE_EXIT_MS);
   });
 });
