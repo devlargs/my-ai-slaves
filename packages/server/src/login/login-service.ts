@@ -68,6 +68,11 @@ export class LoginService {
     return session.state;
   }
 
+  /** The account a login session is for (undefined once it's gone). */
+  accountOf(loginId: string): string | undefined {
+    return this.sessions.get(loginId)?.state.accountId;
+  }
+
   async start(accountId: string): Promise<LoginState> {
     const account = await this.accounts.get(accountId);
     if (account.blocked) throw conflict(account.blocked);

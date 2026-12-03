@@ -258,6 +258,48 @@ describe("hidden repos and subscriptions through the routes", () => {
     expect((await t.api("GET", `/api/tasks/${hiddenTask.id}/history`)).status).toBe(200);
   });
 
+  it("404 for every per-account and per-login route of a hidden subscription", async () => {
+    const t = await app();
+    await t.accounts.create("secretacct", "claude-code");
+    await t.accounts.create("shownacct", "claude-code");
+    const login = await t.api("POST", "/api/accounts/secretacct/login");
+    expect(login.status).toBe(200);
+    const loginId = login.body.loginId as string;
+    expect((await t.api("GET", `/api/logins/${loginId}`)).status).toBe(200);
+
+    expect((await t.api("PUT", "/api/visibility", { kind: "account", id: "secretacct", hidden: true })).status).toBe(200);
+    expect((await t.api("GET", "/api/accounts")).body.map((a: { id: string }) => a.id)).toEqual(["shownacct"]);
+    const calls: Array<["GET" | "POST" | "DELETE", string, unknown?]> = [
+      ["POST", "/api/accounts/secretacct/check"],
+      ["POST", "/api/accounts/secretacct/clear-limit"],
+      ["POST", "/api/accounts/secretacct/login"],
+      ["DELETE", "/api/accounts/secretacct"],
+      ["GET", `/api/logins/${loginId}`],
+      ["POST", `/api/logins/${loginId}/code`, { code: "abc" }],
+      ["POST", `/api/logins/${loginId}/cancel`],
+    ];
+    for (const [method, url, body] of calls) {
+      const res = await t.api(method, url, body);
+      expect([url, res.status]).toEqual([url, 404]);
+      expect(JSON.stringify(res.body)).not.toContain("hidden");
+    }
+    // Still there, untouched.
+    expect((await t.accounts.get("secretacct")).hidden).toBe(true);
+
+    // Taking a hidden one's name answers exactly as taking a shown one's.
+    const takenHidden = await t.api("POST", "/api/accounts", { label: "secretacct", provider: "claude-code" });
+    const takenShown = await t.api("POST", "/api/accounts", { label: "shownacct", provider: "claude-code" });
+    expect(takenHidden.status).toBe(409);
+    expect(takenShown.status).toBe(409);
+    expect(takenHidden.body.error.replace("secretacct", "X")).toBe(takenShown.body.error.replace("shownacct", "X"));
+    expect(takenHidden.body.error).not.toContain("exists");
+
+    // Shown again: everything answers as before.
+    await t.api("PUT", "/api/visibility", { kind: "account", id: "secretacct", hidden: false });
+    expect((await t.api("GET", `/api/logins/${loginId}`)).status).toBe(200);
+    expect((await t.api("POST", "/api/accounts/secretacct/clear-limit")).status).toBe(200);
+  });
+
   it("hiding a repo closes its task and script views already open, and nothing more of theirs is sent", async () => {
     const t = await app();
     await t.accounts.create("work", "claude-code");

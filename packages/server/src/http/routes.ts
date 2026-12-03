@@ -120,8 +120,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     if (reason) return reply.code(423).send({ error: reason, locked: true });
   });
 
-  // Hidden repos and their tasks (Settings → Security) don't exist for the page: every route that
-  // takes a repo or task id answers 404 for them (one hook, so a new route can't forget it).
+  // Hidden repos, their tasks and hidden subscriptions (Settings → Security) don't exist for the page:
+  // every route that takes a repo, task, account or login id answers 404 for them (one hook, so a new route can't forget it).
   app.addHook("preHandler", async (req) => {
     const route = req.routeOptions.url ?? "";
     const id = (req.params as { id?: string } | undefined)?.id;
@@ -130,6 +130,11 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     if (id === NO_REPO && route === "/api/repos/:id/skills") return;
     if (route === "/api/repos/:id" || route.startsWith("/api/repos/:id/")) await repos.getShown(id);
     else if (route.startsWith("/api/tasks/:id/") && !(await queue.isShown(id))) throw notFound(`Task "${id}" is not in the queue or History.`);
+    else if (route === "/api/accounts/:id" || route.startsWith("/api/accounts/:id/")) await accounts.getShown(id);
+    else if (route === "/api/logins/:id" || route.startsWith("/api/logins/:id/")) {
+      const accountId = logins.accountOf(id);
+      if (accountId && (await accounts.get(accountId).catch(() => null))?.hidden) throw notFound("That login session has ended. Start a new one.");
+    }
   });
 
   app.get("/api/session", async () => ({ ok: true, dataDir: stores.paths.root }));

@@ -138,6 +138,13 @@ export class AccountService {
     return account;
   }
 
+  /** An account the app may show: a hidden one (Settings → Security) answers like one that doesn't exist. */
+  async getShown(id: string): Promise<Account> {
+    const account = await this.get(id);
+    if (account.hidden) throw notFound(`No account "${id}".`);
+    return account;
+  }
+
   async publish(): Promise<void> {
     this.broadcaster.accountsUpdated(await this.list());
   }
@@ -157,7 +164,8 @@ export class AccountService {
       }
     }
     const accounts = await this.listRaw();
-    if (accounts.some((a) => a.id === label)) throw conflict(`An account named "${label}" already exists.`);
+    // Worded the same whether the taken name is shown or hidden, so it never tells a hidden one exists.
+    if (accounts.some((a) => a.id === label)) throw conflict(`The name "${label}" is already taken. Pick another one.`);
     const cli = provider === "claude-code" ? "Claude Code" : "Cursor";
     if (host && accounts.some((a) => a.host === host && a.provider === provider)) {
       throw conflict(`${host} already has a ${cli} account. It uses the server's own login, so one is enough.`);
