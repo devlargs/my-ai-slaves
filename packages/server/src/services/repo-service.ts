@@ -100,13 +100,14 @@ export class RepoService {
 
   /**
    * The other repos of a cross-repo task: registered, not the main one, and on the same machine
-   * (one CLI run reaches them all). Returned in the order given, duplicates dropped.
+   * (one CLI run reaches them all). Returned in the order given, duplicates dropped. A hidden one
+   * (Settings → Security) answers like one that doesn't exist.
    */
   async extras(main: Repo, ids: string[] | undefined): Promise<Repo[]> {
     const wanted = [...new Set(ids ?? [])].filter((id) => id !== main.id);
     const extras: Repo[] = [];
     for (const id of wanted) {
-      const repo = await this.get(id);
+      const repo = await this.getShown(id);
       if ((repo.host ?? null) !== (main.host ?? null)) {
         const where = (r: Repo) => (r.host ? `on ${r.host}` : `on ${THIS_MACHINE}`);
         throw badRequest(`${repo.name} is ${where(repo)} but ${main.name} is ${where(main)}. A task's repos must be on the same machine.`);
@@ -213,7 +214,8 @@ export class RepoService {
 
     const repos = await this.list();
     const existing = repos.find((r) => r.path === top && (r.host ?? null) === host);
-    if (existing) throw conflict(`Already registered as "${existing.id}".`);
+    // A hidden repo (Settings → Security) is never named: the conflict doesn't say which one it is.
+    if (existing) throw conflict(existing.hidden ? "That folder is already registered." : `Already registered as "${existing.id}".`);
 
     const base = slugify(name, 60) || "repo";
     let id = base;

@@ -159,6 +159,27 @@ describe("hidden repos and subscriptions through the routes", () => {
     expect((await t.api("GET", `/api/repos/${shown.id}/graph`)).status).toBe(200);
     expect((await t.api("GET", `/api/repos/${shown.id}/prompts`)).status).toBe(200);
     expect((await t.api("POST", "/api/prompt/preview", { repo: secret.id, message: "hi" })).status).toBe(404);
+    expect((await t.api("POST", "/api/prompt/preview", { repo: shown.id, extraRepos: [secret.id], message: "hi" })).status).toBe(404);
+
+    // Neither as the main repo nor as another repo can a hidden one be queued.
+    const queuedBefore = (await t.stores.queue.read()).tasks.length;
+    for (const body of [
+      { repo: secret.id, message: "sneak in" },
+      { repo: shown.id, extraRepos: [secret.id], message: "sneak in" },
+      { repo: shown.id, extraRepos: [secret.id], message: "sneak in", draft: true },
+    ]) {
+      const res = await t.api("POST", "/api/tasks", body);
+      expect(res.status).toBe(404);
+    }
+    expect((await t.stores.queue.read()).tasks.length).toBe(queuedBefore);
+
+    // Registering its folder again is refused without naming it.
+    const again = await t.api("POST", "/api/repos", { path: secret.path });
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).not.toContain(secret.id);
+    expect(JSON.stringify(again.body)).not.toContain("secret");
+    // A shown repo's conflict still says which one it is.
+    expect(JSON.stringify((await t.api("POST", "/api/repos", { path: shown.path })).body)).toContain(shown.id);
 
     const taskRoutes: [method: "GET" | "POST", path: string, body?: unknown][] = [
       ["GET", "/history"],

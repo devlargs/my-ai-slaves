@@ -560,7 +560,8 @@ export class QueueService {
       throw badRequest("The task message is empty. Type a message, attach a file or bind a saved prompt.");
     }
     const bare = req.repo === NO_REPO;
-    const repo = bare ? noRepo() : await this.deps.repos.get(req.repo);
+    // A hidden repo (Settings → Security) answers like one that doesn't exist, as the main repo or another one.
+    const repo = bare ? noRepo() : await this.deps.repos.getShown(req.repo);
     const override = req.accountOverride || null;
     const draft = req.draft === true;
     if (override && (await this.deps.accounts.get(override)).hidden) throw notFound(`No account "${override}".`);

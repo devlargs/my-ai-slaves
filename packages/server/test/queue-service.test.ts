@@ -1444,12 +1444,19 @@ describe("Hidden repos and subscriptions (Settings → Security)", () => {
     await queue.markFinished(done.id);
     expect((await queue.history()).map((h) => h.taskId)).toEqual([done.id]);
 
+    // Queued before the repo was hidden (a draft never runs; it's made pending once the repo is hidden).
+    const waiting = await queue.create({ repo: repo.id, message: "second", draft: true });
     await repos.setHidden(repo.id, true);
     expect(await repos.listViews()).toEqual([]);
     expect(await queue.history()).toEqual([]);
     expect((await queue.historyPage(0, 50)).total).toBe(0);
+    // A hidden repo can't be queued on, as the main repo or another one.
+    await expect(queue.create({ repo: repo.id, message: "third" })).rejects.toThrow(/No repo/);
 
-    const waiting = await queue.create({ repo: repo.id, message: "second" });
+    await stores.queue.update((q) => {
+      const task = q.tasks.find((t) => t.id === waiting.id);
+      if (task) task.status = "pending";
+    });
     await queue.tick();
     expect(await queue.list()).toEqual([]);
     const stored = async () => (await stores.queue.read()).tasks.find((t) => t.id === waiting.id);
