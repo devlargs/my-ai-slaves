@@ -779,7 +779,10 @@ export function fromReflog(entry: ReflogEntry, before: string): Action | null {
     if (!safeRef(from) || !safeRef(to) || from === to) return null;
     return { kind: "checkout", from, to, label: `checkout ${to.length >= 40 ? to.slice(0, 7) : to}` };
   }
-  if (after === before || /rebase/.test(s)) return null;
+  // Only a real rebase step ends the history: `rebase (finish): …`, `rebase -i (pick): …`, and a pull that
+  // rebased (`pull --rebase (start): …`, or `pull (finish): …` with pull.rebase set). A commit or merge that
+  // merely mentions "rebase" is undoable like any other.
+  if (after === before || /^rebase\b|^pull\b[^:]*(?:--rebase|\([^)]*\))/.test(s)) return null;
   const commit = /^commit(?: \(amend\))?: (.*)$/.exec(s);
   if (commit) return { kind: "reset", mode: "soft", before, after, label: `commit "${commit[1]}"` };
   const other = /^(pull|merge [^:]+|merge|reset|cherry-pick|revert|commit \(merge\)|commit \(cherry-pick\))\b/.exec(s);

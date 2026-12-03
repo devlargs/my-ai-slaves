@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Repo } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
-import { RepoActions } from "../src/services/repo-actions";
+import { fromReflog, RepoActions } from "../src/services/repo-actions";
 import { tempDir } from "./helpers";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -299,5 +299,27 @@ describe("RepoActions", () => {
       await new RepoActions().unstage(repo, null);
       expect(sh(path, "diff", "--cached", "--name-only")).toBe("");
     });
+  });
+});
+
+describe("fromReflog (#88)", () => {
+  const before = "a".repeat(40);
+  const after = "b".repeat(40);
+  const step = (subject: string) => fromReflog({ id: "HEAD@{0}", hash: after, subject }, before);
+
+  it("undoes a commit or merge that only mentions rebase", () => {
+    expect(step("commit: fix rebase dialog")).toMatchObject({ kind: "reset", mode: "soft", label: 'commit "fix rebase dialog"' });
+    expect(step("merge rebase-fix: Merge made by the 'ort' strategy.")).toMatchObject({ kind: "reset", mode: "keep", label: "merge rebase-fix" });
+    expect(step("commit: add x")).toMatchObject({ kind: "reset", mode: "soft" });
+    expect(step("pull: Fast-forward")).toMatchObject({ kind: "reset", mode: "keep", label: "pull" });
+  });
+
+  it("stops at a real rebase step", () => {
+    expect(step("rebase (finish): returning to refs/heads/main")).toBeNull();
+    expect(step("rebase -i (finish): returning to refs/heads/main")).toBeNull();
+    expect(step("rebase (pick): add x")).toBeNull();
+    expect(step("pull --rebase (finish): returning to refs/heads/main")).toBeNull();
+    expect(step("pull --rebase origin main (pick): add x")).toBeNull();
+    expect(step("pull (finish): returning to refs/heads/main")).toBeNull();
   });
 });
