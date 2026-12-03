@@ -44,7 +44,7 @@ interface Received {
   prompt: string;
 }
 
-async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Broadcaster = nullBroadcaster) {
+async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Broadcaster = nullBroadcaster, schedulerRetryMs?: number) {
   await chmod(FAKE_CLAUDE, 0o755);
   await chmod(FAKE_CURSOR, 0o755);
   const dir = await tempDir();
@@ -87,6 +87,7 @@ async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Br
     broadcaster,
     attachments,
     prompts,
+    schedulerRetryMs,
   });
   await queue.init();
   return { dir, stores, accounts, repos, queue, repo, attachments, prompts, received };
@@ -598,6 +599,23 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     } finally {
       delete process.env.SLAVES_ASK_DIR;
     }
+  });
+
+  it("retries a scheduler pass that threw, so a pending task still starts with nothing else waking the queue", async () => {
+    const { queue, stores, repo } = await setup(undefined, undefined, 50);
+    // queue.json briefly unreadable (a sync client holding it on Windows): the scheduler's first read fails.
+    const read = stores.queue.read.bind(stores.queue);
+    let failures = 0;
+    stores.queue.read = () => {
+      if (failures === 0 && new Error().stack?.includes("schedule")) {
+        failures += 1;
+        return Promise.reject(Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }));
+      }
+      return read();
+    };
+    const created = await queue.create({ repo: repo.id, message: "after a hiccup" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    expect(failures).toBe(1);
   });
 
   it("refuses a model that could be read as a flag", () => {

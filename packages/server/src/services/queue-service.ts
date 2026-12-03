@@ -147,7 +147,12 @@ export interface QueueDeps {
   attachments: AttachmentStore;
   prompts: PromptLibrary;
   now?: () => Date;
+  /** First wait before a scheduler pass that threw is tried again (doubling, at most 60 s). Default 5 s. */
+  schedulerRetryMs?: number;
 }
+
+/** The longest wait between retries of a scheduler pass that threw. */
+const MAX_SCHEDULER_RETRY_MS = 60 * 1000;
 
 /** The repo's committer, else the default committer, else null (your git config). */
 export const identityOf = (repo: Repo, settings: SettingsFile) => {
@@ -207,6 +212,8 @@ export class QueueService {
   private ticking = false;
   private tickAgain = false;
   private timer: NodeJS.Timeout | null = null;
+  /** Scheduler passes that threw in a row: the next retry waits 5 s, doubling up to 60 s (reset by a pass that works). */
+  private failedPasses = 0;
   /** Set by shutdown(): nothing new starts (queued tasks, replies, fallbacks), runs being started don't spawn. */
   private stopping = false;
   /** startRun calls in flight, so shutdown can wait for them to settle. */
@@ -1150,11 +1157,34 @@ export class QueueService {
         this.tickAgain = false;
         await this.schedule();
       } while (this.tickAgain);
+      this.failedPasses = 0;
     } catch (error) {
       console.error(`[queue] scheduler error: ${(error as Error).stack ?? error}`);
+      await this.retryAfterError();
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * A pass that threw (say queue.json briefly locked by a sync client on Windows) may have left pending
+   * tasks unstarted, and nothing else would look at them again: try again with backoff while any are pending.
+   */
+  private async retryAfterError(): Promise<void> {
+    if (this.stopping) return;
+    // Unreadable queue: assume tasks are waiting. Read fine and nothing pending: no retry needed.
+    const tasks = await this.stores.queue.read().then((q) => q.tasks, () => null);
+    if (this.stopping) return;
+    if (tasks && !tasks.some((t) => t.status === "pending")) {
+      this.failedPasses = 0;
+      return;
+    }
+    const base = this.deps.schedulerRetryMs ?? 5000;
+    const delay = Math.min(base * 2 ** this.failedPasses, MAX_SCHEDULER_RETRY_MS);
+    this.failedPasses += 1;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.tick(), delay);
+    this.timer.unref?.();
   }
 
   private async schedule(): Promise<void> {
