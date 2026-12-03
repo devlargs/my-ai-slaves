@@ -87,7 +87,8 @@ packages/desktop  Electron 45 shell (main.ts, preload.ts): picks the data folder
                   <userData>/desktop.json), forks the bundled server on Electron's Node
                   (ELECTRON_RUN_AS_NODE, SLAVES_DATA_DIR/SLAVES_PORT/SLAVES_WEB_DIR), loads the same UI,
                   pulls the login shell's PATH on macOS (shell-env.ts), and src/updater/ (in-app updates
-                  from GitHub Releases, sha256-verified; no token unless GitHub rate-limits, then GH_TOKEN/GITHUB_TOKEN
+                  from GitHub Releases: installed only when the installer's `.sig` verifies against the Ed25519 key pinned in
+                  updater/signature.ts (release.yml's `sign` job, secret UPDATE_SIGNING_KEY, scripts/sign-update.mjs), then sha256-verified; no token unless GitHub rate-limits, then GH_TOKEN/GITHUB_TOKEN
                   or `gh auth token`;
                   downloads are picked for the Mac's real chip, and an Intel build running under Rosetta
                   offers to replace itself with the Apple Silicon one).

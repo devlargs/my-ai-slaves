@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { app } from "electron";
 import type { DesktopUpdateState } from "@my-ai-slaves/shared";
-import { fetchGitHubJson, downloadVerified, HttpStatusError } from "./download";
+import { fetchGitHubJson, fetchSmallAsset, downloadVerified, HttpStatusError } from "./download";
 import { createUpdateDir, installUpdate, installerPathIn, removeStaleUpdates } from "./install";
 
 export { isQuittingForUpdate } from "./install";
@@ -17,17 +17,20 @@ import {
   releasePageUrl,
   resolveUpdateFromReleases,
 } from "./release";
+import { MAX_SIGNATURE_BYTES, verifyUpdateSignature } from "./signature";
 import { singleFlight } from "./single-flight";
 
 // In-app updater, ported from Largs Hub: checks the newest GitHub releases of
-// devlargs/my-ai-slaves, downloads the installer for this machine, verifies it
-// against the sha256 GitHub publishes for the asset, and runs it (NSIS on
+// devlargs/my-ai-slaves, checks the installer's Ed25519 signature (`.sig` asset) against the
+// key pinned in signature.ts, downloads it, verifies it against the signed sha256
+// (which GitHub also publishes for the asset), and runs it (NSIS on
 // Windows, a swap-and-relaunch script on macOS). The main process owns the
 // whole state; the web UI gets a read-only copy on every change and can only
 // ask to check or install, never say what to download.
 //
 //   version.ts       version parsing and comparison (pure)
-//   release.ts       picking the asset and checksum from a release (pure)
+//   release.ts       picking the asset, checksum and signature from a release (pure)
+//   signature.ts     the pinned signing key and signature check (pure)
 //   verify.ts        redirect, size and checksum rules (pure)
 //   paths.ts         where a download goes, what cleanup removes (pure)
 //   mac-update.ts    the macOS swap script (pure)
@@ -123,8 +126,8 @@ export function createUpdater(deps: UpdaterDeps): Updater {
         set({ status: "latest", newVersion: null, releaseUrl: null, checkedAt });
       } else {
         set({
-          // No checksum means nothing to verify the download against: download it by hand.
-          status: update.sha256 ? "available" : "manual",
+          // No checksum or no signature means nothing to vouch for the download: download it by hand.
+          status: update.sha256 && update.signatureUrl ? "available" : "manual",
           newVersion: update.version,
           releaseUrl: releasePageUrl(update.version),
           checkedAt,
@@ -142,7 +145,9 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     // An unpackaged run (`npm run desktop`) is plain Electron.app: nothing of ours to replace.
     if (!app.isPackaged) throw new Error("Updates install only in the packaged app.");
     if (!update) throw new Error("No update available. Check for updates first.");
-    if (!update.sha256) throw new Error("This update has no checksum to verify; download it from the release page.");
+    const { sha256, signatureUrl } = update;
+    if (!sha256) throw new Error("This update has no checksum to verify; download it from the release page.");
+    if (!signatureUrl) throw new Error("This update has no signature to verify; download it from the release page.");
     set({ status: "downloading", percent: 0, error: null });
     const dir = await createUpdateDir();
     currentUpdateDir = dir;
@@ -155,17 +160,30 @@ export function createUpdater(deps: UpdaterDeps): Updater {
           set({ percent });
         }
       };
+      // The signature first: GitHub's sha256 comes from the same release as the download, so it
+      // only counts once the key pinned in this app has signed it (for this asset and version).
+      let signature: string;
       try {
-        await downloadVerified(update.url, update.sha256, filePath, null, onProgress);
+        signature = await fetchSmallAsset(signatureUrl, null, MAX_SIGNATURE_BYTES);
+      } catch (err) {
+        const token = err instanceof HttpStatusError && isRateLimited(err.status) ? await deps.getToken() : null;
+        if (!token) throw err;
+        signature = await fetchSmallAsset(signatureUrl, token, MAX_SIGNATURE_BYTES);
+      }
+      if (!verifyUpdateSignature({ assetName: update.assetName, version: update.version, sha256 }, signature)) {
+        throw new Error("the installer's signature doesn't match this app's signing key, so it wasn't installed");
+      }
+      try {
+        await downloadVerified(update.url, sha256, filePath, null, onProgress);
       } catch (err) {
         // Only a rate-limited download is retried, and only with a token to retry with.
         const token = err instanceof HttpStatusError && isRateLimited(err.status) ? await deps.getToken() : null;
         if (!token) throw err;
         last = -1;
-        await downloadVerified(update.url, update.sha256, filePath, token, onProgress);
+        await downloadVerified(update.url, sha256, filePath, token, onProgress);
       }
       set({ status: "installing", percent: 100 });
-      await installUpdate(filePath, update.sha256);
+      await installUpdate(filePath, sha256);
     } catch (err) {
       currentUpdateDir = null;
       await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});

@@ -1,3 +1,4 @@
+import { SIGNATURE_SUFFIX } from "./signature";
 import { isNewerVersion, isSameVersion } from "./version";
 
 // Reading GitHub's releases: which asset to install, where it
@@ -113,13 +114,21 @@ export function sendsToken(rawUrl: string): boolean {
  */
 export interface PendingUpdate {
   version: string;
+  /** The installer asset's name, which its signature covers. */
+  assetName: string;
   url: string;
   /**
    * Lowercase hex sha256 the download must match, or null when GitHub gave
-   * none. Such an update is offered for manual download only, never installed:
-   * the builds aren't signed, so the checksum is all that vouches for them.
+   * none. Such an update is offered for manual download only, never installed.
    */
   sha256: string | null;
+  /**
+   * API URL of the installer's `.sig` asset, or null when the release has none.
+   * Without one the update is offered for manual download only: the sha256 comes
+   * from the same release metadata as the download, so only the signature (made
+   * with the key pinned in signature.ts) shows the installer is genuine.
+   */
+  signatureUrl: string | null;
 }
 
 /** The hex sha256 from a GitHub asset digest ("sha256:<64 hex>"), or null. */
@@ -127,6 +136,14 @@ export function parseSha256Digest(digest: unknown): string | null {
   if (typeof digest !== "string") return null;
   const match = /^sha256:([0-9a-f]{64})$/i.exec(digest.trim());
   return match ? match[1]!.toLowerCase() : null;
+}
+
+/** The API URL of `<assetName>.sig` in the same release, or null when there is none (or it isn't this repo's). */
+export function signatureAssetUrl(assets: unknown, assetName: string): string | null {
+  if (!Array.isArray(assets)) return null;
+  const sig = assets.find((a) => a?.name === `${assetName}${SIGNATURE_SUFFIX}`) as ReleaseAsset | undefined;
+  const url = sig?.url;
+  return typeof url === "string" && url.startsWith(ASSET_API_PREFIX) && isAllowedUpdateUrl(url) ? url : null;
 }
 
 /** The GitHub page of a release, for downloading it by hand. */
@@ -158,9 +175,15 @@ export function resolveUpdate(
   if (!wanted) return null;
   const asset = pickUpdateAsset(assets, platform, arch);
   const url = asset?.url;
-  if (!url?.startsWith(ASSET_API_PREFIX) || !isAllowedUpdateUrl(url)) return null;
-  // GitHub publishes a sha256 digest per release asset
-  return { version: latest, url, sha256: parseSha256Digest(asset?.digest) };
+  if (!asset || !url?.startsWith(ASSET_API_PREFIX) || !isAllowedUpdateUrl(url)) return null;
+  return {
+    version: latest,
+    assetName: asset.name,
+    url,
+    // GitHub publishes a sha256 digest per release asset
+    sha256: parseSha256Digest(asset.digest),
+    signatureUrl: signatureAssetUrl(assets, asset.name),
+  };
 }
 
 /**

@@ -77,8 +77,10 @@ describe("the Intel build on an Apple Silicon Mac (Rosetta)", () => {
   it("offers the Apple Silicon build of the version it already has, but never an older one", () => {
     expect(resolveUpdate(release(), "0.2.0", "darwin", "arm64", { sameVersion: true })).toEqual({
       version: "0.2.0",
+      assetName: armDmg.name,
       url: armDmg.url,
       sha256: null,
+      signatureUrl: null,
     });
     expect(resolveUpdate(release(), "0.3.0", "darwin", "arm64", { sameVersion: true })).toBeNull();
     // Without it (the right build already), the same version is no update.
@@ -133,11 +135,23 @@ describe("resolveUpdateFromReleases", () => {
 
 describe("resolveUpdate", () => {
   it("offers a newer release's installer with its checksum", () => {
-    expect(resolveUpdate(release(), "0.1.66", "win32", "x64")).toEqual({ version: "0.2.0", url: exe.url, sha256: SHA });
+    expect(resolveUpdate(release(), "0.1.66", "win32", "x64")).toEqual({
+      version: "0.2.0",
+      assetName: exe.name,
+      url: exe.url,
+      sha256: SHA,
+      signatureUrl: null,
+    });
   });
 
   it("picks the Mac's own DMG, with no checksum when GitHub gave none", () => {
-    expect(resolveUpdate(release(), "0.1.0", "darwin", "arm64")).toEqual({ version: "0.2.0", url: armDmg.url, sha256: null });
+    expect(resolveUpdate(release(), "0.1.0", "darwin", "arm64")).toEqual({
+      version: "0.2.0",
+      assetName: armDmg.name,
+      url: armDmg.url,
+      sha256: null,
+      signatureUrl: null,
+    });
     expect(resolveUpdate(release(), "0.1.0", "darwin", "x64")?.url).toBe(intelDmg.url);
   });
 

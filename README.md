@@ -61,7 +61,8 @@ that, **install from Terminal instead of the browser**:
 curl -fsSL https://raw.githubusercontent.com/devlargs/my-ai-slaves/main/scripts/install-mac.sh | bash
 ```
 
-It downloads the latest DMG for your Mac's chip, checks it against the sha256 GitHub publishes,
+It downloads the latest DMG for your Mac's chip, checks it against the sha256 GitHub publishes
+(which only shows the download is intact, not that the release is genuine: see [Updates](#updates)),
 puts the app in **Applications** (asking for your password only if that folder needs it), and opens
 it. `curl` doesn't add the quarantine flag a browser does, so macOS has nothing to ask. Run it again
 any time to reinstall or update; updates installed from inside the app don't trigger the dialog either.
@@ -82,9 +83,28 @@ The installer isn't code-signed, so SmartScreen may block it. Click **More info 
 
 ## Updates
 
-The app checks GitHub Releases and can update itself (each download is sha256-verified). Use
-**Check for updates** in the sidebar. Releases are read without a GitHub token; only when GitHub
+The app checks GitHub Releases and can update itself. Use **Check for updates** in the sidebar. Releases are read without a GitHub token; only when GitHub
 rate-limits the request does the app retry with your `GH_TOKEN` / `GITHUB_TOKEN` or GitHub CLI login.
+
+**What an update's checks prove.** The builds aren't code-signed (macOS: ad-hoc only, not notarized;
+Windows: no Authenticode), so the app checks two things before it installs anything:
+
+- **Signature.** Release CI signs each installer with an Ed25519 key. The app ships with the public
+  key, and it installs an update only when the installer's `.sig` (the signature over its file name,
+  version and sha256) checks out against that key. The private key exists only in a CI secret, and
+  only the job that signs gets it. That job runs no npm install and has no token that can publish.
+  So someone who can only change release assets (a leaked release token, a hijacked upload) can't
+  get an installer accepted: replaced bytes change the sha256, and they can't sign the new one. A
+  release with no signature, or one that doesn't check out, is never installed. The app offers it
+  for download by hand instead.
+- **sha256.** The download must match the sha256 GitHub publishes for the asset, which is also the
+  one the signature covers, and it's hashed again just before it runs.
+
+**What they don't prove:** that the code itself is safe. Someone who can change this repository's
+workflows or secrets can get their own code built and signed. The sha256 on its own only shows the
+file matches what the release lists, since whoever can replace an asset sets its digest too. The
+first install (the DMG or `.exe` from the release page, or `install-mac.sh`) is checked only against
+GitHub's sha256, so it trusts GitHub and this repository. Each update after that is signature-checked.
 
 ## Security model
 

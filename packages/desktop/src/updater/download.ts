@@ -151,3 +151,52 @@ export async function fetchGitHubJson(url: string, token: string | null): Promis
   const response = await fetch(url, { headers, cache: "no-store", signal: AbortSignal.timeout(IDLE_TIMEOUT_MS) });
   return { status: response.status, body: response.ok ? await response.json() : null };
 }
+
+/**
+ * Downloads a small release asset (an installer's `.sig`) as text, through the same allowlisted
+ * redirects as downloadVerified (only the API host gets the token). Rejects past `maxBytes`.
+ */
+export function fetchSmallAsset(url: string, token: string | null, maxBytes: number): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const follow = (hopUrl: string, redirectsLeft: number) => {
+      if (!isAllowedUpdateUrl(hopUrl)) {
+        reject(new Error("Update download blocked: untrusted or non-https URL"));
+        return;
+      }
+      const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: "application/octet-stream" };
+      if (token && sendsToken(hopUrl)) headers.Authorization = `Bearer ${token}`;
+      const req = https.get(hopUrl, { headers }, (res) => {
+        if (isRedirectStatus(res.statusCode)) {
+          res.resume();
+          const location = res.headers.location;
+          if (redirectsLeft <= 0 || !location) reject(new Error("Update download failed: too many redirects"));
+          else follow(new URL(location, hopUrl).href, redirectsLeft - 1);
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new HttpStatusError(res.statusCode));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > maxBytes) {
+            req.destroy(new Error("Update signature is too large"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          if (res.complete) resolve(Buffer.concat(chunks).toString("utf8"));
+          else reject(new Error("Update download interrupted"));
+        });
+        res.on("error", reject);
+      });
+      req.setTimeout(IDLE_TIMEOUT_MS, () => req.destroy(new Error("Update download timed out")));
+      req.on("error", reject);
+    };
+    follow(url, MAX_REDIRECTS);
+  });
+}
