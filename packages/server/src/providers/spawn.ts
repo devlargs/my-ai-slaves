@@ -29,6 +29,8 @@ export interface StreamParser {
 }
 
 const STDERR_TAIL_BYTES = 4096;
+/** How long a CLI's output may keep arriving after it has exited before the run stops waiting for it. */
+const STDIO_GRACE_MS = 2000;
 
 export interface Launch {
   command: string;
@@ -129,6 +131,10 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
   const exited = new Promise<ExitInfo>((resolve) => {
     let spawnError: string | null = null;
     let spawnCause: ExitInfo["spawnCause"];
+    let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => resolve({ code: exitCode, signal: exitSignal, spawnError, spawnCause });
     child.on("error", (error) => {
       // Node says ENOENT for a missing working folder too: name the folder then, not the CLI.
       const folderGone = launch.cwd !== undefined && !existsSync(launch.cwd);
@@ -140,7 +146,25 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
           : error.message;
       if (child.exitCode === null && child.pid === undefined) resolve({ code: null, signal: null, spawnError, spawnCause });
     });
-    child.on("close", (code, signal) => resolve({ code, signal, spawnError, spawnCause }));
+    // The CLI itself has stopped: its result is in. 'close' waits for stdout and stderr to end as
+    // well, and a background process the agent started (a dev server, a `&` job, anything that
+    // inherited the pipe) can hold those open for good. So give the last output a moment to arrive,
+    // then stop waiting and let go of the pipes; otherwise the task stays "working" forever.
+    child.on("exit", (code, signal) => {
+      exitCode = code;
+      exitSignal = signal;
+      grace = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle();
+      }, STDIO_GRACE_MS);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(grace);
+      exitCode = code;
+      exitSignal = signal;
+      settle();
+    });
   });
 
   const done = exited.then((exit): RunResult => {
