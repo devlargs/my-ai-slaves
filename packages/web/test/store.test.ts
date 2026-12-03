@@ -1,6 +1,6 @@
 import type { StreamEvent } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
-import { type LiveState, applyEvent, emptyLive } from "@/lib/store";
+import { type LiveState, RAW_CAP, appendRaw, applyEvent, emptyLive, replaceRaw } from "@/lib/store";
 
 function reduce(events: StreamEvent[]): LiveState {
   const live = emptyLive();
@@ -78,5 +78,35 @@ describe("live output reduction", () => {
     applyEvent(live, { kind: "tool-end", callId: "t", ok: true, summary: "done" });
     expect(live.items[0]).not.toBe(before);
     expect(before).toMatchObject({ ok: null });
+  });
+});
+
+describe("raw lines", () => {
+  const lines = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ src: "stdout" as const, line: `l${from + i}` }));
+  // A row's key is rawStart + its index: it must name the same line before and after a flush.
+  const keyed = (live: LiveState) => new Map(live.raw.map((r, i) => [live.rawStart + i, r]));
+
+  it("keeps each line's sequence number through the cap", () => {
+    const live = emptyLive();
+    appendRaw(live, lines(0, RAW_CAP));
+    expect(live.rawStart).toBe(0);
+    const before = keyed(live);
+    appendRaw(live, lines(RAW_CAP, 7));
+    expect(live.raw).toHaveLength(RAW_CAP);
+    expect(live.rawStart).toBe(7);
+    expect(live.raw[0]?.line).toBe("l7");
+    for (const [key, line] of keyed(live)) {
+      if (before.has(key)) expect(line).toBe(before.get(key));
+    }
+    expect(keyed(live).get(RAW_CAP + 6)?.line).toBe(`l${RAW_CAP + 6}`);
+  });
+
+  it("numbers a replay after the lines it replaces", () => {
+    const live = emptyLive();
+    appendRaw(live, lines(0, 3));
+    replaceRaw(live, lines(0, RAW_CAP + 2));
+    expect(live.raw).toHaveLength(RAW_CAP);
+    expect(live.raw[0]?.line).toBe("l2");
+    expect(live.rawStart).toBe(5);
   });
 });

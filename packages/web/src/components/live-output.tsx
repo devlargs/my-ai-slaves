@@ -64,6 +64,7 @@ export function LiveOutput({
   const items = useStoreTransition((s) => s.live[taskId]?.items ?? NO_ITEMS, [taskId]);
   const streaming = useStoreTransition((s) => s.live[taskId]?.streaming ?? "", [taskId]);
   const rawLines = useStoreTransition((s) => (raw ? (s.live[taskId]?.raw ?? NO_RAW) : NO_RAW), [taskId, raw]);
+  const rawStart = useStoreTransition((s) => s.live[taskId]?.rawStart ?? 0, [taskId]);
   // Follows the output as it streams, unless you scroll up; scrolling back down follows again.
   const { ref: scrollRef, pin, release } = useStickToBottom<HTMLDivElement>(taskId);
 
@@ -127,8 +128,8 @@ export function LiveOutput({
           <pre className="flex min-h-full flex-col bg-paper-2 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-2">
             {showEarlier(hiddenRaw, RAW_WINDOW * 2, (step) => setRawLimit((n) => n + step))}
             {shownRaw.map((r, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: append-only
-              <RawRow key={hiddenRaw + i} line={r} />
+              // biome-ignore lint/suspicious/noArrayIndexKey: the line's sequence number, kept through the cap
+              <RawRow key={rawStart + hiddenRaw + i} line={r} />
             ))}
           </pre>
         ) : (

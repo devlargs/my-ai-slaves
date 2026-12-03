@@ -38,11 +38,31 @@ export interface LiveState {
   streaming: string;
   /** The CLI's raw lines: only filled while the task's "Raw output" view is open. */
   raw: RawLine[];
+  /**
+   * The sequence number of `raw[0]`: how many lines the cap has dropped before it. Line `raw[i]` is
+   * line `rawStart + i` for as long as it's kept, so rows can be keyed by it and survive the cap.
+   */
+  rawStart: number;
   lastStatus: { status: string; detail: string | null } | null;
 }
 
-const RAW_CAP = 5000;
-export const emptyLive = (): LiveState => ({ items: [], streaming: "", raw: [], lastStatus: null });
+export const RAW_CAP = 5000;
+export const emptyLive = (): LiveState => ({ items: [], streaming: "", raw: [], rawStart: 0, lastStatus: null });
+
+/** Appends raw lines, keeping the last RAW_CAP; lines that stay keep their sequence numbers. */
+export function appendRaw(live: LiveState, adds: RawLine[]): void {
+  const all = live.raw.concat(adds);
+  const dropped = Math.max(0, all.length - RAW_CAP);
+  live.raw = dropped > 0 ? all.slice(dropped) : all;
+  live.rawStart += dropped;
+}
+
+/** Replaces the raw lines with a replay (the last RAW_CAP of them), numbered after the ones it replaces. */
+export function replaceRaw(live: LiveState, raw: RawLine[]): void {
+  const dropped = Math.max(0, raw.length - RAW_CAP);
+  live.rawStart += live.raw.length + dropped;
+  live.raw = dropped > 0 ? raw.slice(dropped) : raw;
+}
 
 /**
  * Applies one event to a task's live state in place. Callers pass a draft whose `items` array is
@@ -247,12 +267,11 @@ function flushLive() {
   };
   // Raw lines are collected per task and appended with one copy, after the other changes.
   const rawAdds = new Map<string, RawLine[]>();
-  const appendRaw = (taskId: string) => {
+  const flushRaw = (taskId: string) => {
     const adds = rawAdds.get(taskId);
     if (!adds) return;
     rawAdds.delete(taskId);
-    const d = draft(taskId);
-    d.raw = [...d.raw, ...adds].slice(-RAW_CAP);
+    appendRaw(draft(taskId), adds);
   };
   for (const msg of batch) {
     const id = msg.taskId;
@@ -260,8 +279,8 @@ function flushLive() {
       case "task.replay": {
         // Everything streamed so far, again (the view just opened, or the socket reconnected).
         // Raw lines have their own replay, so the ones already here stay.
-        appendRaw(id);
-        const next: LiveState = { ...emptyLive(), raw: live[id]?.raw ?? [] };
+        flushRaw(id);
+        const next: LiveState = { ...emptyLive(), raw: live[id]?.raw ?? [], rawStart: live[id]?.rawStart ?? 0 };
         for (const e of msg.events) applyEvent(next, e);
         drafts.set(id, next);
         live[id] = next;
@@ -269,10 +288,10 @@ function flushLive() {
       }
       case "task.raw-replay":
         rawAdds.delete(id);
-        draft(id).raw = msg.raw.slice(-RAW_CAP);
+        replaceRaw(draft(id), msg.raw);
         break;
       case "task.event":
-        appendRaw(id); // keep raw lines and events in arrival order
+        flushRaw(id); // keep raw lines and events in arrival order
         applyEvent(draft(id), msg.event);
         break;
       case "task.raw": {
@@ -286,7 +305,7 @@ function flushLive() {
         break;
     }
   }
-  for (const id of [...rawAdds.keys()]) appendRaw(id);
+  for (const id of [...rawAdds.keys()]) flushRaw(id);
   // Unchanged items keep their array, so views selecting them don't re-render for a status or raw line.
   for (const [id, d] of drafts) {
     const before = state.live[id];
