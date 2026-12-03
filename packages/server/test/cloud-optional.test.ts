@@ -133,6 +133,12 @@ async function server(dataDir: string, options: { factory?: CloudStoreFactory; e
 async function copyPreSync(): Promise<string> {
   const dataDir = join(await tempDir(), "data");
   await cp(PRE_SYNC, dataDir, { recursive: true });
+  // A folder made on this computer: configDir is `join("cli-config", id)`, so `cli-config\id` on a PC.
+  // The fixture's `/` would make a PC open it as a Mac's folder (its own part in `.data/windows/`).
+  const file = join(dataDir, "accounts.json");
+  const data = JSON.parse(await readFile(file, "utf8")) as { accounts: { id: string; host: string | null; configDir: string }[] };
+  for (const a of data.accounts) if (!a.host) a.configDir = join("cli-config", a.id);
+  await writeFile(file, `${JSON.stringify(data, null, 2)}\n`);
   return dataDir;
 }
 
