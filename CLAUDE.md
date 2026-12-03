@@ -76,6 +76,9 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   A queue row's Edit (pencil; pending / running / interrupted / needs-review, no replies yet) takes a message sent
                   too soon back to the composer: QueueService.editAsDraft stops a running one, logs the task as discarded and puts a
                   draft with the same message, repos, prompts, files and picks in its place, opened in the composer.
+                  Each prompt in the live output has a timer (`user` event `at` → `run-end` event; History rebuilds both from
+                  the activity log), and the "Working…" row shows the prompt's elapsed time and when the CLI last wrote
+                  anything (`task.pulse`, at most every 5 s from the run's raw lines; warning colour after 2 min of silence).
                   A History task has the queue's Live / Diff / History tabs, read-only: its Live output is rebuilt by
                   the server from the task's activity log, and its diff uses the checkout recorded on its first run.
                   Its reply box puts the task back on the queue (QueueService.replyFromHistory, rebuilt from the

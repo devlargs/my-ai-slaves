@@ -36,7 +36,18 @@ export type ServerMessage =
   /** Progress of an in-app login (sent to `accounts` subscribers). */
   | { type: "login.updated"; login: LoginState }
   /** Sent right after subscribing to a task: everything streamed so far. */
-  | { type: "task.replay"; taskId: string; events: StreamEvent[] }
+  | {
+      type: "task.replay";
+      taskId: string;
+      events: StreamEvent[];
+      /** When the running CLI last wrote anything (epoch ms), if it is running. */
+      lastOutputAt?: number;
+    }
+  /**
+   * The running CLI wrote something (at most one every few seconds): it is still alive and working,
+   * even while nothing shows in the output (thinking, a slow tool).
+   */
+  | { type: "task.pulse"; taskId: string; at: number }
   | { type: "task.event"; taskId: string; event: StreamEvent }
   /** Sent right after subscribing to a task's raw lines: the ones kept so far. */
   | { type: "task.raw-replay"; taskId: string; raw: RawLine[] }

@@ -20,6 +20,8 @@ export interface Broadcaster {
   accountsUpdated(accounts: AccountView[]): void;
   taskEvent(taskId: string, event: StreamEvent): void;
   taskRaw(taskId: string, raw: RawLine): void;
+  /** The running CLI is still writing (throttled): `at` is epoch ms. */
+  taskPulse(taskId: string, at: number): void;
   taskStatus(taskId: string, status: QueuedTaskStatus | "done" | "failed", detail: string | null): void;
   notify(taskId: string, title: string, body: string): void;
 }
@@ -29,6 +31,7 @@ export const nullBroadcaster: Broadcaster = {
   accountsUpdated: () => {},
   taskEvent: () => {},
   taskRaw: () => {},
+  taskPulse: () => {},
   taskStatus: () => {},
   notify: () => {},
 };

@@ -2,6 +2,7 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
   CpuIcon,
   FilePenIcon,
   LibraryBigIcon,
@@ -19,7 +20,8 @@ import { SkillMark } from "@/components/skill-picker";
 import { Switch } from "@/components/ui/switch";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/store";
-import { cn, storageGet, storageSet } from "@/lib/utils";
+import { cn, formatDuration, storageGet, storageSet } from "@/lib/utils";
+import { isWindowActive, onWindowActive } from "@/lib/window-active";
 
 const NO_ITEMS: LiveItem[] = [];
 const NO_RAW: LiveState["raw"] = [];
@@ -66,6 +68,7 @@ export function LiveOutput({
   const rawLines = useStoreTransition((s) => (raw ? (s.live[taskId]?.raw ?? NO_RAW) : NO_RAW), [taskId, raw]);
   const rawStart = useStoreTransition((s) => s.live[taskId]?.rawStart ?? 0, [taskId]);
   const closed = useStoreTransition((s) => s.live[taskId]?.closed === true, [taskId]);
+  const lastOutputAt = useStoreTransition((s) => s.live[taskId]?.lastOutputAt ?? null, [taskId]);
   // Follows the output as it streams, unless you scroll up; scrolling back down follows again.
   const { ref: scrollRef, pin, release } = useStickToBottom<HTMLDivElement>(taskId);
 
@@ -82,6 +85,9 @@ export function LiveOutput({
   const turnStart = items.findLastIndex((i) => i.type === "user");
   const toolPending = items.some((i, n) => n > turnStart && i.type === "tool" && i.ok === null);
   const working = running && !streaming && !toolPending;
+  // The prompt whose run is going on now: its timer ticks.
+  const current = items[turnStart];
+  const currentPrompt = running && current?.type === "user" && current.endedAt === undefined ? turnStart : -1;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when content grows
   useEffect(() => pin(), [itemCount, rawCount, streamingLength, raw, full]);
@@ -143,7 +149,7 @@ export function LiveOutput({
             {shownItems.map((item, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: append-only
               <div key={hiddenItems + i} className="offscreen-skip">
-                <LiveRow item={item} labels={labels} full={full} running={running} />
+                <LiveRow item={item} labels={labels} full={full} running={running} ticking={hiddenItems + i === currentPrompt} />
               </div>
             ))}
             {streaming && (
@@ -152,7 +158,7 @@ export function LiveOutput({
                 <span className="mt-1 inline-block h-3.5 w-0.75 animate-pulse rounded-full bg-signal align-middle motion-reduce:animate-none" />
               </div>
             )}
-            {working && <WorkingRow />}
+            {working && <WorkingRow since={current?.type === "user" ? current.at : undefined} lastOutputAt={lastOutputAt} />}
           </div>
         )}
       </div>
@@ -205,17 +211,23 @@ const LiveRow = memo(function LiveRow({
   labels,
   full,
   running,
+  ticking,
 }: {
   item: LiveItem;
   labels: UserLabels;
   full: boolean;
   running: boolean;
+  /** This is the prompt the task is running now: its timer counts up. */
+  ticking: boolean;
 }) {
   switch (item.type) {
     case "user":
       return (
         <div className="my-1.5 ml-auto flex w-fit max-w-[85%] min-w-0 flex-col gap-1.5 rounded-lg border border-rule-strong bg-paper-3 px-3 py-2">
-          <span className="label-mono text-[10px] text-muted-foreground">{item.reply ? labels.reply : labels.first}</span>
+          <div className="flex items-center justify-between gap-4">
+            <span className="label-mono text-[10px] text-muted-foreground">{item.reply ? labels.reply : labels.first}</span>
+            <PromptTimer at={item.at} endedAt={item.endedAt} ticking={ticking} />
+          </div>
           <Markdown>{item.text}</Markdown>
           {(item.prompts.length > 0 || item.attachments.length > 0 || (item.skills?.length ?? 0) > 0) && (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
@@ -265,12 +277,69 @@ const LiveRow = memo(function LiveRow({
   }
 });
 
-/** Shown under the output while the task runs and nothing is streaming or pending. */
-function WorkingRow() {
+/**
+ * The current time, moving once a second while `on` and the window is the active one (a background
+ * window doesn't re-render for a clock nobody sees; it catches up when it's looked at again).
+ */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      if (isWindowActive()) setNow(Date.now());
+    }, 1000);
+    const unsubscribe = onWindowActive((active) => {
+      if (active) setNow(Date.now());
+    });
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, [on]);
+  return now;
+}
+
+/** How long a prompt's run took, or has been going (counting up while it runs). */
+function PromptTimer({ at, endedAt, ticking }: { at?: number; endedAt?: number; ticking: boolean }) {
+  const live = ticking && at !== undefined && endedAt === undefined;
+  const now = useNow(live);
+  if (at === undefined || (!live && endedAt === undefined)) return null;
+  const seconds = ((endedAt ?? now) - at) / 1000;
   return (
-    <div role="status" className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-muted-foreground">
+    <span
+      className={cn("flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums", live ? "text-signal-ink" : "text-muted-foreground")}
+      title={live ? "Running for" : "This prompt's run took"}
+    >
+      <ClockIcon className="size-3" />
+      {formatDuration(seconds)}
+    </span>
+  );
+}
+
+/** The CLI wrote nothing for this long: said so, in the warning colour, so a stuck run is noticed. */
+const QUIET_MS = 2 * 60 * 1000;
+
+/**
+ * Shown under the output while the task runs and nothing is streaming or pending: how long the
+ * prompt has run, and when the CLI last wrote anything (its thinking and slow tools show nothing else).
+ */
+function WorkingRow({ since, lastOutputAt }: { since?: number; lastOutputAt: number | null }) {
+  const now = useNow(true);
+  const quiet = lastOutputAt === null ? null : Math.max(0, now - lastOutputAt);
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-[12px] text-muted-foreground">
       <LoaderIcon className="pause-when-inactive size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-      Working…
+      <span>Working…</span>
+      {since !== undefined && <span className="font-mono text-[11px] tabular-nums">{formatDuration((now - since) / 1000)}</span>}
+      {quiet !== null && (
+        <span
+          className={cn("text-[11px] whitespace-nowrap", quiet >= QUIET_MS && "text-warning-ink")}
+          title="The last time the CLI wrote anything (output, thinking or a tool call)"
+        >
+          · {quiet < 5000 ? "the CLI is writing" : quiet >= QUIET_MS ? `no output from the CLI for ${formatDuration(quiet / 1000)}` : `last output ${formatDuration(quiet / 1000)} ago`}
+        </span>
+      )}
     </div>
   );
 }

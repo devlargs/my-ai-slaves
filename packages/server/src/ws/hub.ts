@@ -32,11 +32,18 @@ interface Client {
   active: boolean;
 }
 
+interface TaskReplay {
+  events: StreamEvent[];
+  raw: RawLine[];
+  /** Set while the CLI runs: when it last wrote anything (epoch ms). */
+  lastOutputAt?: number;
+}
+
 export interface HubSources {
   listQueue(): Promise<TaskView[]>;
   listAccounts(): Promise<AccountView[]>;
   /** A task's live output when its view opens (rebuilt from the activity log once the run's buffer is gone). */
-  replay(taskId: string): { events: StreamEvent[]; raw: RawLine[] } | Promise<{ events: StreamEvent[]; raw: RawLine[] }>;
+  replay(taskId: string): TaskReplay | Promise<TaskReplay>;
   scriptRuns(repoId: string): ScriptRun[];
   /** False for a task on a hidden repo (Settings → Security): its output is never sent. */
   taskShown?(taskId: string): Promise<boolean>;
@@ -155,7 +162,8 @@ export class WsHub implements Broadcaster, ScriptListener {
       // A hidden repo's task: refused, as if it didn't exist.
     } else if (msg.topic === "task") {
       client.tasks.add(msg.taskId);
-      this.send(client, { type: "task.replay", taskId: msg.taskId, events: (await sources.replay(msg.taskId)).events });
+      const { events, lastOutputAt } = await sources.replay(msg.taskId);
+      this.send(client, { type: "task.replay", taskId: msg.taskId, events, ...(lastOutputAt !== undefined ? { lastOutputAt } : {}) });
     } else if (msg.topic === "task-raw") {
       client.rawTasks.add(msg.taskId);
       this.send(client, { type: "task.raw-replay", taskId: msg.taskId, raw: (await sources.replay(msg.taskId)).raw });
@@ -230,6 +238,9 @@ export class WsHub implements Broadcaster, ScriptListener {
   taskRaw(taskId: string, raw: RawLine): void {
     // Only to views showing raw output: with none open (the usual case) this costs nothing.
     this.broadcast((c) => c.rawTasks.has(taskId), { type: "task.raw", taskId, raw });
+  }
+  taskPulse(taskId: string, at: number): void {
+    this.broadcast((c) => c.tasks.has(taskId), { type: "task.pulse", taskId, at });
   }
   taskStatus(taskId: string, status: QueuedTaskStatus | "done" | "failed", detail: string | null): void {
     this.broadcast((c) => c.queue || c.tasks.has(taskId), { type: "task.status", taskId, status, detail });

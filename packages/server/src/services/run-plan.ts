@@ -59,7 +59,7 @@ export interface RunPlan extends RunFiles {
   /** `--add-dir`: the other repos, then each attachment's folder (deduplicated). */
   addDirs: string[];
   /** Your side of the conversation, shown in the live output where this run starts. */
-  sent: StreamEvent;
+  sent: Extract<StreamEvent, { kind: "user" }>;
 }
 
 /** Where each attachment is on the machine the CLI runs on (`AttachmentStore.locate`). */
@@ -123,7 +123,7 @@ export function planRun(inputs: RunInputs, located: LocatedFiles): RunPlan {
         attachmentPaths: runPaths,
       });
   const addDirs = [...new Set([...extras.map((x) => x.repo.path), ...files.allFiles.map((a) => located.get(a.id)?.dir as string)])];
-  const sent: StreamEvent = {
+  const sent: Extract<StreamEvent, { kind: "user" }> = {
     kind: "user",
     text: message,
     reply: isReply,

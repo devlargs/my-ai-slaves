@@ -26,7 +26,18 @@ export type StreamEvent =
    * What you sent at the start of a run (the task message, or a reply), so the live output reads as a
    * conversation. Added by the app, never sent to the CLI.
    */
-  | { kind: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[]; skills?: string[] };
+  | {
+      kind: "user";
+      text: string;
+      reply: boolean;
+      attachments: Attachment[];
+      prompts: string[];
+      skills?: string[];
+      /** When the run started (ISO): the start of the prompt's timer. */
+      at?: string;
+    }
+  /** The run that the last `user` event started has ended (ISO time): its timer stops there. Added by the app. */
+  | { kind: "run-end"; at: string };
 
 export interface RawLine {
   src: "stdout" | "stderr";

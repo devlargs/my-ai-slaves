@@ -9,6 +9,25 @@ function reduce(events: StreamEvent[]): LiveState {
 }
 
 describe("live output reduction", () => {
+  it("times each prompt from its run's start to its end", () => {
+    const user = { kind: "user" as const, reply: false, attachments: [], prompts: [] };
+    const live = reduce([
+      { ...user, text: "first", at: "2026-01-01T00:00:00.000Z" },
+      { kind: "message", text: "done" },
+      { kind: "run-end", at: "2026-01-01T00:03:00.000Z" },
+      { ...user, text: "again", reply: true, at: "2026-01-01T00:05:00.000Z" },
+    ]);
+    const prompts = live.items.filter((i) => i.type === "user");
+    expect(prompts.map((p) => [p.at, p.endedAt])).toEqual([
+      [Date.parse("2026-01-01T00:00:00.000Z"), Date.parse("2026-01-01T00:03:00.000Z")],
+      [Date.parse("2026-01-01T00:05:00.000Z"), undefined],
+    ]);
+    // The running one counts the CLI's silence from its start; an ended run has none.
+    expect(live.lastOutputAt).toBe(Date.parse("2026-01-01T00:05:00.000Z"));
+    applyEvent(live, { kind: "run-end", at: "2026-01-01T00:06:00.000Z" });
+    expect(live.lastOutputAt).toBeNull();
+  });
+
   it("accumulates text deltas and replaces them with the complete message", () => {
     const live = reduce([
       { kind: "text-delta", text: "Hel" },

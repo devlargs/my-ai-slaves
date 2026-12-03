@@ -76,7 +76,13 @@ export interface OutputBuffer {
   raw: RawLine[];
   /** Total length of the lines in `raw`. */
   rawChars: number;
+  /** While the CLI runs: when it last wrote anything (epoch ms), and when the page was last told so. */
+  lastOutputAt?: number;
+  lastPulseAt?: number;
 }
+
+/** The page is told the CLI is still writing at most this often. */
+const PULSE_MS = 5000;
 
 const newBuffer = (): OutputBuffer => ({ events: [], raw: [], rawChars: 0 });
 
@@ -85,13 +91,32 @@ const newBuffer = (): OutputBuffer => ({ events: [], raw: [], rawChars: 0 });
  * task in History, or a task after a restart): what you sent each run, the agent's messages, tool
  * calls, file edits and warnings. Streaming text and raw lines aren't logged, so they aren't in it.
  */
+/** Activity entries that end a run (a limit is followed by its fallback; only the first counts). */
+const RUN_END_EVENTS = new Set<ActivityEntry["event"]>([
+  "finished",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "limit-hit",
+  "fallback",
+  "marked-finished",
+  "discarded",
+]);
+
 export function eventsFromActivity(entries: readonly ActivityEntry[]): StreamEvent[] {
   const events: StreamEvent[] = [];
   let message = "";
   const replies: string[] = [];
   let calls = 0;
+  // A run is open from its `started` entry to the entry that ends it: its prompt's timer.
+  let open = false;
+  const endRun = (at: string) => {
+    if (open) events.push({ kind: "run-end", at });
+    open = false;
+  };
   for (const e of entries) {
     const data = e.data ?? {};
+    if (RUN_END_EVENTS.has(e.event)) endRun(e.at);
     switch (e.event) {
       case "queued":
         if (typeof data.message === "string") message = data.message;
@@ -100,6 +125,8 @@ export function eventsFromActivity(entries: readonly ActivityEntry[]): StreamEve
         if (typeof data.message === "string") replies.push(data.message);
         break;
       case "started": {
+        endRun(e.at); // one that ended with no entry of its own (a refused login tried once more)
+        open = true;
         const reply = data.kind === "reply";
         const names = (list: unknown) => (Array.isArray(list) ? list.map((p) => String((p as { name?: unknown }).name ?? "")).filter(Boolean) : []);
         events.push({
@@ -109,6 +136,7 @@ export function eventsFromActivity(entries: readonly ActivityEntry[]): StreamEve
           attachments: [],
           prompts: reply ? names(data.boundPrompts) : [...names(data.repoPrompts), ...names(data.boundPrompts)],
           ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills.map(String) } : {}),
+          at: e.at,
         });
         break;
       }
@@ -1514,7 +1542,7 @@ export class QueueService {
           layers: assembled.layers,
           boundPrompts: bound.prompts.map((p) => ({ id: p.id, name: p.name })),
           repoPrompts: repoSent.map((p) => ({ repo: p.repo, id: p.id, name: p.name })),
-          ...(plan.sent.kind === "user" && plan.sent.skills ? { skills: plan.sent.skills } : {}),
+          ...(plan.sent.skills ? { skills: plan.sent.skills } : {}),
         },
       });
 
@@ -1576,13 +1604,22 @@ export class QueueService {
       // Only what the page sees from here on: a failure (a store read, a broadcast) must not end a CLI that runs.
       try {
         // Your side of the conversation, shown in the live output right where this run starts.
-        const sent = plan.sent;
+        const sent: StreamEvent = { ...plan.sent, at: this.stamp() };
         pushCapped(buffer.events, sent);
         this.deps.broadcaster.taskEvent(task.id, sent);
+        buffer.lastOutputAt = Date.now();
+        buffer.lastPulseAt = undefined;
         handle.onStream((event) => this.onEvent(run, event, buffer));
         handle.onRaw((raw) => {
           pushRawCapped(buffer, raw);
           this.deps.broadcaster.taskRaw(task.id, raw);
+          // Proof of life for the page's timer: the CLI is writing, even when nothing shows.
+          const at = Date.now();
+          buffer.lastOutputAt = at;
+          if (buffer.lastPulseAt === undefined || at - buffer.lastPulseAt >= PULSE_MS) {
+            buffer.lastPulseAt = at;
+            this.deps.broadcaster.taskPulse(task.id, at);
+          }
         });
         if (!(await this.quiet(task))) this.deps.broadcaster.taskStatus(task.id, "running", `Running on ${account.id}`);
         await this.publish();
@@ -1709,6 +1746,19 @@ export class QueueService {
     }
   }
 
+  /** Stops the timer of the prompt this run sent (only when it was shown: a run that never started sent none). */
+  private endRunTimer(taskId: string): void {
+    const buffer = this.buffers.get(taskId);
+    if (!buffer) return;
+    const started = buffer.lastOutputAt !== undefined;
+    buffer.lastOutputAt = undefined;
+    buffer.lastPulseAt = undefined;
+    if (!started) return;
+    const event: StreamEvent = { kind: "run-end", at: this.stamp() };
+    pushCapped(buffer.events, event);
+    this.deps.broadcaster.taskEvent(taskId, event);
+  }
+
   /**
    * Records how a run ended. If that fails (the queue can't be written: a sync client or antivirus
    * holding queue.json on Windows), the task is still taken off "running", so it never looks busy
@@ -1762,6 +1812,7 @@ export class QueueService {
   private async recordRunEnd(run: LiveRun, result: RunResult): Promise<void> {
     this.live.delete(run.taskId);
     this.closeOpenTools(run.taskId);
+    this.endRunTimer(run.taskId);
     this.heldAccounts.delete(run.taskId);
     for (const listener of this.runEndedListeners) listener();
     this.runsChanged();

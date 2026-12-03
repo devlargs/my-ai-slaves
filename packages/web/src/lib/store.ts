@@ -30,7 +30,17 @@ export type LiveItem =
     }
   | { type: "file-edit"; path: string }
   | { type: "warning"; text: string }
-  | { type: "user"; text: string; reply: boolean; attachments: Attachment[]; prompts: string[]; skills?: string[] };
+  | {
+      type: "user";
+      text: string;
+      reply: boolean;
+      attachments: Attachment[];
+      prompts: string[];
+      skills?: string[];
+      /** When its run started and ended (epoch ms): the prompt's timer. */
+      at?: number;
+      endedAt?: number;
+    };
 
 export interface LiveState {
   items: LiveItem[];
@@ -44,12 +54,14 @@ export interface LiveState {
    */
   rawStart: number;
   lastStatus: { status: string; detail: string | null } | null;
+  /** While the CLI runs: when it last wrote anything (epoch ms), so a run that went quiet shows it. */
+  lastOutputAt: number | null;
   /** The task's repo was hidden while this view was open: the server sends nothing more for it. */
   closed?: boolean;
 }
 
 export const RAW_CAP = 5000;
-export const emptyLive = (): LiveState => ({ items: [], streaming: "", raw: [], rawStart: 0, lastStatus: null });
+export const emptyLive = (): LiveState => ({ items: [], streaming: "", raw: [], rawStart: 0, lastStatus: null, lastOutputAt: null });
 
 /** Appends raw lines, keeping the last RAW_CAP; lines that stay keep their sequence numbers. */
 export function appendRaw(live: LiveState, adds: RawLine[]): void {
@@ -112,8 +124,26 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
       break;
     case "user":
       flushStreaming();
-      items.push({ type: "user", text: event.text, reply: event.reply, attachments: event.attachments, prompts: event.prompts, skills: event.skills });
+      items.push({
+        type: "user",
+        text: event.text,
+        reply: event.reply,
+        attachments: event.attachments,
+        prompts: event.prompts,
+        skills: event.skills,
+        ...(event.at ? { at: Date.parse(event.at) } : {}),
+      });
+      // Its run just started: the CLI's silence is counted from here.
+      if (event.at) live.lastOutputAt = Date.parse(event.at);
       break;
+    case "run-end": {
+      flushStreaming();
+      live.lastOutputAt = null;
+      const index = items.findLastIndex((i) => i.type === "user");
+      const item = items[index];
+      if (item?.type === "user" && item.endedAt === undefined) items[index] = { ...item, endedAt: Date.parse(event.at) };
+      break;
+    }
     case "init":
       items.push({ type: "init", model: event.model, permissionMode: event.permissionMode, sessionId: event.sessionId });
       break;
@@ -220,7 +250,7 @@ export function setTasks(tasks: TaskView[]) {
 // (useStoreTransition) that yields to typing and clicks.
 type LiveMessage = Extract<
   ServerMessage,
-  { type: "task.replay" | "task.event" | "task.raw-replay" | "task.raw" | "task.status" }
+  { type: "task.replay" | "task.event" | "task.raw-replay" | "task.raw" | "task.status" | "task.pulse" }
 >;
 const LIVE_FLUSH_MS = 100;
 // While the window isn't the active one (another app in front, or minimized): once a second is
@@ -284,6 +314,7 @@ function flushLive() {
         flushRaw(id);
         const next: LiveState = { ...emptyLive(), raw: live[id]?.raw ?? [], rawStart: live[id]?.rawStart ?? 0 };
         for (const e of msg.events) applyEvent(next, e);
+        next.lastOutputAt = msg.lastOutputAt ?? null;
         drafts.set(id, next);
         live[id] = next;
         break;
@@ -304,6 +335,9 @@ function flushLive() {
       }
       case "task.status":
         draft(id).lastStatus = { status: msg.status, detail: msg.detail };
+        break;
+      case "task.pulse":
+        draft(id).lastOutputAt = msg.at;
         break;
     }
   }
@@ -434,6 +468,7 @@ class WsClient {
       case "task.raw-replay":
       case "task.raw":
       case "task.status":
+      case "task.pulse":
         queueLive(msg);
         break;
       case "task.closed":

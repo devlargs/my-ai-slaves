@@ -109,8 +109,8 @@ const taskWith = (queue: QueueService, id: string, status: string) => () =>
 const FULL = (message: string) => `GLOBAL RULES\n\nREPO RULES\n\n${message}`;
 
 describe("eventsFromActivity", () => {
-  const entry = (event: string, detail: string, data?: Record<string, unknown>) =>
-    ({ at: "2026-01-01T00:00:00.000Z", taskId: "t", repo: "r", account: null, event, detail, data }) as Parameters<typeof eventsFromActivity>[0][number];
+  const entry = (event: string, detail: string, data?: Record<string, unknown>, at = "2026-01-01T00:00:00.000Z") =>
+    ({ at, taskId: "t", repo: "r", account: null, event, detail, data }) as Parameters<typeof eventsFromActivity>[0][number];
   it("rebuilds what you sent, messages, tool calls, edits and warnings", () => {
     const events = eventsFromActivity([
       entry("queued", "Queued: x", { message: "do it" }),
@@ -121,12 +121,32 @@ describe("eventsFromActivity", () => {
       entry("warning", "careful"),
     ]);
     expect(events).toEqual([
-      { kind: "user", text: "do it", reply: false, attachments: [], prompts: ["Rules"] },
+      { kind: "user", text: "do it", reply: false, attachments: [], prompts: ["Rules"], at: "2026-01-01T00:00:00.000Z" },
       { kind: "tool-start", callId: "c1", tool: "Bash", summary: "npm test" },
       { kind: "tool-end", callId: "c1", ok: true, summary: "" },
       { kind: "file-edit", path: "src/a.ts" },
       { kind: "message", text: "done in full" },
       { kind: "warning", text: "careful" },
+    ]);
+  });
+
+  it("times each run: from its start to the entry that ends it", () => {
+    const events = eventsFromActivity([
+      entry("queued", "Queued: x", { message: "do it" }),
+      entry("started", "Started", { kind: "fresh" }, "2026-01-01T00:00:00.000Z"),
+      entry("limit-hit", "limit", {}, "2026-01-01T00:01:00.000Z"),
+      entry("fallback", "retrying", {}, "2026-01-01T00:01:01.000Z"),
+      entry("started", "Started", { kind: "fresh" }, "2026-01-01T00:02:00.000Z"),
+      entry("finished", "Finished", {}, "2026-01-01T00:05:00.000Z"),
+      entry("reply", "Reply", { message: "more" }, "2026-01-01T00:06:00.000Z"),
+      entry("started", "Started", { kind: "reply" }, "2026-01-01T00:06:01.000Z"),
+    ]);
+    expect(events.filter((e) => e.kind === "user" || e.kind === "run-end").map((e) => [e.kind, e.at])).toEqual([
+      ["user", "2026-01-01T00:00:00.000Z"],
+      ["run-end", "2026-01-01T00:01:00.000Z"],
+      ["user", "2026-01-01T00:02:00.000Z"],
+      ["run-end", "2026-01-01T00:05:00.000Z"],
+      ["user", "2026-01-01T00:06:01.000Z"],
     ]);
   });
 });
@@ -1142,9 +1162,11 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     // Your side shows in the live output, in order, right where each run started (never sent to the CLI).
     const events = queue.replay(created.id).events;
     expect(events.filter((e) => e.kind === "user")).toEqual([
-      { kind: "user", text: "first", reply: false, attachments: [], prompts: ["Repo rules"] },
-      { kind: "user", text: "now the follow-up", reply: true, attachments: [], prompts: [] },
+      { kind: "user", text: "first", reply: false, attachments: [], prompts: ["Repo rules"], at: expect.any(String) },
+      { kind: "user", text: "now the follow-up", reply: true, attachments: [], prompts: [], at: expect.any(String) },
     ]);
+    // Each run's timer: started when you sent it, stopped when its run ended.
+    expect(events.filter((e) => e.kind === "user" || e.kind === "run-end").map((e) => e.kind)).toEqual(["user", "run-end", "user", "run-end"]);
     const replyAt = events.findIndex((e) => e.kind === "user" && e.reply);
     expect(events.slice(0, replyAt).some((e) => e.kind === "message")).toBe(true);
     expect(events.slice(replyAt).some((e) => e.kind === "message")).toBe(true);
