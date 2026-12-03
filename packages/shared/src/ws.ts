@@ -43,8 +43,15 @@ export type ServerMessage =
   /** One new raw line, to `task-raw` subscribers only. */
   | { type: "task.raw"; taskId: string; raw: RawLine }
   | { type: "task.status"; taskId: string; status: QueuedTaskStatus | "done" | "failed"; detail: string | null }
+  /**
+   * The task's repo was hidden (Settings → Security) while its view was open: its `task` and `task-raw`
+   * subscriptions are dropped and nothing more is sent for it.
+   */
+  | { type: "task.closed"; taskId: string }
   /** Sent right after subscribing to a repo's scripts: its latest run of each script. */
   | { type: "scripts.replay"; repoId: string; runs: ScriptRun[] }
+  /** The repo was hidden while its Scripts panel was open: its `repo-scripts` subscription is dropped. */
+  | { type: "scripts.closed"; repoId: string }
   /** A script run started or ended. */
   | { type: "script.updated"; repoId: string; run: ScriptRunInfo }
   /** New output of a running script (batched, about 10 per second at most). */

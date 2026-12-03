@@ -53,6 +53,8 @@ export class WsHub implements Broadcaster, ScriptListener {
   private readonly windowListeners: ((active: boolean) => void)[] = [];
   private readonly focusListeners: (() => void)[] = [];
   private anyActive = false;
+  /** Bumped by every visibility re-check, so a subscribe that was checking meanwhile checks again. */
+  private visibilityEpoch = 0;
 
   /** Called every time a window becomes the active one (also when another one already was). */
   onWindowFocus(listener: () => void): void {
@@ -126,7 +128,7 @@ export class WsHub implements Broadcaster, ScriptListener {
       return;
     }
     if (msg.type === "subscribe" && msg.topic === "repo-scripts") {
-      if (sources.repoShown && !(await sources.repoShown(msg.repoId))) return;
+      if (!(await this.shownNow(() => (sources.repoShown ? sources.repoShown(msg.repoId) : true)))) return;
       client.scriptRepos.add(msg.repoId);
       this.send(client, { type: "scripts.replay", repoId: msg.repoId, runs: sources.scriptRuns(msg.repoId) });
       return;
@@ -146,7 +148,10 @@ export class WsHub implements Broadcaster, ScriptListener {
     } else if (msg.topic === "cloud") {
       client.cloud = true;
       if (sources.cloudStatus) this.send(client, { type: "cloud.status", status: await sources.cloudStatus() });
-    } else if ((msg.topic === "task" || msg.topic === "task-raw") && sources.taskShown && !(await sources.taskShown(msg.taskId))) {
+    } else if (
+      (msg.topic === "task" || msg.topic === "task-raw") &&
+      !(await this.shownNow(() => (sources.taskShown ? sources.taskShown(msg.taskId) : true)))
+    ) {
       // A hidden repo's task: refused, as if it didn't exist.
     } else if (msg.topic === "task") {
       client.tasks.add(msg.taskId);
@@ -155,6 +160,55 @@ export class WsHub implements Broadcaster, ScriptListener {
       client.rawTasks.add(msg.taskId);
       this.send(client, { type: "task.raw-replay", taskId: msg.taskId, raw: (await sources.replay(msg.taskId)).raw });
     }
+  }
+
+  /** A visibility check whose answer still holds: asked again if a re-check ran while it was waiting. */
+  private async shownNow(check: () => boolean | Promise<boolean>): Promise<boolean> {
+    for (;;) {
+      const epoch = this.visibilityEpoch;
+      const shown = await check();
+      if (epoch === this.visibilityEpoch) return shown;
+    }
+  }
+
+  /**
+   * A repo or subscription was hidden or shown (Settings → Security, or a synced change): views already
+   * open on a now hidden repo's task or scripts are closed (`task.closed` / `scripts.closed`), so nothing
+   * more of theirs is sent. Subscribing checks on its own, so this only ever removes.
+   */
+  async recheckVisibility(): Promise<void> {
+    this.visibilityEpoch++;
+    const sources = this.sources;
+    if (!sources) return;
+    const taskIds = new Set<string>();
+    const repoIds = new Set<string>();
+    for (const c of this.clients) {
+      for (const id of c.tasks) taskIds.add(id);
+      for (const id of c.rawTasks) taskIds.add(id);
+      for (const id of c.scriptRepos) repoIds.add(id);
+    }
+    const hiddenTasks = new Set<string>();
+    const hiddenRepos = new Set<string>();
+    await Promise.all([
+      ...[...taskIds].map(async (id) => {
+        if (sources.taskShown && !(await sources.taskShown(id))) hiddenTasks.add(id);
+      }),
+      ...[...repoIds].map(async (id) => {
+        if (sources.repoShown && !(await sources.repoShown(id))) hiddenRepos.add(id);
+      }),
+    ]);
+    for (const c of this.clients) {
+      for (const id of hiddenTasks) {
+        const had = c.tasks.delete(id);
+        if (c.rawTasks.delete(id) || had) this.send(c, { type: "task.closed", taskId: id });
+      }
+      for (const id of hiddenRepos) {
+        if (!c.scriptRepos.delete(id)) continue;
+        this.send(c, { type: "scripts.closed", repoId: id });
+      }
+    }
+    // The Running Scripts page and the sidebar's count fetch the list again (with or without the repo).
+    this.broadcast((c) => c.scripts, { type: "scripts.changed" });
   }
 
   // ── Broadcaster ──────────────────────────────────────────────────────────

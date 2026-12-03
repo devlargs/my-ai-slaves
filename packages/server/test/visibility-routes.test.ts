@@ -7,6 +7,9 @@ import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ActivityEntry, TaskView } from "@my-ai-slaves/shared";
 import Fastify, { type FastifyInstance } from "fastify";
+import { EventEmitter } from "node:events";
+import type { ServerMessage } from "@my-ai-slaves/shared";
+import type { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerRoutes } from "../src/http/routes";
 import { LoginService } from "../src/login/login-service";
@@ -90,7 +93,31 @@ async function app() {
     env: {},
   });
   const server = Fastify({ logger: false });
-  registerRoutes(server, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud });
+  hub.setSources({
+    listQueue: () => queue.list(),
+    listAccounts: () => accounts.list(),
+    replay: (taskId) => queue.replayForView(taskId),
+    scriptRuns: (repoId) => scripts.replay(repoId),
+    taskShown: (taskId) => queue.isShown(taskId),
+    repoShown: async (repoId) => !(await repos.list()).find((r) => r.id === repoId)?.hidden,
+  });
+  registerRoutes(server, {
+    stores,
+    accounts,
+    repos,
+    queue,
+    assembler,
+    adapters,
+    logins,
+    attachments,
+    prompts,
+    git,
+    actions,
+    scripts,
+    issues,
+    cloud,
+    visibilityChanged: () => hub.recheckVisibility(),
+  });
   await server.ready();
   apps.push(server);
   queues.push(queue);
@@ -100,7 +127,19 @@ async function app() {
     const res = await server.inject({ method, url, payload: payload as object | undefined });
     return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
   };
-  return { dir, stores, accounts, repos, queue, api };
+  return { dir, stores, accounts, repos, queue, hub, api };
+}
+
+/** A WebSocket as the hub uses it: messages in through `emit("message")`, everything sent kept. */
+function fakeSocket() {
+  const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, sent: [] as ServerMessage[] }) as EventEmitter & {
+    OPEN: number;
+    readyState: number;
+    sent: ServerMessage[];
+    send(data: string): void;
+  };
+  socket.send = (data: string) => socket.sent.push(JSON.parse(data) as ServerMessage);
+  return socket;
 }
 
 describe("hidden repos and subscriptions through the routes", () => {
@@ -217,5 +256,50 @@ describe("hidden repos and subscriptions through the routes", () => {
     await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: false });
     expect((await t.api("GET", `/api/repos/${secret.id}/prompts`)).status).toBe(200);
     expect((await t.api("GET", `/api/tasks/${hiddenTask.id}/history`)).status).toBe(200);
+  });
+
+  it("hiding a repo closes its task and script views already open, and nothing more of theirs is sent", async () => {
+    const t = await app();
+    await t.accounts.create("work", "claude-code");
+    const secret = await t.repos.register(await makeGitRepo(t.dir, "secret-repo"));
+    const other = await t.repos.register(await makeGitRepo(t.dir, "other-repo"));
+    for (const r of [secret, other]) await t.repos.update(r.id, { accountChain: ["work"] });
+    const task = await t.queue.create({ repo: secret.id, message: "secret task" });
+    const kept = await t.queue.create({ repo: other.id, message: "other task" });
+    const status = async (id: string) => (await t.stores.queue.read()).tasks.find((x) => x.id === id)?.status;
+    await waitFor(async () => (await status(task.id)) === "needs-review" && (await status(kept.id)) === "needs-review");
+
+    const socket = fakeSocket();
+    t.hub.handle(socket as unknown as WebSocket);
+    const send = (msg: object) => socket.emit("message", Buffer.from(JSON.stringify(msg)));
+    send({ type: "subscribe", topic: "task", taskId: task.id });
+    send({ type: "subscribe", topic: "task-raw", taskId: task.id });
+    send({ type: "subscribe", topic: "task", taskId: kept.id });
+    send({ type: "subscribe", topic: "repo-scripts", repoId: secret.id });
+    send({ type: "subscribe", topic: "scripts" });
+    await waitFor(async () => socket.sent.filter((m) => m.type === "task.replay").length === 2 && socket.sent.some((m) => m.type === "scripts.replay"));
+
+    expect((await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: true })).status).toBe(200);
+    // The page is told, so it can say the view is gone instead of freezing.
+    expect(socket.sent).toContainEqual({ type: "task.closed", taskId: task.id });
+    expect(socket.sent).toContainEqual({ type: "scripts.closed", repoId: secret.id });
+    expect(socket.sent.filter((m) => m.type === "task.closed")).toHaveLength(1);
+    expect(socket.sent.at(-1)).toEqual({ type: "scripts.changed" });
+
+    socket.sent.length = 0;
+    const event = { kind: "message" as const, text: "late output" };
+    t.hub.taskEvent(task.id, event);
+    t.hub.taskRaw(task.id, { src: "stdout", line: "late raw" });
+    t.hub.taskStatus(task.id, "pending", null);
+    t.hub.scriptOutput(secret.id, "run-1", "late script output");
+    t.hub.taskEvent(kept.id, event);
+    // Only the other repo's task still streams (and the queue-wide status, which this socket didn't ask for).
+    expect(socket.sent).toEqual([{ type: "task.event", taskId: kept.id, event }]);
+
+    // Asking again is refused while it's hidden.
+    send({ type: "subscribe", topic: "task", taskId: task.id });
+    send({ type: "subscribe", topic: "repo-scripts", repoId: secret.id });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(socket.sent.filter((m) => m.type === "task.replay" || m.type === "scripts.replay")).toEqual([]);
   });
 });

@@ -217,7 +217,11 @@ export function useScriptRuns(repoId: string, active: boolean): Record<string, S
     };
     const off = ws.addListener((msg: ServerMessage) => {
       if (!("repoId" in msg) || msg.repoId !== repoId) return;
-      if (msg.type === "scripts.replay") {
+      if (msg.type === "scripts.closed") {
+        // The repo was hidden: its runs (and their output) are no longer shown.
+        pending.clear();
+        setRuns({});
+      } else if (msg.type === "scripts.replay") {
         pending.clear();
         setRuns(Object.fromEntries(msg.runs.map((r) => [r.script, r])));
       } else if (msg.type === "script.updated") {

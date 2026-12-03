@@ -44,6 +44,8 @@ export interface LiveState {
    */
   rawStart: number;
   lastStatus: { status: string; detail: string | null } | null;
+  /** The task's repo was hidden while this view was open: the server sends nothing more for it. */
+  closed?: boolean;
 }
 
 export const RAW_CAP = 5000;
@@ -325,6 +327,13 @@ function dropLive(taskId: string) {
   setState({ live });
 }
 
+/** The server closed a task's view (its repo was hidden): its output is cleared and the view says why. */
+function closeLive(taskId: string) {
+  if (!liveTasks.has(taskId)) return;
+  pendingLive = pendingLive.filter((msg) => msg.taskId !== taskId);
+  setState({ live: { ...state.live, [taskId]: { ...emptyLive(), closed: true } } });
+}
+
 /** A task's raw view closed: forget its raw lines (thousands of long strings). */
 function dropRaw(taskId: string) {
   rawTasks.delete(taskId);
@@ -426,6 +435,15 @@ class WsClient {
       case "task.raw":
       case "task.status":
         queueLive(msg);
+        break;
+      case "task.closed":
+        // Not asked for again on a reconnect: the server would refuse it.
+        this.unpersist(`task:${msg.taskId}`);
+        this.unpersist(`raw:${msg.taskId}`);
+        closeLive(msg.taskId);
+        break;
+      case "scripts.closed":
+        this.unpersist(`scripts:${msg.repoId}`);
         break;
       case "notify":
         notify(msg.title, msg.body);

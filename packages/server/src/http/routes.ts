@@ -75,6 +75,8 @@ export interface RouteDeps {
   issues: GithubIssueWatcher;
   /** Settings sync through Firebase (all Firebase traffic is the server's). */
   cloud: CloudSync;
+  /** A repo or subscription was hidden or shown: the WS hub closes views open on what is now hidden. */
+  visibilityChanged?: () => Promise<void>;
   /** Commit-graph avatars; defaults to one that asks GitHub, then Gravatar. */
   avatars?: AvatarProxy;
 }
@@ -166,7 +168,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const body = parseBody(SetVisibilityRequest, req.body);
     if (body.kind === "repo") await repos.setHidden(body.id, body.hidden);
     else await accounts.setHidden(body.id, body.hidden);
-    await Promise.all([accounts.publish(), queue.publish()]);
+    await Promise.all([accounts.publish(), queue.publish(), deps.visibilityChanged?.()]);
     void queue.tick(); // a repo shown again runs its waiting tasks; a hidden account is skipped from now on
     return readVisibility(stores);
   });

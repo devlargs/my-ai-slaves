@@ -65,6 +65,7 @@ export function LiveOutput({
   const streaming = useStoreTransition((s) => s.live[taskId]?.streaming ?? "", [taskId]);
   const rawLines = useStoreTransition((s) => (raw ? (s.live[taskId]?.raw ?? NO_RAW) : NO_RAW), [taskId, raw]);
   const rawStart = useStoreTransition((s) => s.live[taskId]?.rawStart ?? 0, [taskId]);
+  const closed = useStoreTransition((s) => s.live[taskId]?.closed === true, [taskId]);
   // Follows the output as it streams, unless you scroll up; scrolling back down follows again.
   const { ref: scrollRef, pin, release } = useStickToBottom<HTMLDivElement>(taskId);
 
@@ -120,7 +121,11 @@ export function LiveOutput({
         ref={scrollRef}
         className="scroll-quiet min-h-0 flex-1 overflow-auto rounded-lg border border-rule bg-surface"
       >
-        {raw && rawLines.length === 0 ? (
+        {closed ? (
+          <p className="p-4 text-[13px] text-muted-foreground">
+            This task is no longer available: its repository was hidden in Settings → Security.
+          </p>
+        ) : raw && rawLines.length === 0 ? (
           <p className="p-4 text-[13px] text-muted-foreground">No raw output kept for this task.</p>
         ) : !raw && items.length === 0 && !streaming && !working ? (
           <p className="p-4 text-[13px] text-muted-foreground">{emptyText}</p>

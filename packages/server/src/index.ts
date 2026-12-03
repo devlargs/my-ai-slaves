@@ -101,6 +101,7 @@ const cloud = new CloudSync({
   // The desktop app shows it as a system notification, only while its window isn't the one in use.
   onNotify: (title, body) => process.send?.({ type: "notify", title, body }),
   onApplied: () => {
+    void hub.recheckVisibility(); // a pulled change may hide a repo whose task or scripts are open here
     void accounts.publish();
     void queue.publish();
     void queue.tick();
@@ -138,7 +139,23 @@ await app.register(fastifyWebsocket);
 app.register(async (scope) => {
   scope.get("/ws", { websocket: true }, (socket) => hub.handle(socket));
 });
-registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud });
+registerRoutes(app, {
+  stores,
+  accounts,
+  repos,
+  queue,
+  assembler,
+  adapters,
+  logins,
+  attachments,
+  prompts,
+  git,
+  actions,
+  scripts,
+  issues,
+  cloud,
+  visibilityChanged: () => hub.recheckVisibility(),
+});
 
 let closeVite: (() => Promise<void>) | null = null;
 if (isProduction) {
