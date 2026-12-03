@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ActivityEvent } from "./activity";
 import { Attachment } from "./attachment";
 import { ProviderId, Timestamp, timestampNow } from "./common";
 import { SkillName } from "../skills";
@@ -151,6 +152,12 @@ export const Task = z.object({
   runningOn: PlatformKey.optional(),
   /** Set when the task was queued from a GitHub issue; null = queued by you. */
   source: TaskSource.nullable().default(null),
+  /**
+   * Set while a reply sent from History waits to run: how the task had ended there (its terminal
+   * activity event). Cancelling that reply sends the task back to History with that ending.
+   * Absent = none (cleared once a run starts).
+   */
+  historyEnding: ActivityEvent.optional(),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),
 });

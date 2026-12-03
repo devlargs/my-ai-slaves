@@ -1,6 +1,7 @@
 import {
   type Account,
   type ActivityEntry,
+  ActivityEvent,
   type CreateTaskRequest,
   type DiffResponse,
   formatLocalIso,
@@ -702,7 +703,19 @@ export class QueueService {
     }
     if (task.status !== "pending") throw conflict(`Only pending or running tasks can be cancelled (this one is ${task.status}).`);
 
-    if (task.pendingReply !== null && task.session) {
+    if (task.historyEnding) {
+      // A reply sent from History that hasn't run: the task goes back to History, ended as it was.
+      await this.removeTask(id);
+      this.log({
+        taskId: id,
+        repo: task.repo,
+        account: null,
+        event: task.historyEnding,
+        detail: "Reply from History cancelled; back in History.",
+        data: task.session ? { session: task.session } : undefined,
+      });
+      this.deps.broadcaster.taskStatus(id, "failed", "Cancelled");
+    } else if (task.pendingReply !== null && task.session) {
       // Cancelling a queued reply: back to review, work kept.
       await this.updateTask(id, (t) => {
         t.status = "needs-review";
@@ -787,7 +800,8 @@ export class QueueService {
     mode: TaskMode | undefined,
     skills: string[],
   ): Promise<void> {
-    const { task, entries, repo, session, override } = await this.rebuildFromHistory(id);
+    const { task, entries, repo, session, override, ending } = await this.rebuildFromHistory(id);
+    task.historyEnding = ending;
     const withSkills = skills.length ? { skills } : {};
     if (mode) task.mode = task.repo === NO_REPO ? "ask" : mode;
     const stamp = task.updatedAt;
@@ -834,12 +848,23 @@ export class QueueService {
     const { task, entries, repo, session, override } = await this.rebuildFromHistory(id);
     const status = statusBeforeEnd(entries);
     task.status = status;
+    let missingFiles = 0;
     if (session) task.session = session;
     if (status === "pending") {
       // A first run: its files, if they're still around.
       const queuedAttachments = Task.shape.attachments.safeParse(entries.find((e) => e.event === "queued")?.data?.attachments);
       const ids = queuedAttachments.success ? queuedAttachments.data.map((a) => a.id) : [];
-      task.attachments = await this.deps.attachments.resolve(ids).catch(() => []);
+      // Each file on its own: one that's gone (released when the task left the queue) doesn't drop the rest.
+      const found = await Promise.all(ids.map((a) => this.deps.attachments.resolve([a]).then(([x]) => x, () => undefined)));
+      task.attachments = found.filter((a): a is Task["attachments"][number] => a !== undefined);
+      missingFiles = ids.length - task.attachments.length;
+      if (!task.message.trim() && task.attachments.length === 0 && task.promptIds.length === 0) {
+        throw conflict(
+          ids.length
+            ? "This task's attached files are no longer on this computer and it has no message, so there is nothing to run."
+            : "This task has no message, so there is nothing to run.",
+        );
+      }
       task.session = null;
       if (!override && repo.accountChain.length === 0) {
         throw badRequest(`"${repo.id}" has no accounts in its chain. Add some on the Repos page.`);
@@ -856,8 +881,10 @@ export class QueueService {
       repo: repo.id,
       account: null,
       event: "restored",
-      detail: `Back to queue from History, ${what}.`,
-      data: { status, fromHistory: true },
+      detail: `Back to queue from History, ${what}.${
+        missingFiles ? ` ${missingFiles === 1 ? "1 attached file is" : `${missingFiles} attached files are`} no longer on this computer, so it runs without ${missingFiles === 1 ? "it" : "them"}.` : ""
+      }`,
+      data: { status, fromHistory: true, ...(missingFiles ? { missingAttachments: missingFiles } : {}) },
     });
     await this.publish();
     if (status === "pending") void this.tick();
@@ -904,7 +931,7 @@ export class QueueService {
       checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
       source: field(TaskSource.nullable(), queuedData.source ?? null, null),
     };
-    return { task, entries, repo, session, override };
+    return { task, entries, repo, session, override, ending: ActivityEvent.safeParse(summary.terminal.event).data ?? "marked-finished" };
   }
 
   // ── review actions ───────────────────────────────────────────────────────
@@ -1409,6 +1436,7 @@ export class QueueService {
         const t = q.tasks.find((x) => x.id === snapshot.id);
         if (!t || !stillAsScheduled(t, snapshot)) return;
         t.status = "running";
+        delete t.historyEnding; // it ran: cancelling a later reply keeps it in the queue
         t.currentAccount = account.id;
         t.runningOn = this.stores.platform.here;
         t.updatedAt = this.stamp();

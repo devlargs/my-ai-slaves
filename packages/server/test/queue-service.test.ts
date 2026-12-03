@@ -1039,6 +1039,90 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(await received()).toHaveLength(1);
   });
 
+  it("Back to queue keeps the files still around and refuses a files-only task whose files are all gone (#84)", async () => {
+    const { queue, repo, attachments, stores, received } = await setup(["work_1-claude"]);
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    // Nothing runs: the only account is limited.
+    const limit = () =>
+      stores.accounts.update((f) => {
+        const a = f.accounts.find((x) => x.id === "work_1-claude");
+        if (a) {
+          a.status = "limited";
+          a.limitedUntil = new Date(Date.now() + 3_600_000).toISOString();
+        }
+      });
+    await limit();
+
+    // Only files, and they're released once it's cancelled: it can't come back with nothing to send.
+    const lone = await attachments.save(png, "lone.png", "image/png");
+    const filesOnly = await queue.create({ repo: repo.id, message: "", attachmentIds: [lone.id] });
+    await queue.cancel(filesOnly.id);
+    await waitFor(async () => !(await attachments.resolve([lone.id]).catch(() => null)));
+    await expect(queue.restore(filesOnly.id)).rejects.toThrow(/no longer on this computer/);
+    expect((await queue.list()).find((t) => t.id === filesOnly.id)).toBeUndefined();
+
+    // Some still around (a saved prompt uses one): those come back, and the log says the others are gone.
+    const kept = await attachments.save(png, "kept.png", "image/png");
+    const gone = await attachments.save(png, "gone.png", "image/png");
+    await queue.create({ repo: repo.id, message: "hold", attachmentIds: [kept.id] });
+    const task = await queue.create({ repo: repo.id, message: "look at these", attachmentIds: [kept.id, gone.id] });
+    await queue.cancel(task.id);
+    await waitFor(async () => !(await attachments.resolve([gone.id]).catch(() => null)));
+    await queue.restore(task.id);
+    const back = (await queue.list()).find((t) => t.id === task.id);
+    expect(back?.status).toBe("pending");
+    expect(back?.attachments.map((a) => a.id)).toEqual([kept.id]);
+    const restored = (await stores.activity.forTask(task.id)).find((e) => e.event === "restored");
+    expect(restored?.detail).toMatch(/1 attached file is no longer on this computer/);
+    expect(restored?.data?.missingAttachments).toBe(1);
+    expect(await received()).toEqual([]);
+  });
+
+  it("cancelling a queued reply sent from History puts the task back in History as it ended (#84)", async () => {
+    const { queue, repo, stores, received } = await setup(["work_1-claude"]);
+    const created = await queue.create({ repo: repo.id, message: "first" });
+    const first = await waitFor(taskWith(queue, created.id, "needs-review"));
+    await queue.markFinished(created.id);
+    await stores.accounts.update((f) => {
+      const a = f.accounts.find((x) => x.id === "work_1-claude");
+      if (a) {
+        a.status = "limited";
+        a.limitedUntil = new Date(Date.now() + 3_600_000).toISOString();
+      }
+    });
+
+    await queue.reply(created.id, "more");
+    expect((await queue.list()).find((t) => t.id === created.id)?.status).toBe("pending");
+    await queue.cancel(created.id);
+    expect((await queue.list()).find((t) => t.id === created.id)).toBeUndefined();
+    const item = (await queue.history()).find((h) => h.taskId === created.id);
+    expect(item?.outcome).toBe("done");
+    const last = (await stores.activity.forTask(created.id)).at(-1);
+    expect(last?.event).toBe("marked-finished");
+    expect(last?.data?.session).toMatchObject({ sessionId: first.session?.sessionId });
+    expect(await received()).toHaveLength(1);
+
+    // Still in History as before: Back to queue and another reply work as they did.
+    await queue.restore(created.id);
+    expect((await queue.list()).find((t) => t.id === created.id)?.status).toBe("needs-review");
+    await queue.markFinished(created.id);
+
+    // A History reply that ran: cancelling a later queued reply keeps the task in the queue.
+    await stores.accounts.update((f) => {
+      const a = f.accounts.find((x) => x.id === "work_1-claude");
+      if (a) {
+        a.status = "available";
+        a.limitedUntil = null;
+      }
+    });
+    await queue.reply(created.id, "again");
+    await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === created.id);
+      return t?.status === "needs-review" && t.pendingReply === null ? t : null;
+    });
+    expect((await queue.list()).find((t) => t.id === created.id)?.historyEnding).toBeUndefined();
+  });
+
   it("a reply to a task that is neither queued nor in History is refused", async () => {
     const { queue } = await setup();
     await expect(queue.reply("task_9999_nope", "hello")).rejects.toThrow(/not in the queue or History/);
