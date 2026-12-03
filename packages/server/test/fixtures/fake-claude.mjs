@@ -3,6 +3,7 @@
 //   LIMIT:<label>  → that account hits a usage limit
 //   FAIL           → run fails
 //   SLOW           → waits 30s (for cancel tests)
+//   TOOL-HANG      → starts a Bash tool call, then waits 30s without finishing it
 //   HOLD           → runs until the file FAKE_HOLD_FILE exists (checked before anything else)
 //   otherwise      → writes out-<label>.txt in cwd and succeeds
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
@@ -75,6 +76,10 @@ process.stdin.on("end", async () => {
     process.exit(1);
   }
   if (prompt.includes("SLOW")) await new Promise((r) => setTimeout(r, 30000));
+  if (prompt.includes("TOOL-HANG")) {
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "hang1", name: "Bash", input: { command: "sleep 60" } }] }, parent_tool_use_id: null });
+    await new Promise((r) => setTimeout(r, 30000));
+  }
 
   out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Work" } }, parent_tool_use_id: null });
   out({ type: "assistant", message: { content: [{ type: "text", text: "Working on it" }] }, parent_tool_use_id: null });

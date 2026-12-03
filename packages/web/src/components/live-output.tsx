@@ -76,7 +76,9 @@ export function LiveOutput({
   const shownRaw = hiddenRaw > 0 ? rawLines.slice(hiddenRaw) : rawLines;
   // Between tool calls (every one ticked) and before the reply streams, the agent is still thinking:
   // say so, or the output looks finished.
-  const toolPending = items.some((i) => i.type === "tool" && i.ok === null);
+  // Only this turn's calls count: one an earlier run never finished (cut off by Stop) doesn't hide it.
+  const turnStart = items.findLastIndex((i) => i.type === "user");
+  const toolPending = items.some((i, n) => n > turnStart && i.type === "tool" && i.ok === null);
   const working = running && !streaming && !toolPending;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when content grows
@@ -135,7 +137,7 @@ export function LiveOutput({
             {shownItems.map((item, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: append-only
               <div key={hiddenItems + i} className="offscreen-skip">
-                <LiveRow item={item} labels={labels} full={full} />
+                <LiveRow item={item} labels={labels} full={full} running={running} />
               </div>
             ))}
             {streaming && (
@@ -192,7 +194,17 @@ const RawRow = memo(function RawRow({ line }: { line: LiveState["raw"][number] }
 
 // Items never change once added (a finished tool call is replaced by a new object), so a row
 // re-renders only when its own item does, and old messages aren't re-parsed on every token.
-const LiveRow = memo(function LiveRow({ item, labels, full }: { item: LiveItem; labels: UserLabels; full: boolean }) {
+const LiveRow = memo(function LiveRow({
+  item,
+  labels,
+  full,
+  running,
+}: {
+  item: LiveItem;
+  labels: UserLabels;
+  full: boolean;
+  running: boolean;
+}) {
   switch (item.type) {
     case "user":
       return (
@@ -222,7 +234,7 @@ const LiveRow = memo(function LiveRow({ item, labels, full }: { item: LiveItem; 
     case "message":
       return <Markdown className="py-0.5">{item.text}</Markdown>;
     case "tool":
-      return <ToolRow item={item} full={full} />;
+      return <ToolRow item={item} full={full} running={running} />;
     case "file-edit":
       return (
         <div className="flex items-start gap-2 px-2.5 font-mono text-[11px] break-all text-signal-ink">
@@ -261,7 +273,7 @@ function WorkingRow() {
  * One tool call. Compact: a line each (command and error cut to fit); a click opens that one call.
  * Full view (or opened): the whole input, wrapped, and the tool's output below it.
  */
-function ToolRow({ item, full }: { item: Extract<LiveItem, { type: "tool" }>; full: boolean }) {
+function ToolRow({ item, full, running }: { item: Extract<LiveItem, { type: "tool" }>; full: boolean; running: boolean }) {
   const [opened, setOpened] = useState(false);
   const input = item.detail ?? item.summary;
   const output = item.output ?? item.result;
@@ -272,7 +284,8 @@ function ToolRow({ item, full }: { item: Extract<LiveItem, { type: "tool" }>; fu
   const head = (
     <>
       {item.ok === null ? (
-        <LoaderIcon className="pause-when-inactive mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground" />
+        // Unfinished on a task that isn't running (cut off): a still icon, never a spinner.
+        <LoaderIcon className={cn("mt-0.5 size-3 shrink-0 text-muted-foreground", running && "pause-when-inactive animate-spin")} />
       ) : item.ok ? (
         <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-ink" />
       ) : (

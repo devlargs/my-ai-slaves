@@ -1577,6 +1577,26 @@ export class QueueService {
   }
 
   /**
+   * A tool call the run never finished (Stop, a limit, a logout, a crash) gets its closing `tool-end`,
+   * as History's `eventsFromActivity` does: no spinner is left on a task that isn't running, and a
+   * reply into the same buffer doesn't look like it's still waiting on that call.
+   */
+  private closeOpenTools(taskId: string): void {
+    const buffer = this.buffers.get(taskId);
+    if (!buffer) return;
+    const open = new Set<string>();
+    for (const e of buffer.events) {
+      if (e.kind === "tool-start") open.add(e.callId);
+      else if (e.kind === "tool-end") open.delete(e.callId);
+    }
+    for (const callId of open) {
+      const event: StreamEvent = { kind: "tool-end", callId, ok: false, summary: "stopped" };
+      pushCapped(buffer.events, event);
+      this.deps.broadcaster.taskEvent(taskId, event);
+    }
+  }
+
+  /**
    * Records how a run ended. If that fails (the queue can't be written: a sync client or antivirus
    * holding queue.json on Windows), the task is still taken off "running", so it never looks busy
    * with nothing attached.
@@ -1628,6 +1648,7 @@ export class QueueService {
 
   private async recordRunEnd(run: LiveRun, result: RunResult): Promise<void> {
     this.live.delete(run.taskId);
+    this.closeOpenTools(run.taskId);
     this.heldAccounts.delete(run.taskId);
     for (const listener of this.runEndedListeners) listener();
     this.runsChanged();

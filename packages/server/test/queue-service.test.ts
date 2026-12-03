@@ -714,6 +714,18 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(aiBranches(repo.path)).toBe("");
   });
 
+  it("Stop closes a tool call it cut off, so no spinner is left and a reply isn't stuck behind it", async () => {
+    const { queue, repo } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "TOOL-HANG job" });
+    await waitFor(async () => queue.replay(created.id).events.some((e) => e.kind === "tool-start"));
+    await queue.cancel(created.id);
+    await waitFor(taskWith(queue, created.id, "interrupted"));
+    const events = queue.replay(created.id).events;
+    const start = events.find((e) => e.kind === "tool-start");
+    expect(start).toMatchObject({ callId: "hang1", tool: "Bash" });
+    expect(events.filter((e) => e.kind === "tool-end")).toEqual([{ kind: "tool-end", callId: "hang1", ok: false, summary: "stopped" }]);
+  });
+
   it("refuses to delete an account while a task runs on it, and allows it once the task stopped", async () => {
     const { queue, accounts, repo } = await setup();
     const created = await queue.create({ repo: repo.id, message: "SLOW job" });
