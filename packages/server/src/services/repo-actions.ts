@@ -519,7 +519,7 @@ export class RepoActions {
   }
 
   /** The graph's right-click menu on a branch or a commit. */
-  refAction(repo: Repo, action: GitRefAction, identity: GitIdentity | null): Promise<GitHistory> {
+  refAction(repo: Repo, action: GitRefAction, identity: GitIdentity | null): Promise<GitHistory & { conflicts?: true }> {
     return this.exclusive(repo, async () => {
       const env = gitIdentityEnv(identity);
       const slow = { timeoutMs: 300_000 };
@@ -578,7 +578,7 @@ export class RepoActions {
             });
           } catch (error) {
             // Stopped on conflicts: left in progress, for the WIP panel to resolve and commit, or abort.
-            if ((await this.exists(repo, "MERGE_HEAD")) && (await this.conflicted(repo)).length > 0) return this.view(h);
+            if ((await this.exists(repo, "MERGE_HEAD")) && (await this.conflicted(repo)).length > 0) return { ...this.view(h), conflicts: true };
             await this.git(repo, ["merge", "--abort"]).catch(() => {});
             throw error;
           }
@@ -625,9 +625,10 @@ export class RepoActions {
                 // checkout, local changes that would be overwritten stop it.
                 await this.git(repo, ["checkout", "-B", name, full, "--"]);
               } else if (await this.exists(repo, `refs/heads/${name}`)) {
-                const behind = await this.isBehind(repo, `refs/heads/${name}`, full);
-                await this.git(repo, ["checkout", name, "--"]);
-                if (behind) await this.git(repo, ["merge", "--ff-only", full], { env, ...slow });
+                // Strictly behind: move it up and check it out in one step (`checkout -B`, keeping its upstream), so
+                // local changes that would be overwritten stop the whole thing and HEAD stays where it was.
+                if (await this.isBehind(repo, `refs/heads/${name}`, full)) await this.git(repo, ["checkout", "-B", name, "--no-track", full, "--"]);
+                else await this.git(repo, ["checkout", name, "--"]);
               } else await this.git(repo, ["checkout", "-b", await this.newBranchName(repo, name), "--track", action.ref, "--"]);
             }
           } catch (error) {

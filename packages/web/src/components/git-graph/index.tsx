@@ -342,9 +342,11 @@ export function GitGraphDialog({
     setWorking(workingLabel(action));
     setError(null);
     try {
-      await api.gitRefAction(repoId, action);
+      const result = await api.gitRefAction(repoId, action);
       if (action.op === "create-branch") setNaming(null);
-      notify(true, outcomeLabel(action, true));
+      if (result.conflicts) {
+        notify(false, "Merge stopped on conflicts", "Resolve the conflicted files, then Commit and Merge, or Abort Merge.");
+      } else notify(true, outcomeLabel(action, true));
     } catch (e) {
       if (!quiet) failed(action, e);
       if (fromDialog) throw e;

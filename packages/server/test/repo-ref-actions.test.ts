@@ -71,7 +71,8 @@ describe("RepoActions.refAction (the graph's right-click menu)", () => {
     const { path, repo, head } = await conflicting();
     const actions = new RepoActions();
     const git = new RepoGit();
-    await actions.refAction(repo, { op: "merge", ref: "other" }, identity);
+    const stopped = await actions.refAction(repo, { op: "merge", ref: "other" }, identity);
+    expect(stopped.conflicts).toBe(true);
     expect(sh(path, "rev-parse", "HEAD")).toBe(head);
     expect((await git.graph(repo, 10)).wip).toMatchObject({ conflicts: 1, merging: true });
 
@@ -336,6 +337,31 @@ describe("RepoActions.refAction (the graph's right-click menu)", () => {
     await actions.refAction(repo, { op: "checkout", ref: "origin/main", reset: true }, identity);
     expect(sh(path, "branch", "--show-current")).toBe("main");
     expect(sh(path, "rev-parse", "main")).toBe(m1);
+  });
+
+  it("a remote branch whose local branch is behind isn't checked out when local changes block the fast-forward (#87)", async () => {
+    const { path, repo, m1 } = await forked();
+    sh(path, "remote", "add", "origin", path);
+    // origin/main changes a.txt; a.txt has an uncommitted edit; feature is checked out.
+    sh(path, "checkout", "-q", "main");
+    const ahead = await commit(path, "a.txt", "upstream a");
+    sh(path, "update-ref", "refs/remotes/origin/main", ahead);
+    sh(path, "branch", "--set-upstream-to=origin/main", "main");
+    sh(path, "reset", "-q", "--hard", m1);
+    sh(path, "checkout", "-q", "feature");
+    await writeFile(join(path, "a.txt"), "mine\n");
+    const actions = new RepoActions();
+    await expect(actions.refAction(repo, { op: "checkout", ref: "origin/main" }, identity)).rejects.toThrow(/Can't check out origin\/main/);
+    expect(sh(path, "branch", "--show-current")).toBe("feature");
+    expect(sh(path, "rev-parse", "main")).toBe(m1);
+    expect(await readFile(join(path, "a.txt"), "utf8")).toBe("mine\n");
+
+    // Without the edit it moves up and is checked out, keeping its upstream.
+    sh(path, "checkout", "--", "a.txt");
+    await actions.refAction(repo, { op: "checkout", ref: "origin/main" }, identity);
+    expect(sh(path, "branch", "--show-current")).toBe("main");
+    expect(sh(path, "rev-parse", "main")).toBe(ahead);
+    expect(sh(path, "rev-parse", "--abbrev-ref", "main@{upstream}")).toBe("origin/main");
   });
 
   it("merges with a merge commit even when a fast-forward would do", async () => {

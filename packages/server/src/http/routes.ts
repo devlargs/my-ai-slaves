@@ -284,7 +284,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/repos/:id/git/ref", async (req) => {
     const body = parseBody(GitRefAction, req.body);
     const repo = await repos.get(params(req).id);
-    return { history: await actions.refAction(repo, body, identityOf(repo, await stores.settings.read())) };
+    const { conflicts, ...history } = await actions.refAction(repo, body, identityOf(repo, await stores.settings.read()));
+    return conflicts ? { history, conflicts } : { history };
   });
   // What an interactive rebase onto a branch would replay (read-only).
   app.get("/api/repos/:id/rebase-plan", async (req) => {

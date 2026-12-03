@@ -305,6 +305,8 @@ export interface GitHistory {
  */
 export interface GitActionResult {
   history: GitHistory;
+  /** A merge (right-click menu) stopped on conflicts: it is left in progress for the WIP panel. */
+  conflicts?: true;
 }
 
 /** GET /api/repos/:id/rebase-plan?onto=<ref> → RebasePlan (read-only: the commits it would replay, oldest first) */
