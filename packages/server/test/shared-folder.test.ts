@@ -356,6 +356,38 @@ describe("a data folder shared by a Mac and a PC", () => {
       expect(await backups()).toEqual([]);
     });
 
+    for (const platform of ["darwin", "win32"] as const) {
+      it(`a carried value this build deletes or resets is gone from disk, one it leaves alone stays (${platform})`, async () => {
+        await macFolder();
+        await writeFile(join(dir, "queue.json"), await newerFile("queue.json"));
+        await writeFile(join(dir, "repos.json"), await newerFile("repos.json"));
+        const { stores } = await openDataStores({ dataDir: dir, logger: memoryLogger(), platform });
+        await stores.queue.read();
+
+        // Gray on this build = no colour: the key it sees as absent is deleted.
+        await stores.repos.update((f) => {
+          delete f.labelColors.work;
+        });
+        expect((await onDisk("repos.json")).labelColors).toEqual({ home: "teal" });
+        // An edit elsewhere doesn't bring it back, and leaves the other carried colour alone.
+        await stores.repos.update((f) => {
+          for (const r of f.repos) r.labels = ["home"];
+        });
+        expect((await onDisk("repos.json")).labelColors).toEqual({ home: "teal" });
+
+        // A reply's unknown mode reset to this build's default (none), by assignment.
+        await stores.queue.update((q) => {
+          const reply = q.tasks[0]?.replies[0];
+          if (reply) reply.mode = undefined;
+        });
+        const q = await onDisk("queue.json");
+        expect(q.tasks[0].replies[0]).not.toHaveProperty("mode");
+        expect(q.tasks[0].replies[1].tone).toBe("short");
+        expect(q.tasks[1]).toMatchObject({ status: "paused" });
+        expect(await backups()).toEqual([]);
+      });
+    }
+
     it("takes the other computer's newer file instead of putting its own older copy back", async () => {
       await macFolder();
       const { stores } = await openDataStores({ dataDir: dir, logger: memoryLogger(), platform: "darwin" });

@@ -10,7 +10,7 @@ import {
   toPrettyJson,
   writeFileAtomic,
 } from "./fs-utils";
-import { type Carry, CarryCollector, withCarried } from "./carry";
+import { type Carry, CarryCollector, watchShadows, withCarried } from "./carry";
 import { enqueueFileJob } from "./write-queue";
 
 /**
@@ -142,9 +142,12 @@ export class JsonStore<T> {
     return enqueueFileJob(this.file, async () => {
       await this.syncFromDisk();
       const draft = structuredClone(this.value as T);
+      // A carried value whose field the mutator writes (even deletes) is this build's change: not put back.
+      const carryAfter = watchShadows(draft, this.carry);
       const result = mutator(draft);
+      const carry = carryAfter();
       const next = this.schema.parse(result === undefined ? draft : result);
-      await this.writeNow(next);
+      await this.writeNow(next, carry);
       this.onUpdate();
       return structuredClone(next);
     });
@@ -301,16 +304,17 @@ export class JsonStore<T> {
   }
 
   /** The file's text for `value`, with what this build can't read put back. */
-  private serialize(typed: T): string {
-    const value = withCarried(typed, this.carry);
+  private serialize(typed: T, carry: Carry | undefined = this.carry): string {
+    const value = withCarried(typed, carry);
     if (value && typeof value === "object" && !Array.isArray(value)) {
       return toPrettyJson({ schemaVersion: DATA_SCHEMA_VERSION, ...(value as Record<string, unknown>) });
     }
     return toPrettyJson(value);
   }
 
-  private async writeNow(value: T): Promise<void> {
-    await writeFileAtomic(this.file, this.serialize(value));
+  private async writeNow(value: T, carry: Carry | undefined = this.carry): Promise<void> {
+    await writeFileAtomic(this.file, this.serialize(value, carry));
+    this.carry = carry;
     this.value = value;
     this.diskStamp = await this.stampOnDisk();
   }

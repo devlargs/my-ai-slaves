@@ -225,3 +225,83 @@ export function withCarried(value: unknown, carry: Carry | undefined): unknown {
   for (const [key, child] of carry.children ?? []) if (key in value) out[key] = withCarried(value[key], child);
   return out;
 }
+
+/**
+ * Watches, in an `update()` draft, every field that holds a carried shadow, so a write the mutator makes
+ * to it (an assignment or a `delete`, even of a field this build sees as absent) ends the carrying: the
+ * newer build's value is kept only while this build leaves the field alone. Each such field becomes an
+ * accessor reading as the parsed value (not enumerable when that is absent, so the draft looks the
+ * same); assigning turns it back into a plain field. Call the returned function once the mutator is
+ * done: it gives `carry` without the shadows the mutator wrote (`carry` itself is not changed).
+ */
+export function watchShadows(draft: unknown, carry: Carry | undefined): () => Carry | undefined {
+  const watched: { holder: Plain; key: string; get: () => unknown; shadows: Record<string, unknown> }[] = [];
+  const visit = (value: unknown, node: Carry): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => {
+        const child = node.children?.get(itemKey(item, i));
+        if (child) visit(item, child);
+      });
+      return;
+    }
+    if (!isPlain(value)) return;
+    for (const [key, child] of node.children ?? []) if (key in value) visit(value[key], child);
+    for (const key of Object.keys(node.shadows ?? {})) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (desc && !("value" in desc && desc.configurable)) continue;
+      const current = desc?.value;
+      const get = () => current;
+      Object.defineProperty(value, key, {
+        get,
+        set(next: unknown) {
+          Object.defineProperty(this, key, { value: next, writable: true, enumerable: true, configurable: true });
+        },
+        enumerable: desc !== undefined,
+        configurable: true,
+      });
+      watched.push({ holder: value, key, get, shadows: node.shadows as Record<string, unknown> });
+    }
+  };
+  if (carry) visit(draft, carry);
+
+  return () => {
+    const written = new Map<Record<string, unknown>, Set<string>>();
+    for (const { holder, key, get, shadows } of watched) {
+      const desc = Object.getOwnPropertyDescriptor(holder, key);
+      if (desc?.get === get) {
+        // Untouched: back to a plain field (or none), as the draft was handed out.
+        if (desc.enumerable) Object.defineProperty(holder, key, { value: get(), writable: true, enumerable: true, configurable: true });
+        else delete holder[key];
+        continue;
+      }
+      let keys = written.get(shadows);
+      if (!keys) {
+        keys = new Set();
+        written.set(shadows, keys);
+      }
+      keys.add(key);
+    }
+    return written.size === 0 || !carry ? carry : withoutShadows(carry, written);
+  };
+}
+
+/** `carry` without the listed shadows (by their `shadows` record); empty nodes are left out. */
+function withoutShadows(carry: Carry, written: Map<Record<string, unknown>, Set<string>>): Carry | undefined {
+  const out: Carry = {};
+  if (carry.keys) out.keys = carry.keys;
+  if (carry.opaque) out.opaque = carry.opaque;
+  if (carry.shadows) {
+    const drop = written.get(carry.shadows);
+    const kept = Object.entries(carry.shadows).filter(([key]) => !drop?.has(key));
+    if (kept.length > 0) out.shadows = Object.fromEntries(kept);
+  }
+  if (carry.children) {
+    const children = new Map<string, Carry>();
+    for (const [key, child] of carry.children) {
+      const next = withoutShadows(child, written);
+      if (next) children.set(key, next);
+    }
+    if (children.size > 0) out.children = children;
+  }
+  return out.keys || out.shadows || out.opaque || out.children ? out : undefined;
+}
