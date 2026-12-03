@@ -1,4 +1,4 @@
-import { CLAUDE_MODEL_ALIASES, NO_REPO, type PromptPreviewResponse, type RepoView, skillRefs, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
+import { CLAUDE_MODEL_ALIASES, NO_REPO, type PromptPreviewResponse, promptHasContent, type RepoView, skillRefs, TASK_EFFORTS, type TaskEffort, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import { AlertTriangleIcon, CheckIcon, FilePenLineIcon, SaveIcon, SendIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AttachButton, AttachmentTray, DropZone, useAttachments } from "@/components/attachments";
@@ -149,7 +149,9 @@ export function Composer({
   ];
   const chainEmpty = currentRepo && currentRepo.accountChain.length === 0 && account === CHAIN;
   // A pasted image (or any attached file), or a bound saved prompt, on its own is a valid task.
-  const hasContent = hasText || files.files.length > 0 || bound.ids.length > 0;
+  // A bound prompt that is blank sends nothing, so it doesn't count.
+  const boundContent = library.prompts.some((p) => bound.ids.includes(p.id) && promptHasContent(p));
+  const hasContent = hasText || files.files.length > 0 || boundContent;
   // A task with no repository has no account chain: its subscription must be picked.
   const needsAccount = bare && account === CHAIN;
   const canSend = Boolean(repo && hasContent) && !needsAccount && !busy && !files.uploading && !files.failed;
@@ -192,7 +194,7 @@ export function Composer({
 
   const submit = async (asDraft = false) => {
     const message = readMessage(input, COMPOSER_DRAFT);
-    if (!repo || !canSend || (!message.trim() && files.ids.length === 0 && bound.ids.length === 0)) return;
+    if (!repo || !canSend || (!message.trim() && files.ids.length === 0 && !boundContent)) return;
     const reason = unsendableReason(input, COMPOSER_DRAFT);
     setBlocked(reason);
     if (reason) return;

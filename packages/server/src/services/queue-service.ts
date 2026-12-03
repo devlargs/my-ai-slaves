@@ -20,6 +20,7 @@ import {
   TaskSession,
   TaskSource,
   type TaskView,
+  promptHasContent,
 } from "@my-ai-slaves/shared";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ import type { DataStores } from "../storage/data-stores";
 import type { AccountService } from "./account-service";
 import { pickAccount } from "./account-router";
 import { badRequest, type Broadcaster, conflict, notFound, shortTime, slugify } from "./common";
-import type { PromptAssembler } from "./prompt-assembler";
+import { EmptyMessageError, type PromptAssembler } from "./prompt-assembler";
 import type { PromptLibrary } from "./prompt-library";
 import type { RepoService } from "./repo-service";
 import type { RepoGit } from "./repo-git";
@@ -576,7 +577,9 @@ export class QueueService {
     }
     const attachments = await this.deps.attachments.resolve(req.attachmentIds);
     const promptIds = await this.deps.prompts.validate(req.promptIds);
-    if (!message.trim() && attachments.length === 0 && promptIds.length === 0) {
+    // A bound prompt counts only if it sends something: a blank one is skipped at run time.
+    const boundPrompts = (await this.deps.prompts.resolve(promptIds)).prompts;
+    if (!message.trim() && attachments.length === 0 && !boundPrompts.some(promptHasContent)) {
       throw badRequest("The task message is empty. Type a message, attach a file or bind a saved prompt.");
     }
     // Not given (API, scripts) = the repo's default prompts, as the composer pre-ticks them.
@@ -596,7 +599,7 @@ export class QueueService {
     const firstLine =
       message.trim().split("\n")[0] ||
       attachments.map((a) => a.name).join(", ") ||
-      (await this.deps.prompts.resolve(promptIds)).prompts.map((p) => p.name).join(", ");
+      boundPrompts.map((p) => p.name).join(", ");
     const title = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
     const slug = slugify(firstLine.split(/\s+/).slice(0, 6).join(" ")) || "task";
 
@@ -1560,11 +1563,13 @@ export class QueueService {
       const spawned = this.live.has(task.id);
       this.live.delete(task.id);
       const liveRun = { taskId: task.id, repo: repo.id, repos: heldRepos, account, handle: null as never, isReply, cancelRequested: false };
-      // Couldn't be set up to run (prompts, attachments, CLI setup…): nothing ran, so it waits and tries again.
-      if (!spawned) this.block(`task:${task.id}`, (error as Error).message);
+      // Nothing left to send (its only bound prompts were emptied or deleted): trying again can't help, so it fails.
+      const empty = !spawned && error instanceof EmptyMessageError;
+      // Couldn't be set up to run (attachments, CLI setup…): nothing ran, so it waits and tries again.
+      if (!spawned && !empty) this.block(`task:${task.id}`, (error as Error).message);
       await this.finishRun(
         liveRun,
-        spawned
+        spawned || empty
           ? { outcome: "failed", exitCode: null, message: (error as Error).message, stderrTail: "" }
           : { outcome: "not-started", cause: "setup", message: (error as Error).message },
       );

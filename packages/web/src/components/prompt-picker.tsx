@@ -10,6 +10,8 @@ export interface PromptOption {
   id: string;
   name: string;
   body: string;
+  /** Saved prompts: the files sent with it (a prompt with only a screenshot isn't blank). */
+  attachments?: readonly unknown[];
   /** Repo prompts: pre-ticked on new tasks. */
   default?: boolean;
 }

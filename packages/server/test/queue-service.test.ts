@@ -325,6 +325,28 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(call?.prompt).toBe("GLOBAL RULES\n\nREPO RULES\n\nREVIEW STEPS");
   });
 
+  it("refuses a task whose only content is a blank bound prompt", async () => {
+    const { queue, repo, prompts } = await setup();
+    const blank = await prompts.create("Blank", "   ");
+    await expect(queue.create({ repo: repo.id, message: "", promptIds: [blank.id] })).rejects.toThrow("The task message is empty");
+    expect(await queue.list()).toHaveLength(0);
+  });
+
+  it("fails (instead of retrying forever) a task whose only bound prompt was deleted before it ran", async () => {
+    const { queue, repo, prompts, received, stores } = await setup();
+    const only = await prompts.create("Only", "ONLY STEPS");
+    const blocker = await queue.create({ repo: repo.id, message: "SLOW first" });
+    const task = await queue.create({ repo: repo.id, message: "", promptIds: [only.id] });
+    await prompts.remove(only.id);
+    await waitFor(async () => queue.replay(blocker.id).events.length > 0);
+    await queue.cancel(blocker.id);
+    await waitFor(async () => (await stores.activity.forTask(task.id)).some((e) => e.event === "failed"));
+    expect((await queue.list()).some((t) => t.id === task.id)).toBe(false);
+    const failed = (await stores.activity.forTask(task.id)).find((e) => e.event === "failed");
+    expect(failed?.detail).toContain("The task message is empty");
+    expect((await received()).some((c) => c.prompt.includes("ONLY STEPS"))).toBe(false);
+  });
+
   it("uses a bound prompt's latest text at run time, and skips (with a warning) one deleted before it ran", async () => {
     const { queue, repo, prompts, received, stores } = await setup();
     const a = await prompts.create("Style", "OLD STYLE");

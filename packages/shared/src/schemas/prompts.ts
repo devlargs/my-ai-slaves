@@ -15,6 +15,10 @@ export const SavedPrompt = z.object({
 });
 export type SavedPrompt = z.infer<typeof SavedPrompt>;
 
+/** Whether a bound prompt sends anything: text that isn't blank, or a saved file. A blank one is skipped. */
+export const promptHasContent = (p: { body: string; attachments?: readonly unknown[] }): boolean =>
+  p.body.trim() !== "" || (p.attachments?.length ?? 0) > 0;
+
 /** `.data/prompts.json`. Array order is the library order (and the order bound prompts are sent in). */
 export const PromptsFile = z.object({
   prompts: z.array(SavedPrompt).default([]),

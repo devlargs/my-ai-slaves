@@ -30,6 +30,7 @@ import {
   UpdatePromptRequest,
   UpdateRepoPromptRequest,
   UpdateRepoRequest,
+  promptHasContent,
 } from "@my-ai-slaves/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -399,12 +400,13 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   // ── prompt preview ────────────────────────────────────────────────────────
   app.post("/api/prompt/preview", async (req) => {
     const body = parseBody(PromptPreviewRequest, req.body);
-    if (!body.message.trim() && !body.attachmentIds?.length && !body.promptIds?.length) return { prompt: "", layers: [] };
     // No repository: the global base prompt, the bound prompts and the message, nothing else.
     const bare = body.repo === NO_REPO;
     const extras = bare ? [] : await repos.extras(await repos.getShown(body.repo), body.extraRepos);
     const files = await attachments.resolve(body.attachmentIds);
     const bound = await prompts.resolve(await prompts.validate(body.promptIds));
+    // Nothing to send: no text, no file and no bound prompt that isn't blank.
+    if (!body.message.trim() && files.length === 0 && !bound.prompts.some(promptHasContent)) return { prompt: "", layers: [] };
     const repoTicked: RepoPrompt[] = [];
     if (!bare) {
       const repoPrompts = await repos.prompts(body.repo);
