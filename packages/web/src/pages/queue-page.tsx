@@ -11,6 +11,7 @@ import { Composer } from "./queue/composer";
 import { QueueList } from "./queue/queue-list";
 import { TaskDetail } from "./queue/task-detail";
 import { takeTaskToOpen } from "@/lib/open-task";
+import { runningFirst } from "@/lib/queue-order";
 
 export function QueuePage() {
   const tasks = useStore((s) => s.tasks);
@@ -55,9 +56,10 @@ export function QueuePage() {
 
   const repoName = useRepoName();
   const [search, setSearch] = useState("");
+  // Running tasks always sit at the very top, so every prompt that runs right now is in view.
   const shownTasks = useMemo(
     () =>
-      search.trim()
+      runningFirst(search.trim()
         ? tasks.filter((t) =>
             matchesSearch(search, [
               t.title,
@@ -69,7 +71,7 @@ export function QueuePage() {
               ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
             ]),
           )
-        : tasks,
+        : tasks),
     [tasks, search, repoName],
   );
 
