@@ -122,7 +122,7 @@ read for it; written only once a run reports it, never synced), `knowledge/<repo
 a display name and `labels` for filtering, renaming never touches the folder), `activity/NNNN_activity.jsonl` (JSON Lines, only ever appended to, 5 MB rotation;
 older `NNNN_activity.json` files are still read) + `activity/activity-index.json` (summaries + usage cache, so startup
 doesn't parse every file; rebuilt when it doesn't match), `attachments/<id>/`,
-`cli-config/<account>/` (CLI logins: never read, log or serve), `cloud.json` (cloud sync: this install's
+`cli-config/<account>/` (CLI logins: never read, log or serve; Claude's own lock folders there, `.oauth_refresh.lock` / `.storage-write.lock` / `<account>.lock`, get stuck on a cloud drive and make every run a 401: one older than a minute is moved to `cli-config/.stale-locks/` before each local Claude run and auth check, and a 401 run clears them and retries once, `providers/claude-code/stale-locks.ts`), `cloud.json` (cloud sync: this install's
 `machineId` + name, the Firebase config, the last agreed hash per synced document, unpushed edits, the repos
 that `needsPath` here and the `blockedAccounts`; only written once you use sync) and
 `cloud-session.json` (Firebase Auth's saved login / refresh token: treat like `cli-config/`, never read into

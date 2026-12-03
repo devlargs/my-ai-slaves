@@ -196,6 +196,8 @@ export class QueueService {
   private readonly starting = new Map<string, string[]>();
   /** Accounts a running or starting task uses (the one it runs on + the one its resumed session is from). */
   private readonly heldAccounts = new Map<string, string[]>();
+  /** Tasks whose last run on a local Claude account was refused (401) and already got their one retry. */
+  private readonly authRetried = new Set<string>();
   /** Whether a commit-graph action is queued or running in a repo (set by the app; none in tests). */
   private repoActionInFlight: (repoId: string) => boolean = () => false;
   /** Why nothing may start here right now (another machine is the active one), or null. */
@@ -224,7 +226,10 @@ export class QueueService {
   constructor(private readonly deps: QueueDeps) {
     this.now = deps.now ?? (() => new Date());
     // Deleting an account logs it out and removes its config folder: refused while a task uses it.
-    deps.accounts.useTaskLock((accountId) => this.taskUsingAccount(accountId));
+    deps.accounts.useTaskLock(
+      (accountId) => this.taskUsingAccount(accountId),
+      (accountId) => [...this.heldAccounts].filter(([, ids]) => ids.includes(accountId)).map(([taskId]) => taskId),
+    );
   }
 
   private get stores() {
@@ -1487,6 +1492,7 @@ export class QueueService {
 
       const adapter = this.deps.adapters[account.provider];
       const accountContext = await this.deps.accounts.context(account);
+      await this.deps.accounts.clearStaleLocks(account, task.id);
       await adapter.prepare?.(accountContext, settings);
       // Discarded (or otherwise taken off running) while it was starting: don't spawn a run nobody can see.
       const still = (await this.stores.queue.read()).tasks.find((t) => t.id === task.id);
@@ -1574,6 +1580,49 @@ export class QueueService {
           : { outcome: "not-started", cause: "setup", message: (error as Error).message },
       );
     }
+  }
+
+  /**
+   * A local Claude run refused as logged out. Its login may be fine and only its token refresh stuck
+   * behind a lock folder a cloud drive won't let go of (issue #99): those are cleared, and if that or
+   * `claude auth status` says the login is still there, the task runs once more on it ("retry") before
+   * the account counts as logged out. Otherwise: "still-logged-in" (the CLI says so) or "logged-out".
+   */
+  private async refusedLogin(
+    task: Task,
+    run: LiveRun,
+    account: Account,
+    usage: Record<string, unknown>,
+    quiet: boolean,
+  ): Promise<"retry" | "still-logged-in" | "logged-out"> {
+    if (account.provider !== "claude-code" || account.host) return "logged-out";
+    const cleared = await this.deps.accounts.clearStaleLocks(account);
+    const status = await this.deps.accounts
+      .checkAuth(account.id)
+      .then((v) => v.status)
+      .catch(() => "unknown");
+    const loggedIn = status !== "logged-out" && status !== "unknown";
+    if (this.authRetried.has(task.id) || (!cleared.length && !loggedIn)) {
+      this.authRetried.delete(task.id);
+      return loggedIn ? "still-logged-in" : "logged-out";
+    }
+    this.authRetried.add(task.id);
+    await this.updateTask(task.id, (t) => {
+      t.status = "pending";
+      t.currentAccount = null;
+      if (!run.isReply) t.session = null;
+    });
+    const why = cleared.length ? `cleared stuck Claude lock(s) ${cleared.join(", ")}` : "`claude auth status` says it is still logged in";
+    this.log({
+      taskId: task.id,
+      repo: task.repo,
+      account: account.id,
+      event: "warning",
+      detail: `${account.id}'s run was refused as logged out; ${why}. Trying once more.`,
+      data: { ...usage, clearedLocks: cleared },
+    });
+    if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", `${account.id} refused the login; trying once more`);
+    return "retry";
   }
 
   private onEvent(run: LiveRun, event: StreamEvent, buffer: OutputBuffer): void {
@@ -1708,6 +1757,8 @@ export class QueueService {
       this.startBlocks.delete(`task:${task.id}`);
     }
 
+    if (result.outcome !== "logged-out") this.authRetried.delete(task.id);
+
     switch (result.outcome) {
       case "not-started": {
         // Nothing ran and nothing changed: the task goes back to waiting (files and session kept).
@@ -1766,8 +1817,14 @@ export class QueueService {
             data: { resetsAt: result.limit.resetsAt, limitedUntil: view.limitedUntil, ...usage },
           });
         } else {
+          const refused = await this.refusedLogin(task, run, account, usage, quiet);
+          if (refused === "retry") break;
           await this.deps.accounts.markLoggedOut(account.id);
-          this.log({ ...base, event: "warning", detail: `${account.id} is logged out (${reason}). Log in again on the Settings page.`, data: usage });
+          const detail =
+            refused === "still-logged-in"
+              ? `${account.id}'s runs are refused (${reason}), though \`claude auth status\` says it is logged in: Claude Code can't refresh its login token, so logging in again may not help. Check the account on the Settings page.`
+              : `${account.id} is logged out (${reason}). Log in again on the Settings page.`;
+          this.log({ ...base, event: "warning", detail, data: usage });
         }
 
         // Each account in the chain gets two goes (one more after its cooldown), then the task stops

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO, type Task } from "@my-ai-slaves/shared";
@@ -1542,6 +1542,46 @@ describe("QueueService: a CLI that can't start", () => {
     const waiting = await waitFor(async () => (await queue.list()).find((t) => t.id === created.id && t.status === "pending" && t.waitingNote));
     expect(waiting.waitingNote).toMatch(/Unable to load .*Folder not found/);
     expect(waiting.waitingNote).not.toMatch(/Command not found/);
+  });
+});
+
+describe("QueueService: a Claude login stuck behind a lock folder (issue #99)", () => {
+  it("clears an old token-refresh lock before a run, and leaves a fresh one alone", async () => {
+    const { queue, accounts, repo } = await setup(["work_1-claude"]);
+    const account = (await accounts.listRaw()).find((a) => a.id === "work_1-claude");
+    const configDir = account ? accounts.configDirOf(account) : null;
+    if (!configDir) throw new Error("no config dir");
+    const lock = join(configDir, ".oauth_refresh.lock");
+    await mkdir(lock, { recursive: true });
+    const hourAgo = new Date(Date.now() - 3600_000);
+    await utimes(lock, hourAgo, hourAgo);
+    const besideLock = `${configDir}.lock`;
+    await mkdir(besideLock); // fresh: someone holds it right now
+    const created = await queue.create({ repo: repo.id, message: "AUTH401 please" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(besideLock)).toBe(true);
+    expect(existsSync(join(configDir, "..", ".stale-locks"))).toBe(false);
+  });
+
+  it("a 401 run clears the stuck lock and retries once on the same account", async () => {
+    const { queue, stores, accounts, repo, received } = await setup(["work_1-claude"]);
+    const created = await queue.create({ repo: repo.id, message: "AUTH401-STUCK please" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    expect((await received()).map((r) => r.label)).toEqual(["work_1-claude", "work_1-claude"]);
+    expect((await accounts.list()).find((a) => a.id === "work_1-claude")?.status).toBe("available");
+    const warning = (await stores.activity.forTask(created.id)).find((e) => e.event === "warning" && e.detail.includes("Trying once more"));
+    expect(warning?.detail).toContain(".oauth_refresh.lock");
+  });
+
+  it("when runs keep getting 401 though auth status says logged in, says logging in again may not help", async () => {
+    const { queue, stores, accounts, repo, received } = await setup(["work_1-claude"]);
+    const created = await queue.create({ repo: repo.id, message: "AUTH401-ALWAYS" });
+    await waitFor(async () => (await accounts.list()).find((a) => a.id === "work_1-claude" && a.status === "logged-out"));
+    expect((await received()).length).toBe(2);
+    const history = await stores.activity.forTask(created.id);
+    expect(history.some((e) => e.event === "warning" && e.detail.includes("Trying once more"))).toBe(true);
+    expect(history.some((e) => e.event === "warning" && e.detail.includes("logging in again may not help"))).toBe(true);
   });
 });
 

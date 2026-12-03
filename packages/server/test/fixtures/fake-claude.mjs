@@ -5,8 +5,11 @@
 //   SLOW           → waits 30s (for cancel tests)
 //   TOOL-HANG      → starts a Bash tool call, then waits 30s without finishing it
 //   HOLD           → runs until the file FAKE_HOLD_FILE exists (checked before anything else)
+//   AUTH401        → refused with HTTP 401 while `.oauth_refresh.lock` is in its config dir (a stuck
+//                    token-refresh lock: issue #99); AUTH401-STUCK first leaves an hour-old one there,
+//                    AUTH401-ALWAYS is always refused
 //   otherwise      → writes out-<label>.txt in cwd and succeeds
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
@@ -60,6 +63,21 @@ process.stdin.on("end", async () => {
     while (!existsSync(process.env.FAKE_HOLD_FILE)) await new Promise((r) => setTimeout(r, 30));
   }
 
+  if (prompt.includes("AUTH401")) {
+    const lock = join(process.env.CLAUDE_CONFIG_DIR ?? ".", ".oauth_refresh.lock");
+    const once = join(process.env.CLAUDE_CONFIG_DIR ?? ".", "fake-stuck-once");
+    if (prompt.includes("AUTH401-STUCK") && !existsSync(once)) {
+      writeFileSync(once, "1");
+      mkdirSync(lock, { recursive: true });
+      const hourAgo = new Date(Date.now() - 3600_000);
+      utimesSync(lock, hourAgo, hourAgo);
+    }
+    if (existsSync(lock) || prompt.includes("AUTH401-ALWAYS")) {
+      out({ type: "assistant", message: { content: [{ type: "text", text: "Failed to authenticate. API Error: 401" }] }, error: "authentication_failed", parent_tool_use_id: null });
+      out({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: "Failed to authenticate. API Error: 401", session_id: session });
+      process.exit(1);
+    }
+  }
   if (prompt.includes("USAGE")) {
     // What every real run streams: the subscription's 5-hour and weekly windows.
     const windows = { five_hour: { utilization: 0.06, resetsAt: 4102444800, status: "allowed" }, seven_day: { utilization: 0.41, resetsAt: 4102963200, status: "allowed" } };

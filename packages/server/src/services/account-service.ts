@@ -9,6 +9,7 @@ import {
   type UsageLimits,
 } from "@my-ai-slaves/shared";
 import type { AdapterRegistry } from "../providers";
+import { clearStaleClaudeLocks } from "../providers/claude-code/stale-locks";
 import { runToCompletion } from "../providers/spawn";
 import { assertHost, THIS_MACHINE } from "../remote/machine";
 import type { AccountContext } from "../providers/types";
@@ -38,6 +39,8 @@ export class AccountService {
   private readonly usageLimits = new Map<string, UsageLimits>();
   /** The task running (or starting) on an account, if any (set by the queue). */
   private taskUsing: (accountId: string) => string | null = () => null;
+  /** Every task running (or starting) on an account (set by the queue). */
+  private tasksUsing: (accountId: string) => string[] = () => [];
 
   constructor(
     private readonly stores: DataStores,
@@ -209,8 +212,28 @@ export class AccountService {
   }
 
   /** Lets remove() refuse an account a task is running on (its login and session files are in use). */
-  useTaskLock(taskUsing: (accountId: string) => string | null): void {
+  useTaskLock(taskUsing: (accountId: string) => string | null, tasksUsing?: (accountId: string) => string[]): void {
     this.taskUsing = taskUsing;
+    this.tasksUsing = tasksUsing ?? ((id) => {
+      const taskId = taskUsing(id);
+      return taskId ? [taskId] : [];
+    });
+  }
+
+  /**
+   * A local Claude account's stuck CLI lock folders (`.oauth_refresh.lock` & co., older than a minute)
+   * are moved aside, so Claude can refresh its token again (issue #99: a lock stuck on a cloud drive
+   * makes every run a 401). Only while no run of the account other than `ownTask` is going on here.
+   * Returns the locks cleared; never throws.
+   */
+  async clearStaleLocks(account: Account, ownTask?: string): Promise<string[]> {
+    if (account.provider !== "claude-code") return [];
+    const configDir = this.configDirOf(account);
+    if (!configDir) return [];
+    if (this.tasksUsing(account.id).some((taskId) => taskId !== ownTask)) return [];
+    const cleared = await clearStaleClaudeLocks(configDir).catch(() => []);
+    if (cleared.length) console.warn(`[accounts] ${account.id}: cleared stuck Claude lock(s) ${cleared.join(", ")}`);
+    return cleared;
   }
 
   /** Whether the account is being deleted (a run must not start on it). */
@@ -405,6 +428,7 @@ export class AccountService {
       });
     }
     const settings = await this.stores.settings.read();
+    await this.clearStaleLocks(account);
     const info = await this.adapters[account.provider].checkAuth(await this.context(account), settings);
     const state = info.state;
     if (state === "logged-in") this.authInfo.set(id, { email: info.email, plan: info.plan });
