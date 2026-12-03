@@ -69,7 +69,8 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   last week…" row dividers) are pure; header (resizable columns), rows, toolbar, sidebar, files,
                   details, menu, rebase dialog) and pages/queue/ (list, composer, task detail) are split by part.
                   Queue and History have a search box (shared `matchesSearch`: every word in title, message, repo id/name,
-                  account, branch, status or id). The queue filters in the browser (drag-reorder is off while searching);
+                  account, branch, status or id). The queue filters in the browser (drag-reorder is off while searching or filtering) and also has status chips under the search
+                  (All / Running / Pending / Review / Interrupted / Draft with counts, `lib/queue-order.ts` `filterByStatus`, not remembered);
                   History is paged, so it searches on the server (`GET /api/history?q=`).
                   The queue list always shows running tasks at the very top (`lib/queue-order.ts` `runningFirst`, view only:
                   the stored order and what runs next are unchanged).

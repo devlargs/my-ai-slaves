@@ -11,7 +11,7 @@ import { Composer } from "./queue/composer";
 import { QueueList } from "./queue/queue-list";
 import { TaskDetail } from "./queue/task-detail";
 import { takeTaskToOpen } from "@/lib/open-task";
-import { runningFirst } from "@/lib/queue-order";
+import { filterByStatus, QUEUE_FILTER_STATUSES, type QueueFilterStatus, runningFirst, statusCounts } from "@/lib/queue-order";
 
 export function QueuePage() {
   const tasks = useStore((s) => s.tasks);
@@ -56,11 +56,15 @@ export function QueuePage() {
 
   const repoName = useRepoName();
   const [search, setSearch] = useState("");
+  // The status chips under the search box (one status at a time, like a tab; not remembered).
+  const [statusFilter, setStatusFilter] = useState<QueueFilterStatus | null>(null);
+  const counts = useMemo(() => statusCounts(tasks), [tasks]);
+  const filtering = search.trim() !== "" || statusFilter !== null;
   // Running tasks always sit at the very top, so every prompt that runs right now is in view.
   const shownTasks = useMemo(
     () =>
       runningFirst(search.trim()
-        ? tasks.filter((t) =>
+        ? filterByStatus(tasks, statusFilter).filter((t) =>
             matchesSearch(search, [
               t.title,
               t.message,
@@ -71,8 +75,8 @@ export function QueuePage() {
               ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
             ]),
           )
-        : tasks),
-    [tasks, search, repoName],
+        : filterByStatus(tasks, statusFilter)),
+    [tasks, search, statusFilter, repoName],
   );
 
   const listWidth = useResizableWidth({ key: "slaves.queueWidth", initial: 420, min: 300, max: 900, reserve: 640 });
@@ -93,6 +97,7 @@ export function QueuePage() {
         {tasks.length > 0 && (
           <div className="border-b border-rule px-3 py-2">
             <SearchField value={search} onChange={setSearch} placeholder="Search the queue" />
+            <StatusFilter value={statusFilter} onChange={setStatusFilter} total={tasks.length} counts={counts} />
           </div>
         )}
         <div className="scroll-quiet min-h-0 flex-1 overflow-auto px-3 py-3">
@@ -107,11 +112,13 @@ export function QueuePage() {
               </p>
             </div>
           ) : shownTasks.length === 0 ? (
-            <p className="px-1 text-[13px] text-muted-foreground">No task matches your search.</p>
+            <p className="px-1 text-[13px] text-muted-foreground">
+              {search.trim() ? "No task matches your search." : "No task has this status."}
+            </p>
           ) : (
             <QueueList
               tasks={shownTasks}
-              reorderable={!search.trim()}
+              reorderable={!filtering}
               selectedId={selectedId}
               editingDraftId={editingDraft?.id ?? null}
               onSelect={(id) => {
@@ -137,6 +144,59 @@ export function QueuePage() {
         )}
         </div>
       </div>
+    </div>
+  );
+}
+
+const statusLabels: Record<QueueFilterStatus, string> = {
+  running: "Running",
+  pending: "Pending",
+  "needs-review": "Review",
+  interrupted: "Interrupted",
+  draft: "Draft",
+};
+
+/** The queue's status chips: All, then each status with its count. */
+function StatusFilter({
+  value,
+  onChange,
+  total,
+  counts,
+}: {
+  value: QueueFilterStatus | null;
+  onChange: (value: QueueFilterStatus | null) => void;
+  total: number;
+  counts: Record<QueueFilterStatus, number>;
+}) {
+  const chips: { key: QueueFilterStatus | null; label: string; count: number }[] = [
+    { key: null, label: "All", count: total },
+    ...QUEUE_FILTER_STATUSES.map((s) => ({ key: s, label: statusLabels[s], count: counts[s] })),
+  ];
+  return (
+    <div role="group" aria-label="Filter by status" className="mt-2 flex flex-wrap gap-1">
+      {chips.map((c) => {
+        const active = value === c.key;
+        return (
+          <button
+            type="button"
+            key={c.key ?? "all"}
+            aria-pressed={active}
+            // A second click on the picked status goes back to All.
+            onClick={() => onChange(active ? null : c.key)}
+            className={cn(
+              "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] font-medium transition-colors",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-focus)",
+              active
+                ? "border-signal/55 bg-signal-soft text-signal-ink"
+                : "border-rule text-ink-2 hover:border-rule-strong hover:text-ink",
+              !active && c.count === 0 && c.key !== null && "text-muted-foreground",
+            )}
+          >
+            {c.label}
+            <span className="num text-muted-foreground">{c.count}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

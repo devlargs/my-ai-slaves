@@ -1,16 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { runningFirst } from "../src/lib/queue-order";
+import { filterByStatus, runningFirst, statusCounts } from "../src/lib/queue-order";
 
-const t = (id: string, status: string) => ({ id, status });
+const tasks = [
+  { id: "a", status: "pending" },
+  { id: "b", status: "needs-review" },
+  { id: "c", status: "running" },
+  { id: "d", status: "pending" },
+  { id: "e", status: "draft" },
+];
 
-describe("runningFirst", () => {
-  it("puts every running task at the top, keeping queue order on both sides", () => {
-    const tasks = [t("a", "needs-review"), t("b", "running"), t("c", "pending"), t("d", "draft"), t("e", "running")];
-    expect(runningFirst(tasks).map((x) => x.id)).toEqual(["b", "e", "a", "c", "d"]);
+describe("queue status filter", () => {
+  it("counts every status, zero included", () => {
+    expect(statusCounts(tasks)).toEqual({ running: 1, pending: 2, "needs-review": 1, interrupted: 0, draft: 1 });
   });
 
-  it("returns the same list when nothing runs", () => {
-    const tasks = [t("a", "pending"), t("b", "needs-review")];
-    expect(runningFirst(tasks)).toBe(tasks);
+  it("keeps only the picked status, in queue order", () => {
+    expect(filterByStatus(tasks, "pending").map((t) => t.id)).toEqual(["a", "d"]);
+    expect(filterByStatus(tasks, "interrupted")).toEqual([]);
+    expect(filterByStatus(tasks, null)).toBe(tasks);
+  });
+
+  it("still puts running tasks first", () => {
+    expect(runningFirst(filterByStatus(tasks, null)).map((t) => t.id)).toEqual(["c", "a", "b", "d", "e"]);
   });
 });

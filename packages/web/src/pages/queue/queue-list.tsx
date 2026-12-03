@@ -26,7 +26,7 @@ export function QueueList({
   onSelect: (id: string) => void;
   /** A draft opens in the composer instead of the detail pane. */
   onOpenDraft: (id: string) => void;
-  /** Off while a search filters the list: an order of only the shown tasks would drop the others. */
+  /** Off while a search or status filter narrows the list: an order of only the shown tasks would drop the others. */
   reorderable?: boolean;
 }) {
   const repoName = useRepoName();
