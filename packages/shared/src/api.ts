@@ -149,6 +149,10 @@ export interface GithubIssueStatus {
   lastPollAt: string | null;
   error: string | null;
 }
+/** POST /api/repos/:id/github-issues/check: the status after checking, plus how many issues it queued. */
+export interface GithubIssueCheck extends GithubIssueStatus {
+  queued: number;
+}
 /** GET /api/repos → RepoView[] · POST /api/repos → RepoView · POST /api/repos/:id/check → RepoView */
 
 /** GET /api/remote/hosts: what VS Code's Remote Explorer shows (SSH hosts + remembered folders). */

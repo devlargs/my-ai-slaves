@@ -131,6 +131,31 @@ export class GithubIssueWatcher {
     await Promise.all(repos.map((r) => this.poll(r)));
   }
 
+  /**
+   * "Check for issues" on the Repos page: asks GitHub now (polling setting or not) and queues, one task per
+   * issue, oldest first, every open issue matching the repo's rule (Off = any open issue) that was never
+   * queued before, including ones opened before import was turned on: you asked for them.
+   */
+  async checkNow(repo: Repo): Promise<IssueStatus & { queued: number }> {
+    if (this.inFlight.has(repo.id)) throw new GhError("Already checking this repo's issues.");
+    this.inFlight.add(repo.id);
+    const status = { ...this.status(repo.id) };
+    let queued = 0;
+    try {
+      const slug = await this.slugOf(repo);
+      status.slug = slug;
+      queued = await this.importNew(repo, slug, true);
+      status.error = null;
+    } catch (error) {
+      status.error = this.errorText(error);
+    } finally {
+      status.lastPollAt = formatLocalIso(this.now());
+      this.statuses.set(repo.id, status);
+      this.inFlight.delete(repo.id);
+    }
+    return { ...status, queued };
+  }
+
   private async poll(repo: Repo): Promise<void> {
     this.inFlight.add(repo.id);
     const status = { ...this.status(repo.id) };
@@ -160,7 +185,8 @@ export class GithubIssueWatcher {
     return slug;
   }
 
-  private async importNew(repo: Repo, slug: string): Promise<void> {
+  /** Queues the new matching issues; returns how many. `manual` = Check for issues: no ETag, no `since`. */
+  private async importNew(repo: Repo, slug: string, manual = false): Promise<number> {
     const rule = repo.githubIssues;
     const params = ["state=open", "per_page=50", "sort=created", "direction=desc"];
     if (rule.mode === "mine") params.push(`creator=${encodeURIComponent(await this.currentLogin())}`);
@@ -173,7 +199,7 @@ export class GithubIssueWatcher {
     const query = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues?${params.join("&")}`;
 
     const saved = (await this.deps.stores.githubIssues.read()).repos[repo.id];
-    const etag = saved && saved.query === query && saved.slug === slug ? saved.etag : null;
+    const etag = !manual && saved && saved.query === query && saved.slug === slug ? saved.etag : null;
     const args = ["api", "-i", ...(etag ? ["-H", `If-None-Match: ${etag}`] : []), query];
     const { stdout, stderr } = await runOn(null, this.gh.command, [...this.gh.args, ...args], null, {
       timeoutMs: 60_000,
@@ -181,12 +207,12 @@ export class GithubIssueWatcher {
     });
     const res = parseHttp(stdout);
     if (!res) throw new GhError(stderr.trim() || "gh api failed");
-    if (res.status === 304) return;
+    if (res.status === 304) return 0;
     if (res.status === 401) throw new GhError("Log in with gh auth login.");
     if (res.status !== 200) throw new GhError(`GitHub answered ${res.status}: ${messageOf(res.body)}`);
 
     const issues = JSON.parse(res.body) as GithubIssue[];
-    const since = rule.since ? new Date(rule.since).getTime() : Number.POSITIVE_INFINITY;
+    const since = manual ? Number.NEGATIVE_INFINITY : rule.since ? new Date(rule.since).getTime() : Number.POSITIVE_INFINITY;
     const imported = new Set(saved?.imported ?? []);
     const fresh = issues
       .filter((i) => !i.pull_request && new Date(i.created_at).getTime() >= since && !imported.has(i.number))
@@ -205,6 +231,8 @@ export class GithubIssueWatcher {
         if (!entry.imported.includes(issue.number)) entry.imported.push(issue.number);
       });
     }
+    // A manual check leaves the polling ETag alone: its list skips the `since` filter polling relies on.
+    if (manual) return fresh.length;
     const nextEtag = res.headers.get("etag") ?? null;
     await this.deps.stores.githubIssues.update((file) => {
       const entry = entryOf(file, repo.id, slug);
@@ -212,6 +240,7 @@ export class GithubIssueWatcher {
       entry.slug = slug;
       entry.query = query;
     });
+    return fresh.length;
   }
 
   private async currentLogin(): Promise<string> {

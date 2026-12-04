@@ -927,7 +927,22 @@ function GithubIssuesEditor({
   useEffect(() => setMode(rule.mode), [rule.mode]);
   useEffect(() => setLabel(rule.label ?? ""), [rule.label]);
   useEffect(() => setTemplate(rule.template), [rule.template]);
-  const { data: status } = useApi(() => api.githubIssueStatus(repo.id), [repo.id, rule.mode, rule.label]);
+  const { data: status, setData: setStatus } = useApi(() => api.githubIssueStatus(repo.id), [repo.id, rule.mode, rule.label]);
+  const [checking, setChecking] = useState(false);
+  // What the last "Check for issues" click did: "Queued 3 issues", "No new issues" (cleared when the rule changes).
+  const [checked, setChecked] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cleared whenever the repo or its rule changes
+  useEffect(() => setChecked(null), [repo.id, rule.mode, rule.label]);
+  const checkNow = async () => {
+    setChecking(true);
+    const result = await attempt(api.checkGithubIssues(repo.id));
+    setChecking(false);
+    if (!result) return;
+    setStatus(result);
+    setChecked(
+      result.error ? null : result.queued === 0 ? "No new issues" : `Queued ${result.queued} issue${result.queued === 1 ? "" : "s"}`,
+    );
+  };
 
   const pickMode = (next: GithubIssueMode) => {
     setMode(next);
@@ -936,19 +951,21 @@ function GithubIssuesEditor({
   };
   const statusText = !status
     ? null
-    : !status.polling
-      ? "Issue polling is off in Settings"
-      : status.error
-        ? status.error
-        : status.slug && status.lastPollAt
-          ? `${status.slug} · checked ${minutesAgo(status.lastPollAt)}`
-          : null;
+    : status.error
+      ? status.error
+      : checked && status.slug
+        ? `${status.slug} · ${checked}`
+        : !status.polling
+          ? "Issue polling is off in Settings"
+          : status.slug && status.lastPollAt
+            ? `${status.slug} · checked ${minutesAgo(status.lastPollAt)}`
+            : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
         <Label>GitHub issues</Label>
-        <Tooltip content="New issues that match this rule become queued tasks for this repo. Issues opened before you turned this on are never imported.">
+        <Tooltip content="New issues that match this rule become queued tasks for this repo. Issues opened before you turned this on are never imported automatically; Check for issues queues every open one that matches (Off = any open issue).">
           <button
             type="button"
             aria-label="About GitHub issue import"
@@ -958,7 +975,18 @@ function GithubIssuesEditor({
           </button>
         </Tooltip>
       </div>
-      <Select aria-label="Import issues" value={mode} onValueChange={(v) => pickMode(v as GithubIssueMode)} options={ISSUE_MODES} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Select aria-label="Import issues" value={mode} onValueChange={(v) => pickMode(v as GithubIssueMode)} options={ISSUE_MODES} />
+        <Button
+          type="button"
+          variant="outline"
+          className="whitespace-nowrap"
+          disabled={checking || (mode === "label" && rule.mode !== "label")}
+          onClick={() => void checkNow()}
+        >
+          {checking ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />} Check for issues
+        </Button>
+      </div>
       {mode === "any" && <span className="text-[11px] text-muted-foreground">Anyone can open an issue on a public repo.</span>}
       {mode === "label" && (
         <form
@@ -1026,8 +1054,10 @@ function GithubIssuesEditor({
             />
             Close the issue when I mark the task finished
           </label>
-          {statusText && <span className="text-[11px] break-words text-muted-foreground">{statusText}</span>}
         </>
+      )}
+      {(mode !== "off" || checked || status?.error) && statusText && (
+        <span className="text-[11px] break-words text-muted-foreground">{statusText}</span>
       )}
     </div>
   );

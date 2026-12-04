@@ -258,7 +258,10 @@ desktop app also uses 3005 and refuses to start if it's taken).
 - **GitHub issues → tasks** (`services/github-issues.ts`): only through the `gh` CLI's own login (no token is
   stored or read), only while the app is open and Settings → General "Allow issue polling" is on: every `githubIssuePollMinutes` (Settings, default 2),
   with ETags (an unchanged list is a 304). Each repo picks a mode on the Repos page (Off / Opened by me / Assigned to
-  me / With label / Any open issue); turning it on sets `since`, and issues opened before it are never imported.
+  me / With label / Any open issue); turning it on sets `since`, and issues opened before it are never polled in.
+  Its "Check for issues" button (`POST /api/repos/:id/github-issues/check`, `GithubIssueWatcher.checkNow`) asks right
+  away, polling setting or not, and queues every open matching issue (Off = any) never queued before, one task each,
+  oldest first, `since` ignored, without touching the polling ETag.
   The task message is the repo's template (`{number} {title} {body} {url}` filled in), visible and editable by
   you, so it is the task message, not hidden text. Issue tasks always run on Opus (`model: "opus"`, `ISSUE_TASK_MODEL`). `closeOnFinish` comments on and closes the issue only when you
   click Mark finished. Hidden repos are skipped.

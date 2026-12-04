@@ -219,6 +219,33 @@ describe("GithubIssueWatcher", () => {
     expect(tasks.length).toBe(2);
   });
 
+  it("Check for issues queues every open matching issue now, older ones too, once each", async () => {
+    const { stores, repo, issues, queue, script, ghCalls } = await setup();
+    // Polling off and import Off: a manual check still asks (Off = any open issue).
+    await stores.settings.update((s) => {
+      s.githubIssuePolling = false;
+    });
+    await script({
+      etag: 'W/"one"',
+      issues: [
+        issue(5, "2026-11-22T00:00:00Z"),
+        issue(4, "2026-11-21T00:00:00Z", { pull_request: { url: "x" } }),
+        issue(1, "2026-01-01T00:00:00Z"),
+      ],
+    });
+    const result = await issues.checkNow(repo);
+    expect(result).toMatchObject({ queued: 2, slug: "o/n", error: null });
+    const call = listCalls(await ghCalls()).at(-1) as string[];
+    expect(call.some((a) => a.startsWith("If-None-Match"))).toBe(false);
+    expect(queryOf(call)).toBe("repos/o/n/issues?state=open&per_page=50&sort=created&direction=desc");
+    expect((await queue.list()).map((t) => t.source?.number)).toEqual([1, 5]);
+    // The polling ETag is left alone.
+    expect((await stores.githubIssues.read()).repos[repo.id]).toMatchObject({ imported: [1, 5], etag: null });
+
+    expect(await issues.checkNow(repo)).toMatchObject({ queued: 0, error: null });
+    expect((await queue.list()).length).toBe(2);
+  });
+
   it("polls again only once Settings' interval has passed", async () => {
     const { stores, repos, repo, issues, script, ghCalls, clock } = await setup();
     await script({ etag: 'W/"one"', issues: [] });

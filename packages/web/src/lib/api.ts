@@ -6,6 +6,7 @@ import type {
   RepoPromptView,
   TaskMode,
   DataFileRecovery,
+  GithubIssueCheck,
   GithubIssueStatus,
   RepoGraph,
   RepoPullRequests,
@@ -156,6 +157,7 @@ export const api = {
     request<LabelColors>("PUT", "/label-colors", { label, color }),
   getRemoteHosts: () => request<RemoteHost[]>("GET", "/remote/hosts"),
   githubIssueStatus: (id: string) => request<GithubIssueStatus>("GET", `/repos/${enc(id)}/github-issues`),
+  checkGithubIssues: (id: string) => request<GithubIssueCheck>("POST", `/repos/${enc(id)}/github-issues/check`),
   updateRepo: (id: string, body: UpdateRepoRequest) => request<Repo>("PATCH", `/repos/${enc(id)}`, body),
   deleteRepo: (id: string) => request<Ok>("DELETE", `/repos/${enc(id)}`),
   browse: (path?: string, host?: string | null) => {

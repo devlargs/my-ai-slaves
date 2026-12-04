@@ -359,6 +359,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const { githubIssuePolling } = await stores.settings.read();
     return { polling: githubIssuePolling, ...issues.status(id) };
   });
+  // "Check for issues": queue the repo's open matching issues now, whatever Settings' polling is.
+  app.post("/api/repos/:id/github-issues/check", async (req) => {
+    const repo = await repos.get(params(req).id);
+    const { githubIssuePolling } = await stores.settings.read();
+    return { polling: githubIssuePolling, ...(await issues.checkNow(repo)) };
+  });
   app.delete("/api/repos/:id", async (req) => {
     // Check first: a repo that can't be removed (queued tasks) keeps its running scripts.
     await repos.assertRemovable(params(req).id);
