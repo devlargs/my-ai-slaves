@@ -56,12 +56,18 @@ export interface LiveState {
   lastStatus: { status: string; detail: string | null } | null;
   /** While the CLI runs: when it last wrote anything (epoch ms), so a run that went quiet shows it. */
   lastOutputAt: number | null;
+  /** What the CLI runs in the background now (subagents, commands): it doesn't end before they do. */
+  background: { id: string; description: string }[];
+  /** The CLI is compacting the conversation (minutes, with nothing else to show). */
+  compacting: boolean;
+  /** The agent's turn is over and nothing came after it: whatever keeps the CLI running, it isn't the agent. */
+  turnEnded: boolean;
   /** The task's repo was hidden while this view was open: the server sends nothing more for it. */
   closed?: boolean;
 }
 
 export const RAW_CAP = 5000;
-export const emptyLive = (): LiveState => ({ items: [], streaming: "", raw: [], rawStart: 0, lastStatus: null, lastOutputAt: null });
+export const emptyLive = (): LiveState => ({ items: [], streaming: "", raw: [], rawStart: 0, lastStatus: null, lastOutputAt: null, background: [], compacting: false, turnEnded: false });
 
 /** Appends raw lines, keeping the last RAW_CAP; lines that stay keep their sequence numbers. */
 export function appendRaw(live: LiveState, adds: RawLine[]): void {
@@ -88,6 +94,10 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
     if (live.streaming.trim()) items.push({ type: "message", text: live.streaming });
     live.streaming = "";
   };
+  // Anything the agent does after its turn ended starts a new one (a background task's result came in).
+  if (event.kind === "text-delta" || event.kind === "message" || event.kind === "tool-start" || event.kind === "user") {
+    live.turnEnded = false;
+  }
   switch (event.kind) {
     case "text-delta":
       live.streaming += event.text;
@@ -122,6 +132,20 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
     case "warning":
       items.push({ type: "warning", text: event.text });
       break;
+    case "background": {
+      // Replaced, never changed in place: drafts share it with the state the page shows.
+      const rest = live.background.filter((b) => b.id !== event.id);
+      live.background = event.done ? rest : [...rest, { id: event.id, description: event.description }];
+      break;
+    }
+    case "compacting":
+      live.compacting = event.on;
+      break;
+    case "turn-end":
+      flushStreaming();
+      live.turnEnded = true;
+      live.compacting = false;
+      break;
     case "user":
       flushStreaming();
       items.push({
@@ -139,6 +163,10 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
     case "run-end": {
       flushStreaming();
       live.lastOutputAt = null;
+      // The CLI has ended: nothing it started runs any more.
+      live.background = [];
+      live.compacting = false;
+      live.turnEnded = false;
       const index = items.findLastIndex((i) => i.type === "user");
       const item = items[index];
       if (item?.type === "user" && item.endedAt === undefined) items[index] = { ...item, endedAt: Date.parse(event.at) };

@@ -9,6 +9,24 @@ function reduce(events: StreamEvent[]): LiveState {
 }
 
 describe("live output reduction", () => {
+  it("keeps what runs in the background, compaction and the end of the agent's turn until the run ends", () => {
+    const live = reduce([
+      { kind: "background", id: "a", description: "one", done: false },
+      { kind: "background", id: "b", description: "two", done: false },
+      { kind: "background", id: "a", description: "one", done: true },
+      { kind: "compacting", on: true },
+      { kind: "turn-end" },
+    ]);
+    expect(live.background).toEqual([{ id: "b", description: "two" }]);
+    expect(live.turnEnded).toBe(true);
+    expect(live.compacting).toBe(false);
+    // A background task's result starts the agent again.
+    applyEvent(live, { kind: "text-delta", text: "Chunk b is in" });
+    expect(live.turnEnded).toBe(false);
+    applyEvent(live, { kind: "run-end", at: "2026-01-01T00:06:00.000Z" });
+    expect(live.background).toEqual([]);
+  });
+
   it("times each prompt from its run's start to its end", () => {
     const user = { kind: "user" as const, reply: false, attachments: [], prompts: [] };
     const live = reduce([

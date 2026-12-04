@@ -68,6 +68,10 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     // Tasks run in the repo as it's checked out (no worktrees): take away Claude's own worktree tools, `git worktree`
     // and subagents that ask for a worktree (documented deny rule: `Tool(param:value)` matches an input parameter).
     args.push("--disallowedTools", "EnterWorktree", "ExitWorktree", "Bash(git worktree *)", "Agent(isolation:worktree)");
+    // A queued run ends when the agent is done. Its /loop timers (ScheduleWakeup, CronCreate) would keep the CLI
+    // alive after its last reply, silent until the timer fires (minutes, up to an hour), so the task looks stuck.
+    // Background agents and commands still work: the CLI waits for them and the agent hears when they finish.
+    args.push("ScheduleWakeup", "CronCreate");
     // Ask mode: a bare tool name removes the tool altogether (deny rules hold in every mode).
     if (input.readOnly) args.push("Edit", "Write", "NotebookEdit");
     const model = input.model || s.model;

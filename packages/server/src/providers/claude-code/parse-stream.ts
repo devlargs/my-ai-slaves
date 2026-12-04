@@ -65,6 +65,9 @@ export class ClaudeStreamParser implements StreamParser {
   /** Assistant message id → its usage (every message of one turn repeats the same usage). */
   private readonly stepUsage = new Map<string, TokenUsage>();
   private resultUsage: TokenUsage | null = null;
+  /** The CLI's tasks (subagents, commands) by id: what each is, and whether it was said to run in the background. */
+  private readonly tasks = new Map<string, { description: string; shown: boolean }>();
+  private compacting = false;
 
   constructor(
     private readonly expectedPermissionMode: string,
@@ -107,7 +110,13 @@ export class ClaudeStreamParser implements StreamParser {
         if (msg.subtype === "permission_denied") {
           return [{ kind: "warning", text: `Permission denied: ${preview(msg.tool_name ?? msg.message ?? msg, 160)}` }];
         }
-        return [];
+        if (msg.subtype === "status") {
+          const on = msg.status === "compacting";
+          if (on === this.compacting) return [];
+          this.compacting = on;
+          return [{ kind: "compacting", on }];
+        }
+        return this.onTaskMessage(msg);
       }
 
       case "stream_event": {
@@ -173,14 +182,73 @@ export class ClaudeStreamParser implements StreamParser {
 
       case "result": {
         this.facts.result = msg;
+        const ended: StreamEvent[] = [{ kind: "turn-end" }];
         // modelUsage covers subagents too; the result's own usage is the fallback.
         const usage = fromClaudeModelUsage(msg.modelUsage) ?? fromAnthropicUsage(msg.usage);
         if (typeof msg.total_cost_usd === "number") usage.costUsd = msg.total_cost_usd;
         this.resultUsage = usage;
         this.sessionId = msg.session_id ?? this.sessionId;
-        return [];
+        if (this.compacting) {
+          this.compacting = false;
+          ended.unshift({ kind: "compacting", on: false });
+        }
+        return ended;
       }
 
+      default:
+        return [];
+    }
+  }
+
+  /**
+   * The CLI's own task messages: what it runs in the background (subagents, commands) while the agent
+   * goes on, or after its last reply. The CLI doesn't end before they do, so the live output says so.
+   * A task run in the foreground is already shown as its open tool call.
+   */
+  private onTaskMessage(msg: Json): StreamEvent[] {
+    const id = typeof msg.task_id === "string" ? msg.task_id : null;
+    const show = (taskId: string, description: string): StreamEvent[] => {
+      const task = this.tasks.get(taskId);
+      if (task?.shown) return [];
+      this.tasks.set(taskId, { description, shown: true });
+      return [{ kind: "background", id: taskId, description, done: false }];
+    };
+    const end = (taskId: string): StreamEvent[] => {
+      const task = this.tasks.get(taskId);
+      this.tasks.delete(taskId);
+      return task?.shown ? [{ kind: "background", id: taskId, description: task.description, done: true }] : [];
+    };
+    switch (msg.subtype) {
+      case "task_started": {
+        if (!id) return [];
+        const description = preview(msg.description ?? "", 100);
+        if (msg.is_backgrounded === true) return show(id, description);
+        this.tasks.set(id, { description, shown: false });
+        return [];
+      }
+      case "task_updated": {
+        if (!id) return [];
+        const patch = (msg.patch ?? {}) as Json;
+        if (["completed", "failed", "killed"].includes(patch.status)) return end(id);
+        if (patch.is_backgrounded === true) {
+          return show(id, preview(patch.description ?? this.tasks.get(id)?.description ?? "", 100));
+        }
+        return [];
+      }
+      case "task_notification":
+        return id ? end(id) : [];
+      case "background_tasks_changed": {
+        // The whole list of what runs in the background now.
+        if (!Array.isArray(msg.tasks)) return [];
+        const now = new Map<string, string>();
+        for (const t of msg.tasks as Json[]) {
+          if (typeof t?.task_id === "string") now.set(t.task_id, preview(t.description ?? "", 100));
+        }
+        const events: StreamEvent[] = [];
+        for (const [taskId, task] of [...this.tasks]) if (task.shown && !now.has(taskId)) events.push(...end(taskId));
+        for (const [taskId, description] of now) events.push(...show(taskId, description));
+        return events;
+      }
       default:
         return [];
     }

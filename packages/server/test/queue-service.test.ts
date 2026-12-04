@@ -553,7 +553,15 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await waitFor(taskWith(queue, created.id, "needs-review"));
     const [call] = await received();
     const i = call!.args.indexOf("--disallowedTools");
-    expect(call!.args.slice(i + 1, i + 5)).toEqual(["EnterWorktree", "ExitWorktree", "Bash(git worktree *)", "Agent(isolation:worktree)"]);
+    expect(call!.args.slice(i + 1, i + 7)).toEqual([
+      "EnterWorktree",
+      "ExitWorktree",
+      "Bash(git worktree *)",
+      "Agent(isolation:worktree)",
+      // Nor its /loop timers: they keep a finished run alive and silent.
+      "ScheduleWakeup",
+      "CronCreate",
+    ]);
   });
 
   it("a task's model and effort reach Claude as --model / --effort; without them neither flag is sent", async () => {

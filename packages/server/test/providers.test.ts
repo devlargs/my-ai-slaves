@@ -77,8 +77,38 @@ describe("ClaudeStreamParser", () => {
       { type: "assistant", message: { content: [{ type: "text", text: "subagent chatter" }] }, parent_tool_use_id: "t9" },
       { type: "result", subtype: "success", is_error: false, result: "Done", total_cost_usd: 0.5, session_id: "s1" },
     ]);
-    expect(events.map((e: any) => e.kind)).toEqual(["init", "text-delta", "message", "tool-start", "file-edit", "tool-end"]);
+    expect(events.map((e: any) => e.kind)).toEqual(["init", "text-delta", "message", "tool-start", "file-edit", "tool-end", "turn-end"]);
     expect(p.finish(ok, "")).toEqual({ outcome: "success", sessionId: "s1", resultText: "Done", costUsd: 0.5 });
+  });
+
+  it("says what the CLI runs in the background and when it's compacting, so a quiet run isn't a mystery", () => {
+    const p = new ClaudeStreamParser("auto");
+    const sys = (fields: Record<string, unknown>) => ({ type: "system", session_id: "s1", uuid: "u", ...fields });
+    const events = lines(p, [
+      sys({ subtype: "task_started", task_id: "a1", description: "Mine chunk 00", is_backgrounded: true }),
+      // A foreground subagent is its open tool call: not listed, until it's sent to the background.
+      sys({ subtype: "task_started", task_id: "a2", description: "Explore repo" }),
+      sys({ subtype: "task_updated", task_id: "a2", patch: { is_backgrounded: true } }),
+      sys({ subtype: "task_started", task_id: "a3", description: "Quick look" }),
+      sys({ subtype: "task_notification", task_id: "a3", status: "completed", output_file: "", summary: "" }),
+      sys({ subtype: "task_notification", task_id: "a1", status: "completed", output_file: "", summary: "" }),
+      sys({ subtype: "task_updated", task_id: "a2", patch: { status: "killed" } }),
+      // The full list: a3's bash is new, nothing to end.
+      sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "npm run dev" }] }),
+      sys({ subtype: "background_tasks_changed", tasks: [] }),
+      sys({ subtype: "status", status: "compacting" }),
+      sys({ subtype: "status", status: null }),
+    ]);
+    expect(events).toEqual([
+      { kind: "background", id: "a1", description: "Mine chunk 00", done: false },
+      { kind: "background", id: "a2", description: "Explore repo", done: false },
+      { kind: "background", id: "a1", description: "Mine chunk 00", done: true },
+      { kind: "background", id: "a2", description: "Explore repo", done: true },
+      { kind: "background", id: "b1", description: "npm run dev", done: false },
+      { kind: "background", id: "b1", description: "npm run dev", done: true },
+      { kind: "compacting", on: true },
+      { kind: "compacting", on: false },
+    ]);
   });
 
   it("keeps a tool's whole command and output for the full view, only when longer than the preview", () => {

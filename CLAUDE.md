@@ -78,7 +78,11 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   too soon back to the composer: QueueService.editAsDraft stops a running one, logs the task as discarded and puts a
                   draft with the same message, repos, prompts, files and picks in its place, opened in the composer.
                   Each prompt in the live output has a timer (`user` event `at` → `run-end` event; History rebuilds both from
-                  the activity log), and the "Working…" row shows the prompt's elapsed time and when the CLI last wrote
+                  the activity log), and the row under the output says what the run is doing (`lib/working-reason.ts`: starting the
+                  CLI, thinking about a tool's result, retrying the API, compacting, waiting on N background tasks by name,
+                  "the agent is done; waiting for the CLI to exit"; from the Claude parser's `background` / `compacting` /
+                  `turn-end` events, read off the CLI's `task_*` / `background_tasks_changed` / `status` / `result` lines),
+                  the prompt's elapsed time and when the CLI last wrote
                   anything (`task.pulse`, at most every 5 s from the run's raw lines; warning colour after 2 min of silence).
                   A History task has the queue's Live / Diff / History tabs, read-only: its Live output is rebuilt by
                   the server from the task's activity log, and its diff uses the checkout recorded on its first run.
@@ -177,7 +181,8 @@ desktop app also uses 3005 and refuses to start if it's taken).
   task's other repos. Runs happen in the checkout as it is (no clean-tree requirement); the repo prompts
   decide how changes are handled. The only git the app runs on a task is read-only (where the checkout
   is, and the diff since the task started), plus the one-time legacy worktree migration. Claude runs with
-  `--disallowedTools EnterWorktree ExitWorktree "Bash(git worktree *)" "Agent(isolation:worktree)"`, and Cursor never
+  `--disallowedTools EnterWorktree ExitWorktree "Bash(git worktree *)" "Agent(isolation:worktree)"` (plus `ScheduleWakeup CronCreate`:
+  a `/loop` timer keeps a finished headless run alive and silent until it fires), and Cursor never
   gets `-w` and its cli-config denies `Shell(git:worktree*)` (local accounts). So "no worktrees" needs no prompt text.
   The one exception is the Repos commit graph (`src/services/repo-actions.ts`): the toolbar's Undo, Redo,
   Pull, Push (the checked-out branch, to its upstream), Branch, Stash (every change, untracked too) and Pop (stash@{0}), and the WIP panel's Stage / Unstage file (or all) and Commit (summary + description,

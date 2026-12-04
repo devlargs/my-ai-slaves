@@ -21,10 +21,12 @@ import { Switch } from "@/components/ui/switch";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/store";
 import { cn, formatDuration, storageGet, storageSet } from "@/lib/utils";
+import { workingReason } from "@/lib/working-reason";
 import { isWindowActive, onWindowActive } from "@/lib/window-active";
 
 const NO_ITEMS: LiveItem[] = [];
 const NO_RAW: LiveState["raw"] = [];
+const NO_BACKGROUND: LiveState["background"] = [];
 /** Rows rendered at first; a long run's earlier rows load on demand, so the page stays light. */
 const ITEM_WINDOW = 150;
 const RAW_WINDOW = 1000;
@@ -69,6 +71,9 @@ export function LiveOutput({
   const rawStart = useStoreTransition((s) => s.live[taskId]?.rawStart ?? 0, [taskId]);
   const closed = useStoreTransition((s) => s.live[taskId]?.closed === true, [taskId]);
   const lastOutputAt = useStoreTransition((s) => s.live[taskId]?.lastOutputAt ?? null, [taskId]);
+  const background = useStoreTransition((s) => s.live[taskId]?.background ?? NO_BACKGROUND, [taskId]);
+  const compacting = useStoreTransition((s) => s.live[taskId]?.compacting === true, [taskId]);
+  const turnEnded = useStoreTransition((s) => s.live[taskId]?.turnEnded === true, [taskId]);
   // Follows the output as it streams, unless you scroll up; scrolling back down follows again.
   const { ref: scrollRef, pin, release } = useStickToBottom<HTMLDivElement>(taskId);
 
@@ -158,7 +163,13 @@ export function LiveOutput({
                 <span className="mt-1 inline-block h-3.5 w-0.75 animate-pulse rounded-full bg-signal align-middle motion-reduce:animate-none" />
               </div>
             )}
-            {working && <WorkingRow since={current?.type === "user" ? current.at : undefined} lastOutputAt={lastOutputAt} />}
+            {working && (
+              <WorkingRow
+                reason={workingReason(items, { background, compacting, turnEnded })}
+                since={current?.type === "user" ? current.at : undefined}
+                lastOutputAt={lastOutputAt}
+              />
+            )}
           </div>
         )}
       </div>
@@ -321,16 +332,16 @@ function PromptTimer({ at, endedAt, ticking }: { at?: number; endedAt?: number; 
 const QUIET_MS = 2 * 60 * 1000;
 
 /**
- * Shown under the output while the task runs and nothing is streaming or pending: how long the
- * prompt has run, and when the CLI last wrote anything (its thinking and slow tools show nothing else).
+ * Shown under the output while the task runs and nothing is streaming or pending: what it's doing
+ * (`workingReason`), how long the prompt has run, and when the CLI last wrote anything.
  */
-function WorkingRow({ since, lastOutputAt }: { since?: number; lastOutputAt: number | null }) {
+function WorkingRow({ reason, since, lastOutputAt }: { reason: string; since?: number; lastOutputAt: number | null }) {
   const now = useNow(true);
   const quiet = lastOutputAt === null ? null : Math.max(0, now - lastOutputAt);
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-[12px] text-muted-foreground">
       <LoaderIcon className="pause-when-inactive size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-      <span>Working…</span>
+      <span className="min-w-0 break-words">{reason}…</span>
       {since !== undefined && <span className="font-mono text-[11px] tabular-nums">{formatDuration((now - since) / 1000)}</span>}
       {quiet !== null && (
         <span

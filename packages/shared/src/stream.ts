@@ -18,6 +18,15 @@ export type StreamEvent =
   | { kind: "file-edit"; path: string }
   | { kind: "warning"; text: string }
   /**
+   * Something the CLI runs in the background while the agent goes on (a subagent, a command) started
+   * (`done: false`) or ended. The CLI stays running until they end, so the live output says it waits on them.
+   */
+  | { kind: "background"; id: string; description: string; done: boolean }
+  /** The CLI started (`on: true`) or finished compacting the conversation, which can take minutes and shows nothing else. */
+  | { kind: "compacting"; on: boolean }
+  /** The agent's turn is over (Claude's `result`): whatever the CLI does after it, the agent isn't working on it. */
+  | { kind: "turn-end" }
+  /**
    * The subscription's usage windows, as the CLI reported them mid-run. Kept by the server for the
    * account (Settings → Subscriptions), never shown in the live output.
    */
