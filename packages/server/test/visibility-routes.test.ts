@@ -53,7 +53,26 @@ async function waitFor(fn: () => Promise<boolean>, timeoutMs = 15000): Promise<v
 
 const apps: FastifyInstance[] = [];
 const queues: QueueService[] = [];
+const loginServices: LoginService[] = [];
+
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 afterEach(async () => {
+  // A login left waiting for its code keeps a CLI running in the test's temp folder: Windows won't
+  // delete that folder until it has exited, so stop it and wait before helpers' cleanup removes it.
+  for (const logins of loginServices.splice(0)) {
+    const pids = [...(logins as unknown as { sessions: Map<string, { pty: { pid: number } }> }).sessions.values()].map((s) => s.pty.pid);
+    logins.closeAll();
+    const start = Date.now();
+    while (pids.some(isRunning) && Date.now() - start < 5000) await new Promise((r) => setTimeout(r, 50));
+  }
   for (const q of queues.splice(0)) await q.shutdown();
   for (const a of apps.splice(0)) await a.close();
 });
@@ -121,6 +140,7 @@ async function app() {
   await server.ready();
   apps.push(server);
   queues.push(queue);
+  loginServices.push(logins);
   await cloud.prepare();
   await queue.init();
   const api = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: unknown) => {
