@@ -4,7 +4,7 @@
 //
 // Writes <file>.sig next to each file: the base64 Ed25519 signature of the message in
 // src/updater/signature.ts (asset name, version, sha256). Refuses to sign with a key whose public
-// half isn't the one pinned in signature.ts, so a wrong secret fails the release instead of
+// half isn't one of those pinned in signature.ts (and then prints that public half, never the key), so a wrong secret fails the release instead of
 // publishing installers every installed copy would refuse. Plain Node, no dependencies: the job
 // that holds the key runs no npm install.
 import crypto from "node:crypto";
@@ -20,13 +20,13 @@ function signedUpdateMessage(assetName, version, sha256) {
   return `my-ai-slaves update v1\nasset: ${assetName}\nversion: ${version.replace(/^v/, "")}\nsha256: ${sha256.toLowerCase()}\n`;
 }
 
-/** The public key pinned in the app. SIGN_UPDATE_PUBLIC_KEY replaces it, for the tests only. */
-function pinnedPublicKey() {
-  if (process.env.SIGN_UPDATE_PUBLIC_KEY) return process.env.SIGN_UPDATE_PUBLIC_KEY;
+/** The public keys pinned in the app. SIGN_UPDATE_PUBLIC_KEY replaces them, for the tests only. */
+function pinnedPublicKeys() {
+  if (process.env.SIGN_UPDATE_PUBLIC_KEY) return [process.env.SIGN_UPDATE_PUBLIC_KEY];
   const source = fs.readFileSync(path.join(here, "..", "src", "updater", "signature.ts"), "utf8");
-  const match = /-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----/.exec(source);
-  if (!match) throw new Error("no pinned public key found in src/updater/signature.ts");
-  return match[0];
+  const keys = source.match(/-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----/g);
+  if (!keys) throw new Error("no pinned public key found in src/updater/signature.ts");
+  return keys;
 }
 
 function fail(message) {
@@ -46,15 +46,23 @@ try {
 }
 if (privateKey.asymmetricKeyType !== "ed25519") fail("UPDATE_SIGNING_KEY is not an Ed25519 key");
 const derived = crypto.createPublicKey(privateKey).export({ type: "spki", format: "der" });
-const pinned = crypto.createPublicKey(pinnedPublicKey()).export({ type: "spki", format: "der" });
-if (!derived.equals(pinned)) fail("UPDATE_SIGNING_KEY doesn't match the public key pinned in src/updater/signature.ts");
+const pinnedKey = pinnedPublicKeys().find((pem) =>
+  crypto.createPublicKey(pem).export({ type: "spki", format: "der" }).equals(derived),
+);
+if (!pinnedKey) {
+  // The public half only: safe to log, and it says which key the secret really holds.
+  fail(
+    `UPDATE_SIGNING_KEY doesn't match a public key pinned in src/updater/signature.ts; its public key is ${derived.toString("base64")}`,
+  );
+}
+console.log(`signing with pinned public key ${derived.toString("base64")}`);
 
 for (const file of files) {
   const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   const message = Buffer.from(signedUpdateMessage(path.basename(file), version, sha256), "utf8");
   const signature = crypto.sign(null, message, privateKey);
   // Checked before it's written: what ships is what the app will verify.
-  if (!crypto.verify(null, message, pinnedPublicKey(), signature)) fail(`signature of ${file} doesn't verify`);
+  if (!crypto.verify(null, message, pinnedKey, signature)) fail(`signature of ${file} doesn't verify`);
   fs.writeFileSync(`${file}.sig`, `${signature.toString("base64")}\n`);
   console.log(`signed ${path.basename(file)} (v${version.replace(/^v/, "")}, sha256 ${sha256})`);
 }

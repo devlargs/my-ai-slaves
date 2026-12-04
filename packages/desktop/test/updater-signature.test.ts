@@ -9,6 +9,7 @@ import {
   signUpdate,
   signedUpdateMessage,
   UPDATE_SIGNING_PUBLIC_KEY,
+  UPDATE_SIGNING_PUBLIC_KEYS,
   verifyUpdateSignature,
 } from "../src/updater/signature";
 
@@ -33,6 +34,16 @@ const genuine = { assetName: "My-AI-Slaves-arm64.dmg", version: "0.2.0", sha256:
 describe("update signature", () => {
   it("pins a real Ed25519 public key", () => {
     expect(crypto.createPublicKey(UPDATE_SIGNING_PUBLIC_KEY).asymmetricKeyType).toBe("ed25519");
+    for (const key of UPDATE_SIGNING_PUBLIC_KEYS) expect(crypto.createPublicKey(key).asymmetricKeyType).toBe("ed25519");
+    expect(UPDATE_SIGNING_PUBLIC_KEYS[0]).toBe(UPDATE_SIGNING_PUBLIC_KEY);
+  });
+
+  it("accepts a signature by any one of several pinned keys", () => {
+    const other = keyPair();
+    const keys = [other.publicKey, project.publicKey];
+    expect(verifyUpdateSignature(genuine, signUpdate(genuine, project.privateKey), keys)).toBe(true);
+    expect(verifyUpdateSignature(genuine, signUpdate(genuine, other.privateKey), keys)).toBe(true);
+    expect(verifyUpdateSignature(genuine, signUpdate(genuine, attacker.privateKey), keys)).toBe(false);
   });
 
   it("accepts the release CI signed with the pinned key", () => {
@@ -129,7 +140,11 @@ describe("sign-update.mjs (the release workflow's signer)", () => {
     fs.writeFileSync(file, "dmg");
     const wrong = run({ UPDATE_SIGNING_KEY: attacker.privateKey }, ["0.3.1", file]);
     expect(wrong.status).not.toBe(0);
-    expect(wrong.stderr).toContain("doesn't match the public key pinned");
+    expect(wrong.stderr).toContain("doesn't match a public key pinned");
+    // It names the public half of the key it was given (never the private key) so the secret can be told apart.
+    const attackerPublic = crypto.createPublicKey(attacker.privateKey).export({ type: "spki", format: "der" }).toString("base64");
+    expect(wrong.stderr).toContain(attackerPublic);
+    expect(wrong.stderr).not.toContain("PRIVATE KEY");
     expect(run({}, ["0.3.1", file]).status).not.toBe(0);
     expect(fs.existsSync(`${file}.sig`)).toBe(false);
   });
