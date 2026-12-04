@@ -14,7 +14,7 @@ import crypto from "node:crypto";
  * leaked key, with a release signed by the old key that ships the new one.
  */
 export const UPDATE_SIGNING_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAW+pa2j9ySzx5WmS/coHIE+Y5uS3h9KC9iaiS53pgeo8=
+MCowBQYDK2VwAyEAD/mru3WVtnTmTdKOTYBDr8yE02wzEyeKki9MV+1IOdw=
 -----END PUBLIC KEY-----
 `;
 
@@ -29,7 +29,11 @@ export const MAX_SIGNATURE_BYTES = 1024;
  * sha256. Binding the name and version too means a genuine signed installer can't be passed off
  * as another platform's build or as a newer (or older) release than it is.
  */
-export function signedUpdateMessage(assetName: string, version: string, sha256: string): string {
+export function signedUpdateMessage(
+  assetName: string,
+  version: string,
+  sha256: string,
+): string {
   return `my-ai-slaves update v1\nasset: ${assetName}\nversion: ${version.replace(/^v/, "")}\nsha256: ${sha256.toLowerCase()}\n`;
 }
 
@@ -53,7 +57,10 @@ export function verifyUpdateSignature(
   try {
     const key = crypto.createPublicKey(publicKeyPem);
     if (key.asymmetricKeyType !== "ed25519") return false;
-    const message = Buffer.from(signedUpdateMessage(update.assetName, update.version, update.sha256), "utf8");
+    const message = Buffer.from(
+      signedUpdateMessage(update.assetName, update.version, update.sha256),
+      "utf8",
+    );
     return crypto.verify(null, message, key, Buffer.from(text, "base64"));
   } catch {
     return false;
@@ -61,7 +68,15 @@ export function verifyUpdateSignature(
 }
 
 /** Signs an update (the release workflow and the tests; the app never holds a private key). */
-export function signUpdate(update: SignedUpdate, privateKeyPem: string): string {
-  const message = Buffer.from(signedUpdateMessage(update.assetName, update.version, update.sha256), "utf8");
-  return crypto.sign(null, message, crypto.createPrivateKey(privateKeyPem)).toString("base64");
+export function signUpdate(
+  update: SignedUpdate,
+  privateKeyPem: string,
+): string {
+  const message = Buffer.from(
+    signedUpdateMessage(update.assetName, update.version, update.sha256),
+    "utf8",
+  );
+  return crypto
+    .sign(null, message, crypto.createPrivateKey(privateKeyPem))
+    .toString("base64");
 }
