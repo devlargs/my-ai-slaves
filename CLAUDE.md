@@ -72,7 +72,7 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   account, branch, status or id). The queue filters in the browser (drag-reorder is off while searching or filtering) and also has status chips under the search
                   (All / Running / Pending / Review / Interrupted / Draft with counts, `lib/queue-order.ts` `filterByStatus`, not remembered);
                   History is paged, so it searches on the server (`GET /api/history?q=`).
-                  The queue list always shows running tasks at the very top (`lib/queue-order.ts` `runningFirst`, view only:
+                  The queue list is grouped: running tasks at the very top, then pending, then needs-review, then the rest, each group in queue order (`lib/queue-order.ts` `byStatusGroup`, view only:
                   the stored order and what runs next are unchanged).
                   A queue row's Edit (pencil; pending / running / interrupted / needs-review, no replies yet) takes a message sent
                   too soon back to the composer: QueueService.editAsDraft stops a running one, logs the task as discarded and puts a

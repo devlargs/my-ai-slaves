@@ -1,11 +1,18 @@
+/** The statuses the queue groups at the top, in the order shown; every other status follows, in queue order. */
+const GROUP_ORDER = ["running", "pending", "needs-review"];
+
 /**
- * The queue as it is shown: every running task at the very top (in queue order), then the rest in queue order.
- * Only the view changes; the stored order (and what runs next) is untouched.
+ * The queue as it is shown: running tasks first, then pending, then needing review, then everything else
+ * (interrupted, drafts…), each group in queue order. Only the view changes; the stored order (and what runs next)
+ * is untouched.
  */
-export function runningFirst<T extends { status: string }>(tasks: T[]): T[] {
-  const running = tasks.filter((t) => t.status === "running");
-  if (running.length === 0) return tasks;
-  return [...running, ...tasks.filter((t) => t.status !== "running")];
+export function byStatusGroup<T extends { status: string }>(tasks: T[]): T[] {
+  const rank = (t: T) => {
+    const i = GROUP_ORDER.indexOf(t.status);
+    return i === -1 ? GROUP_ORDER.length : i;
+  };
+  // Array.prototype.sort is stable, so each group keeps the queue order.
+  return [...tasks].sort((a, b) => rank(a) - rank(b));
 }
 
 /** The queue's status filters, in the order their chips are shown. */

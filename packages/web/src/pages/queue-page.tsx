@@ -11,7 +11,7 @@ import { Composer } from "./queue/composer";
 import { QueueList } from "./queue/queue-list";
 import { TaskDetail } from "./queue/task-detail";
 import { takeTaskToOpen } from "@/lib/open-task";
-import { filterByStatus, QUEUE_FILTER_STATUSES, type QueueFilterStatus, runningFirst, statusCounts } from "@/lib/queue-order";
+import { byStatusGroup, filterByStatus, QUEUE_FILTER_STATUSES, type QueueFilterStatus, statusCounts } from "@/lib/queue-order";
 
 export function QueuePage() {
   const tasks = useStore((s) => s.tasks);
@@ -60,10 +60,10 @@ export function QueuePage() {
   const [statusFilter, setStatusFilter] = useState<QueueFilterStatus | null>(null);
   const counts = useMemo(() => statusCounts(tasks), [tasks]);
   const filtering = search.trim() !== "" || statusFilter !== null;
-  // Running tasks always sit at the very top, so every prompt that runs right now is in view.
+  // Running tasks first, then pending, then needing review, then the rest (each in queue order).
   const shownTasks = useMemo(
     () =>
-      runningFirst(search.trim()
+      byStatusGroup(search.trim()
         ? filterByStatus(tasks, statusFilter).filter((t) =>
             matchesSearch(search, [
               t.title,
