@@ -20,6 +20,12 @@ export type ClientMessage =
   /** The script runs of a repo (output included), only while its Scripts panel is open. */
   | { type: "subscribe"; topic: "repo-scripts"; repoId: string }
   | { type: "unsubscribe"; topic: "repo-scripts"; repoId: string }
+  /**
+   * That a repo's git data changed (a commit, checkout, pull… made anywhere, a terminal included), only
+   * while its commit graph is open: the server watches the repo's git folder just as long.
+   */
+  | { type: "subscribe"; topic: "repo-git"; repoId: string }
+  | { type: "unsubscribe"; topic: "repo-git"; repoId: string }
   /** That some repo's script started or ended (no names: the Running Scripts page fetches the list). */
   | { type: "subscribe"; topic: "scripts" }
   | { type: "unsubscribe"; topic: "scripts" }
@@ -67,6 +73,10 @@ export type ServerMessage =
   | { type: "script.updated"; repoId: string; run: ScriptRunInfo }
   /** New output of a running script (batched, about 10 per second at most). */
   | { type: "script.output"; repoId: string; runId: string; chunk: string }
+  /** The repo's git data changed (to its `repo-git` subscribers): read the graph again. */
+  | { type: "repo.changed"; repoId: string }
+  /** The repo was hidden while its graph was open: its `repo-git` subscription is dropped. */
+  | { type: "repo.closed"; repoId: string }
   /** Some script started or ended (to `scripts` subscribers). */
   | { type: "scripts.changed" }
   /** Show a browser notification. */

@@ -508,6 +508,9 @@ class WsClient {
       case "scripts.closed":
         this.unpersist(`scripts:${msg.repoId}`);
         break;
+      case "repo.closed":
+        this.unpersist(`git:${msg.repoId}`);
+        break;
       case "notify":
         notify(msg.title, msg.body);
         break;
@@ -559,6 +562,15 @@ class WsClient {
     return () => {
       this.unpersist(`scripts:${repoId}`);
       this.send({ type: "unsubscribe", topic: "repo-scripts", repoId });
+    };
+  }
+
+  /** `repo.changed` whenever the repo's git data changes (the server watches it meanwhile), until the returned function is called. */
+  subscribeRepoGit(repoId: string): () => void {
+    this.persist(`git:${repoId}`, { type: "subscribe", topic: "repo-git", repoId });
+    return () => {
+      this.unpersist(`git:${repoId}`);
+      this.send({ type: "unsubscribe", topic: "repo-git", repoId });
     };
   }
 

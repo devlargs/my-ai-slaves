@@ -202,6 +202,11 @@ desktop app also uses 3005 and refuses to start if it's taken).
   The sidebar's Pull Requests group (`GET /api/repos/:id/pulls`, `GithubIssueWatcher.pullRequests`) lists the
   repo's open GitHub PRs through the `gh` CLI's own login, read-only, when the graph opens or is refreshed (never
   polled); clicking one selects its branch (local, else origin's), or opens it on GitHub when that isn't fetched.
+  The open graph refreshes on its own when the repo changes outside the app (git in a terminal, an editor, a task's
+  agent): while it's open the server watches the repo's git folder only (`services/repo-watch.ts` RepoWatcher: HEAD,
+  index, packed-refs, `refs/**`, never the working tree; one watch per repo, debounced, none while no graph is open;
+  the `repo-git` WS topic → `repo.changed`), and the page reads it again when its window comes back to the front
+  (edited files, SSH repos, which aren't watched).
 - **Model and effort per task:** the composer's Model and Effort pickers (beside the account picker) are stored on
   the task (`model`, `effort`) and sent to Claude Code as `--model` / `--effort` on every run of it (replies too);
   no pick = the Settings model and the CLI's own effort. Cursor ignores both and keeps its Settings model.

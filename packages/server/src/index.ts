@@ -23,6 +23,7 @@ import { AttachmentStore } from "./storage/attachment-store";
 import { openDataStores } from "./storage/data-stores";
 import { NewerDataFileError } from "./storage/json-store";
 import { LoginService } from "./login/login-service";
+import { RepoWatcher } from "./services/repo-watch";
 import { WsHub } from "./ws/hub";
 
 // Started by the desktop app (Electron running as plain Node): the CLIs this server spawns must not
@@ -121,7 +122,10 @@ hub.onWindowFocus(() => {
   void stores.queue.read().catch(() => {});
   void stores.activity.refresh(); // and the activity it logged (History, Stats)
 });
+// An open commit graph refreshes on its own when the repo changes outside the app (a terminal, an editor's git).
+const repoWatcher = new RepoWatcher((id) => repos.get(id), (id) => hub.repoChanged(id));
 hub.setSources({
+  watchRepo: (repoId) => repoWatcher.acquire(repoId),
   cloudStatus: () => cloud.status(),
   listQueue: () => queue.list(),
   listAccounts: () => accounts.list(),
@@ -228,6 +232,7 @@ async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
   clearInterval(issuesTimer);
   clearInterval(availabilityTimer);
   stopWatchingQueue();
+  repoWatcher.closeAll();
   await queue.shutdown(opts).catch(() => {});
   // Scripts first: nothing cloud sync waits on may keep them running after the app is gone.
   await scripts.stopAll().catch(() => {});

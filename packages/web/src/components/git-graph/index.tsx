@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { ws } from "@/lib/store";
+import { onWindowActive } from "@/lib/window-active";
 import { cn, formatTime, storageSet } from "@/lib/utils";
 import { type WipSection, WipPanel, CommitPanel, CommitFileView, ComparePanel } from "./details";
 import { autoGraphWidth } from "./columns";
@@ -132,20 +134,49 @@ export function GitGraphDialog({
     storageSet(viewKey(repoId), JSON.stringify(next));
   };
 
+  /** Bumped by every read: only the latest one's answer is shown (a refresh from outside can overlap an action's). */
+  const loadSeq = useRef(0);
   const load = async (n: number): Promise<RepoGraph | null> => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
     try {
       const g = await api.getRepoGraph(repoId, n);
+      if (seq !== loadSeq.current) return g;
       setGraph(g);
       return g;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === loadSeq.current) setError(e instanceof Error ? e.message : String(e));
       return null;
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
+  // What a refresh from outside reads with (the effect below keeps one listener while the graph is open).
+  const latest = useRef({ load, limit, busy: false });
+  latest.current = { load, limit, busy: working !== null };
+
+  // Changes made outside the app (git in a terminal, an editor, a task's agent) show on their own: the server
+  // watches the repo's git folder while the graph is open, and the graph is read again when the window comes
+  // back to the front (that also catches edited files, and SSH repos, which aren't watched). An action running
+  // here reads it again when it's done.
+  useEffect(() => {
+    if (!open) return;
+    const refresh = () => {
+      const { load: read, limit: n, busy } = latest.current;
+      if (!busy) void read(n);
+    };
+    const stopWatching = ws.subscribeRepoGit(repoId);
+    const stopListening = ws.addListener((msg) => {
+      if (msg.type === "repo.changed" && msg.repoId === repoId) refresh();
+    });
+    const stopFocus = onWindowActive((active) => active && refresh());
+    return () => {
+      stopWatching();
+      stopListening();
+      stopFocus();
+    };
+  }, [open, repoId]);
 
   const loadPulls = async () => {
     const id = repoId;

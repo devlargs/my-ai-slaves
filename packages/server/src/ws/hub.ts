@@ -26,6 +26,8 @@ interface Client {
   rawTasks: Set<string>;
   /** Repos whose Scripts panel this client is showing. */
   scriptRepos: Set<string>;
+  /** Repos whose commit graph this client is showing, each with what stops watching it. */
+  gitRepos: Map<string, () => void>;
   /** Whether a script starting or ending anywhere is sent (the Running Scripts page, the sidebar's count). */
   scripts: boolean;
   /** Whether its window is the active one (it says so; false until it does). */
@@ -49,6 +51,8 @@ export interface HubSources {
   taskShown?(taskId: string): Promise<boolean>;
   /** False for a hidden repo: its script runs are never sent. */
   repoShown?(repoId: string): Promise<boolean>;
+  /** Watches a repo's git folder until the returned function is called (see RepoWatcher). */
+  watchRepo?(repoId: string): Promise<() => void>;
   /** Cloud sync's status, sent when a client subscribes to `cloud`. */
   cloudStatus?(): Promise<CloudStatus>;
 }
@@ -99,7 +103,7 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
 
   handle(socket: WebSocket): void {
-    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), scripts: false, active: false };
+    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), gitRepos: new Map(), scripts: false, active: false };
     this.clients.add(client);
     socket.on("message", (data) => {
       let msg: ClientMessage;
@@ -112,6 +116,8 @@ export class WsHub implements Broadcaster, ScriptListener {
     });
     socket.on("close", () => {
       this.clients.delete(client);
+      for (const stop of client.gitRepos.values()) stop();
+      client.gitRepos.clear();
       this.updateActive();
     });
   }
@@ -128,6 +134,21 @@ export class WsHub implements Broadcaster, ScriptListener {
     if (!sources) return;
     if (msg.type === "unsubscribe" && msg.topic === "repo-scripts") {
       client.scriptRepos.delete(msg.repoId);
+      return;
+    }
+    if (msg.topic === "repo-git") {
+      const had = client.gitRepos.get(msg.repoId);
+      if (msg.type === "unsubscribe") {
+        had?.();
+        client.gitRepos.delete(msg.repoId);
+        return;
+      }
+      if (had || !sources.watchRepo) return;
+      if (!(await this.shownNow(() => (sources.repoShown ? sources.repoShown(msg.repoId) : true)))) return;
+      const stop = await sources.watchRepo(msg.repoId);
+      // Closed, unsubscribed or subscribed twice while the watch was starting: keep only one, and only if still wanted.
+      if (!this.clients.has(client) || client.gitRepos.has(msg.repoId)) return stop();
+      client.gitRepos.set(msg.repoId, stop);
       return;
     }
     if (msg.topic === "scripts") {
@@ -194,6 +215,7 @@ export class WsHub implements Broadcaster, ScriptListener {
       for (const id of c.tasks) taskIds.add(id);
       for (const id of c.rawTasks) taskIds.add(id);
       for (const id of c.scriptRepos) repoIds.add(id);
+      for (const id of c.gitRepos.keys()) repoIds.add(id);
     }
     const hiddenTasks = new Set<string>();
     const hiddenRepos = new Set<string>();
@@ -211,6 +233,12 @@ export class WsHub implements Broadcaster, ScriptListener {
         if (c.rawTasks.delete(id) || had) this.send(c, { type: "task.closed", taskId: id });
       }
       for (const id of hiddenRepos) {
+        const stop = c.gitRepos.get(id);
+        if (stop) {
+          stop();
+          c.gitRepos.delete(id);
+          this.send(c, { type: "repo.closed", repoId: id });
+        }
         if (!c.scriptRepos.delete(id)) continue;
         this.send(c, { type: "scripts.closed", repoId: id });
       }
@@ -251,6 +279,10 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
   scriptOutput(repoId: string, runId: string, chunk: string): void {
     this.broadcast((c) => c.scriptRepos.has(repoId), { type: "script.output", repoId, runId, chunk });
+  }
+  /** A watched repo's git data changed (RepoWatcher, already debounced). */
+  repoChanged(repoId: string): void {
+    this.broadcast((c) => c.gitRepos.has(repoId), { type: "repo.changed", repoId });
   }
   notify(taskId: string, title: string, body: string): void {
     this.broadcast((c) => c.queue, { type: "notify", taskId, title, body });
