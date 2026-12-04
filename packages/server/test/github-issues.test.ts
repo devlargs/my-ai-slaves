@@ -219,7 +219,7 @@ describe("GithubIssueWatcher", () => {
     expect(tasks.length).toBe(2);
   });
 
-  it("Check for issues queues every open matching issue now, older ones too, once each", async () => {
+  it("Check for issues queues every open matching issue now, older and already queued ones too, never twice on the queue", async () => {
     const { stores, repo, issues, queue, script, ghCalls } = await setup();
     // Polling off and import Off: a manual check still asks (Off = any open issue).
     await stores.settings.update((s) => {
@@ -244,6 +244,12 @@ describe("GithubIssueWatcher", () => {
 
     expect(await issues.checkNow(repo)).toMatchObject({ queued: 0, error: null });
     expect((await queue.list()).length).toBe(2);
+
+    // Once a task leaves the queue, Check for issues queues its issue again, even though it was imported before.
+    const first = (await queue.list()).find((t) => t.source?.number === 1);
+    await queue.discard(first?.id as string);
+    expect(await issues.checkNow(repo)).toMatchObject({ queued: 1, error: null });
+    expect((await queue.list()).map((t) => t.source?.number).sort()).toEqual([1, 5]);
   });
 
   it("polls again only once Settings' interval has passed", async () => {

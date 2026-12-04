@@ -133,8 +133,9 @@ export class GithubIssueWatcher {
 
   /**
    * "Check for issues" on the Repos page: asks GitHub now (polling setting or not) and queues, one task per
-   * issue, oldest first, every open issue matching the repo's rule (Off = any open issue) that was never
-   * queued before, including ones opened before import was turned on: you asked for them.
+   * issue, oldest first, every open issue matching the repo's rule (Off = any open issue), whether or not it
+   * was queued before (finished, discarded, opened before import was turned on: you asked for them). Only an
+   * issue that already has a task on the queue is skipped, so a second click queues nothing twice.
    */
   async checkNow(repo: Repo): Promise<IssueStatus & { queued: number }> {
     if (this.inFlight.has(repo.id)) throw new GhError("Already checking this repo's issues.");
@@ -185,7 +186,10 @@ export class GithubIssueWatcher {
     return slug;
   }
 
-  /** Queues the new matching issues; returns how many. `manual` = Check for issues: no ETag, no `since`. */
+  /**
+   * Queues the new matching issues; returns how many. `manual` = Check for issues: no ETag, no `since`, and
+   * every open issue counts, not only ones never queued, except one already on the queue.
+   */
   private async importNew(repo: Repo, slug: string, manual = false): Promise<number> {
     const rule = repo.githubIssues;
     const params = ["state=open", "per_page=50", "sort=created", "direction=desc"];
@@ -213,7 +217,13 @@ export class GithubIssueWatcher {
 
     const issues = JSON.parse(res.body) as GithubIssue[];
     const since = manual ? Number.NEGATIVE_INFINITY : rule.since ? new Date(rule.since).getTime() : Number.POSITIVE_INFINITY;
-    const imported = new Set(saved?.imported ?? []);
+    const imported = manual
+      ? new Set(
+          (await this.deps.queue.list())
+            .filter((t) => t.source?.kind === "github-issue" && t.source.repo === slug)
+            .map((t) => t.source?.number),
+        )
+      : new Set(saved?.imported ?? []);
     const fresh = issues
       .filter((i) => !i.pull_request && new Date(i.created_at).getTime() >= since && !imported.has(i.number))
       .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());

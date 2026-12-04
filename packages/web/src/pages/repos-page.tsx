@@ -929,7 +929,7 @@ function GithubIssuesEditor({
   useEffect(() => setTemplate(rule.template), [rule.template]);
   const { data: status, setData: setStatus } = useApi(() => api.githubIssueStatus(repo.id), [repo.id, rule.mode, rule.label]);
   const [checking, setChecking] = useState(false);
-  // What the last "Check for issues" click did: "Queued 3 issues", "No new issues" (cleared when the rule changes).
+  // What the last "Check for issues" click did: "Queued 3 issues", "No issues to queue" (cleared when the rule changes).
   const [checked, setChecked] = useState<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: cleared whenever the repo or its rule changes
   useEffect(() => setChecked(null), [repo.id, rule.mode, rule.label]);
@@ -940,7 +940,7 @@ function GithubIssuesEditor({
     if (!result) return;
     setStatus(result);
     setChecked(
-      result.error ? null : result.queued === 0 ? "No new issues" : `Queued ${result.queued} issue${result.queued === 1 ? "" : "s"}`,
+      result.error ? null : result.queued === 0 ? "No issues to queue" : `Queued ${result.queued} issue${result.queued === 1 ? "" : "s"}`,
     );
   };
 
@@ -965,7 +965,7 @@ function GithubIssuesEditor({
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
         <Label>GitHub issues</Label>
-        <Tooltip content="New issues that match this rule become queued tasks for this repo. Issues opened before you turned this on are never imported automatically; Check for issues queues every open one that matches (Off = any open issue).">
+        <Tooltip content="New issues that match this rule become queued tasks for this repo. Issues opened before you turned this on are never imported automatically; Check for issues queues every open one that matches (Off = any open issue), even one queued before, unless it is on the queue now.">
           <button
             type="button"
             aria-label="About GitHub issue import"
