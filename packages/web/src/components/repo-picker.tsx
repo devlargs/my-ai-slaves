@@ -2,7 +2,6 @@ import { NO_REPO, NO_REPO_NAME, type RepoView } from "@my-ai-slaves/shared";
 import { CheckIcon, ChevronDownIcon, MessageCircleQuestionIcon, TagIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { LabelColorsButton, labelColorAttr } from "@/components/label-badge";
-import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLabelColor } from "@/lib/hooks";
 import { thisMachine } from "@/lib/machine";
@@ -29,12 +28,11 @@ const byName = (a: RepoView, b: RepoView) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
   (a.host ?? "").localeCompare(b.host ?? "", undefined, { sensitivity: "base", numeric: true });
 
-const machine = (r: RepoView) => r.host ?? null;
 const where = (r: RepoView) => (r.host ? `on ${r.host}` : `on ${thisMachine}`);
 
 /**
- * Multi-select for the composer. Tick several repos for cross-repo work; they must be on the same
- * machine (one CLI run reaches them all), so ticking one elsewhere switches to it instead.
+ * Single-select for the composer: picking a repo makes it the task's repo (and drops any other repos
+ * a draft carried over) and closes the list.
  */
 export function RepoPicker({
   repos: unsorted,
@@ -51,11 +49,11 @@ export function RepoPicker({
   const colorOf = useLabelColor();
   const main = repos.find((r) => r.id === value.main);
   const extras = value.extras.map((id) => repos.find((r) => r.id === id)).filter((r): r is RepoView => Boolean(r));
-  const selected = new Set([value.main, ...value.extras]);
+  const selected = new Set([value.main]);
   // No repository: an Ask-only question on a picked subscription.
   const bare = value.main === NO_REPO;
 
-  // Filter the list by label (remembered across visits). Ticked repos always stay visible so they can be unticked.
+  // Filter the list by label (remembered across visits). The picked repo always stays visible.
   const [filter, setFilter] = useState<string | null>(() => storageGet(FILTER_KEY) || null);
   const labels = useMemo(() => collectLabels(repos), [repos]);
   const hasUnlabelled = repos.some((r) => r.labels.length === 0);
@@ -76,23 +74,9 @@ export function RepoPicker({
     if (main || bare || value.extras.length > 0) onChange({ main: undefined, extras: [] });
   };
 
-  const toggle = (repo: RepoView) => {
-    if (!main || machine(repo) !== machine(main)) return onChange({ main: repo.id, extras: [] });
-    if (repo.id === main.id) {
-      // Unticking the main repo: the next one takes over. The last repo can't be unticked.
-      const [next, ...rest] = value.extras;
-      if (next) onChange({ main: next, extras: rest });
-      return;
-    }
-    onChange({
-      main: main.id,
-      extras: selected.has(repo.id) ? value.extras.filter((id) => id !== repo.id) : [...value.extras, repo.id],
-    });
-  };
-
-  const makeMain = (repo: RepoView) => {
-    if (!main) return;
-    onChange({ main: repo.id, extras: [main.id, ...value.extras.filter((id) => id !== repo.id)] });
+  const pick = (repo: RepoView) => {
+    onChange({ main: repo.id, extras: [] });
+    setOpen(false);
   };
 
   return (
@@ -146,7 +130,7 @@ export function RepoPicker({
             <LabelColorsButton labels={labels} className="ml-auto" />
           </div>
         )}
-        <ul className="scroll-quiet max-h-72 overflow-auto p-1" role="listbox" aria-multiselectable aria-label="Repositories">
+        <ul className="scroll-quiet max-h-72 overflow-auto p-1" role="listbox" aria-label="Repositories">
           <li>
             <button
               type="button"
@@ -176,28 +160,20 @@ export function RepoPicker({
           </li>
           {shown.length > 0 && <li aria-hidden className="mx-2 my-1 border-t border-rule" />}
           {shown.map((repo) => {
-            const on = selected.has(repo.id);
-            const isMain = repo.id === main?.id;
-            const elsewhere = main && machine(repo) !== machine(main);
+            const on = repo.id === main?.id;
             return (
-              <li key={repo.id} className="group/row relative">
+              <li key={repo.id}>
                 <button
                   type="button"
                   role="option"
                   aria-selected={on}
-                  onClick={() => toggle(repo)}
-                  title={
-                    elsewhere
-                      ? `${repo.name} is ${where(repo)}: picking it switches to it (a task's repos share one machine)`
-                      : isMain && extras.length === 0
-                        ? "A task needs at least one repo"
-                        : repo.path
-                  }
+                  onClick={() => pick(repo)}
+                  title={repo.host ? `${repo.path} ${where(repo)}` : repo.path}
                   className="flex w-full cursor-pointer items-center gap-2.5 rounded-md py-1.5 pr-2 pl-2 text-left transition-colors hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-(--color-focus)"
                 >
                   <span
                     className={cn(
-                      "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
+                      "flex size-4 shrink-0 items-center justify-center rounded-full border",
                       on ? "border-ink bg-ink text-paper" : "border-rule-strong bg-surface",
                     )}
                     aria-hidden
@@ -227,42 +203,11 @@ export function RepoPicker({
                       <span className="text-warning-ink"> (path not set here)</span>
                     )}
                   </span>
-                  {isMain && extras.length > 0 && (
-                    <span className="label-mono shrink-0 text-[10px] text-muted-foreground">main</span>
-                  )}
                 </button>
-                {on && !isMain && (
-                  <button
-                    type="button"
-                    onClick={() => makeMain(repo)}
-                    className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-signal-ink opacity-0 transition-opacity group-hover/row:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-(--color-focus)"
-                  >
-                    Make main
-                  </button>
-                )}
               </li>
             );
           })}
         </ul>
-        <div className="flex items-center justify-between border-t border-rule py-1.5 pr-1.5 pl-3">
-          <span className="num text-[11px] text-muted-foreground">
-            {main ? `${1 + extras.length} selected` : bare ? NO_REPO_NAME : "None selected"}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 px-2 text-[11px]"
-            disabled={!main && !bare}
-            onClick={() => onChange({ main: undefined, extras: [] })}
-          >
-            Clear
-          </Button>
-        </div>
-        <p className="border-t border-rule px-3 py-2 text-[11px] leading-snug text-muted-foreground">
-          Tick several to work across repos. The task runs in the <span className="font-medium text-ink-2">main</span>{" "}
-          repo. The others are opened as they are: the app doesn&apos;t create, switch or commit anything there. Their ticked
-          prompts say how to handle changes.
-        </p>
       </PopoverContent>
     </Popover>
   );

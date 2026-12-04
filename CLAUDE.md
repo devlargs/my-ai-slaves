@@ -230,7 +230,8 @@ desktop app also uses 3005 and refuses to start if it's taken).
   (`skillRefs`) are stored on the task / reply (`skills`, optional) and logged on `queued` / `reply` / `started`; the
   indicator is the `/<name>` highlighted in the box (a layer under the transparent textarea, `skillSegments`), a mark on the queue row, "skill: /name" in the "received" line and the
   live output's "you said" bubble, and Claude's `Skill` tool call is highlighted there. Cursor ignores them.
-- **Cross-repo tasks:** a task can tick several repos (`extraRepos`, same machine as the main `repo`).
+- **Cross-repo tasks:** a task can have several repos (`extraRepos`, same machine as the main `repo`). The composer's
+  repo picker is single select (picking one drops any other repos a draft carried), so only the API makes new ones.
   The CLI runs in the main repo and gets the others via `--add-dir` + the "Other repositories:" list.
   Their ticked repo prompts (sent after the main repo's) say how to handle changes in them. A repo is in
   at most one running task at a time.
