@@ -10,6 +10,7 @@ on:
       - ".github/**"
       - "packages/landing/**"
       - ".vscode/**"
+      - "openspec/**"
       - "LICENSE"
   # Ship a release for an ignored-path commit (or re-run a failed one) on demand.
   workflow_dispatch:
