@@ -1,0 +1,312 @@
+# Spec Delta
+
+## Purpose
+
+Defines how queued tasks are scheduled and run through the Claude Code and Cursor Agent CLIs: what starts next, how a
+run is launched in the repo as it is checked out, how its output is shown live, and how a run ends, is stopped or is
+interrupted.
+
+## ADDED Requirements
+
+### Requirement: Pending tasks start in queue order
+The system SHALL start pending tasks in their stored queue order, up to the Settings "max parallel tasks" running at once, skipping a task that has to wait and going on to later ones.
+
+#### Scenario: Slots full
+- **GIVEN** max parallel tasks is 2 and two tasks are running
+- **WHEN** a third task is pending
+- **THEN** it waits with the note "Waiting for a free slot (2 of 2 running)."
+
+#### Scenario: Earlier task waits, later one starts
+- **GIVEN** the first pending task's repo is busy and the second's repo is free
+- **WHEN** the scheduler runs
+- **THEN** the second task starts
+
+### Requirement: A repo is in at most one running task
+The system SHALL NOT start a task while any of its repos (main or other) is in a running or starting task, and SHALL start the next waiting task on that repo as soon as the run ends. This is the one home of this rule; `cross-repo-tasks` refers to it.
+
+#### Scenario: Second task on the same repo
+- **WHEN** a task is queued on a repo that another task is running in
+- **THEN** it waits with "Waiting for the other task on this repo to finish."
+
+#### Scenario: Busy other repo
+- **WHEN** a task's other repo is in a running task
+- **THEN** it waits with "Waiting for the other task on <repo> to finish."
+
+#### Scenario: Run goes to review
+- **WHEN** the running task on the repo goes to review
+- **THEN** the next pending task on that repo starts right away
+
+### Requirement: Waiting tasks say why
+The system SHALL show a waiting note on each pending task that cannot start, naming the reason: no free slot, busy repo, repo no longer registered, repo unreachable, repo path missing on this machine, a git action in progress, a task that could not be set up to run, no account available (with when the next frees up), an account's CLI that failed to start, an account being deleted, a hidden repo or another active machine. This is the one home of the waiting notes.
+
+#### Scenario: Unreachable repo
+- **WHEN** a pending task's repo cannot be reached (as defined in `repo-management`)
+- **THEN** it waits with "Unable to load <repo> at this time (<reason>). Retrying automatically." and starts once the repo is reachable again
+
+#### Scenario: Path missing
+- **WHEN** a pending task's repo has no path on this machine (as defined in `cloud-sync`)
+- **THEN** it waits with "Waiting for <repo>'s path on <this machine>: set it on the Repos page."
+
+#### Scenario: Git action in the repo
+- **WHEN** a commit-graph action is running in the task's repo (as defined in `commit-graph-actions`)
+- **THEN** the task waits with "Waiting for a git action on this repo to finish." and starts once it is done
+
+#### Scenario: Other conditions
+- **WHEN** the repo is hidden, or another machine is active
+- **THEN** the task waits as defined in `visibility` and `active-machine`
+
+### Requirement: Waiting notes for other repos
+The repo reasons for waiting (busy, no longer registered, unreachable, path missing, git action in progress) SHALL apply to a cross-repo task's other repos as well as its main repo, naming the other repo.
+
+#### Scenario: Other repo unreachable
+- **WHEN** a pending cross-repo task's other repo cannot be reached
+- **THEN** it waits with "Unable to load <repo> at this time (<reason>). Retrying automatically."
+
+### Requirement: Account picked per run
+The system SHALL run each task on the first usable account from the task's picked subscription followed by the repo's account chain, as defined in `subscriptions`; a reply SHALL only use an account of the provider its session was recorded on.
+
+#### Scenario: Picked subscription
+- **WHEN** a task has a picked subscription that is usable
+- **THEN** it runs on that subscription before the chain is tried
+
+#### Scenario: Reply on a Claude session
+- **WHEN** a reply's session was recorded on a Claude Code account
+- **THEN** it never runs on a Cursor account
+
+### Requirement: Run happens in the checkout as it is
+The system SHALL start the CLI with the repo's folder as working directory, without changing branches or requiring a clean tree (`repo-safety`), and SHALL record the checked-out ref and commit once, on the task's first run, for its diff (`task-review`). This is the one home of the recorded checkout.
+
+#### Scenario: Uncommitted changes
+- **GIVEN** a repo with uncommitted edits on branch "feature/mine"
+- **WHEN** a task runs there
+- **THEN** it starts without waiting and the repo is still on "feature/mine" with the edits in place
+
+#### Scenario: Checkout recorded once
+- **WHEN** a task's first run starts
+- **THEN** the task shows "started on <ref>@<short commit>" and later runs keep that recorded checkout
+
+### Requirement: Running state recorded
+The system SHALL mark a task "running" with its current account and the platform it runs on before the CLI starts, and SHALL show it as running with "Running on <account>".
+
+#### Scenario: Task starts
+- **WHEN** a task starts
+- **THEN** its status is running, its account is shown and it records which platform (mac, windows, linux) runs it
+
+### Requirement: Prompt sent on standard input
+The system SHALL send the assembled prompt (as defined in `prompt-assembly`) to both CLIs on standard input, never as a command-line argument, and SHALL spawn the CLI with an argument array, without a shell and with no visible window on Windows.
+
+#### Scenario: Long prompt on Windows
+- **WHEN** a task's prompt is longer than Windows' command-line limit
+- **THEN** it still reaches the CLI in full
+
+### Requirement: Claude Code arguments
+The system SHALL run Claude Code as `-p --output-format stream-json --verbose --include-partial-messages --permission-mode <mode> --permission-prompts none --settings {"autoContinueAtUsageLimit":false,"attribution":false}`, then the disallowed tools, then `--model`, `--effort`, `--resume` and one `--add-dir` per extra folder when they apply.
+
+#### Scenario: Plain task
+- **WHEN** a task with no model, effort or files runs on Claude Code in Auto
+- **THEN** the permission mode is the Settings one and no --model, --effort, --resume or --add-dir is sent (unless Settings sets a model)
+
+#### Scenario: Usage limit not waited out
+- **WHEN** a Claude run hits a usage limit
+- **THEN** the CLI does not wait for the limit to reset, so the app can fall back (as defined in `subscriptions`)
+
+#### Scenario: No attribution setting
+- **WHEN** a Claude run starts
+- **THEN** its `--settings` turns attribution off, as required by `security` › No AI attribution in commits or PRs
+
+#### Scenario: Scheduled wakeups disallowed
+- **WHEN** a Claude run starts
+- **THEN** `ScheduleWakeup` and `CronCreate` are in the disallowed tools (beside those defined in `repo-safety`), so a finished run is not kept alive by a /loop timer
+
+### Requirement: Cursor Agent arguments
+The system SHALL run Cursor Agent as `-p --output-format stream-json --stream-partial-output --trust --workspace <repo folder>`, then the mode flags (Settings auto-review: `--auto-review`; force: `--force`; allowlist: none), the Settings `--model` when set, `--resume` for a reply and one `--add-dir` per extra folder.
+
+#### Scenario: Force permission mode
+- **WHEN** Settings sets Cursor's permission mode to force and a task runs in Auto
+- **THEN** `--force` is sent
+
+### Requirement: Isolated login per local account
+The system SHALL run a local Claude account with `CLAUDE_CONFIG_DIR` and a local Cursor account with `CURSOR_CONFIG_DIR` set to that account's own config folder, and a remote account with the server's own login.
+
+#### Scenario: Two Claude accounts
+- **WHEN** tasks run on two local Claude accounts
+- **THEN** each CLI gets its own account's config folder
+
+### Requirement: Session resumed for replies
+The system SHALL resume a reply's recorded CLI session with `--resume <session id>`; when the reply runs on a different local Claude account than the session's, it SHALL pass the session transcript's full path so the other account can resume it.
+
+#### Scenario: Reply on another Claude account
+- **GIVEN** a session recorded on Claude account A
+- **WHEN** its reply runs on Claude account B
+- **THEN** B's CLI gets `--resume` with A's transcript file path
+
+### Requirement: Live output streamed
+The system SHALL stream a running task's output to an open task view: "you said" (the message or reply, prompt names, file names, skills), the session start, the agent's text as it is written, its messages, tool calls with their results, file edits and warnings (API retries, permission denied, a permission mode the CLI did not start in, approaching or reached usage limits).
+
+#### Scenario: Opening a running task
+- **WHEN** a running task is opened
+- **THEN** its output so far is replayed and new output appends live
+
+#### Scenario: Output after a restart
+- **WHEN** a task whose live output is no longer in memory is opened
+- **THEN** its output is rebuilt from its activity log (messages, tool calls, file edits, warnings, what was sent), without streamed text or raw lines
+
+#### Scenario: Usage-limit figures
+- **WHEN** a Claude run reports the subscription's 5-hour and weekly usage
+- **THEN** it is stored for the account (as defined in `subscriptions`) and not shown in the live output
+
+### Requirement: Live output bounded
+The system SHALL keep at most 5000 events per task's live output (text streamed as one message counting as one event) and at most 5000 raw lines or 4,000,000 characters of raw output, dropping the oldest first.
+
+#### Scenario: Very long run
+- **WHEN** a run produces more than 5000 events
+- **THEN** the oldest are dropped and the newest kept
+
+### Requirement: Full view and tool details
+The system SHALL show each tool call as one line by default, openable with a click to show its whole input and output, and SHALL offer a "Full view" switch that shows every call in full.
+
+#### Scenario: Open one call
+- **WHEN** the user clicks a compact tool call that has more to show
+- **THEN** its full input and output appear
+
+### Requirement: Raw output view
+The system SHALL offer a "Raw output" switch showing the CLI's raw stdout and stderr lines, sending raw lines to the page only while that view is open, and saying "No raw output kept for this task." when none is kept.
+
+#### Scenario: Raw view closed
+- **WHEN** no task view has Raw output on
+- **THEN** no raw lines are sent to the page
+
+#### Scenario: Raw view opened
+- **WHEN** the user turns Raw output on for a running task
+- **THEN** the kept raw lines are replayed and new ones append
+
+### Requirement: Per-prompt timer
+The system SHALL show on each "you said" bubble a timer from when its run started, counting up while it runs and showing the run's total once the run ends; History SHALL show the same from the activity log.
+
+#### Scenario: Run ends
+- **WHEN** a run ends (finished, failed, stopped, limit, interrupted)
+- **THEN** its prompt's timer stops at the run's duration
+
+### Requirement: Working reason row
+The system SHALL show, while a task runs and nothing streams, a row saying what it is doing: "Starting the CLI", "Waiting for the model's first reply", "Thinking", "Thinking about what <tool> returned", "Retrying the model's API", "Compacting the conversation (it got too long for the model)", "Waiting on N background task(s): <names>", or "The agent is done; waiting for the CLI to exit", with the prompt's elapsed time.
+
+#### Scenario: Background task
+- **WHEN** the Claude CLI reports one backgrounded task "run tests"
+- **THEN** the row says "Waiting on 1 background task: run tests"
+
+#### Scenario: Agent finished but CLI still open
+- **WHEN** the CLI has sent its result but not exited
+- **THEN** the row says "The agent is done; waiting for the CLI to exit"
+
+#### Scenario: Nothing from the CLI yet
+- **WHEN** a run started and the CLI has written nothing
+- **THEN** the row says "Starting the CLI"
+
+### Requirement: Silence warning
+The system SHALL tell the page when the CLI last wrote anything (at most every 5 seconds) and SHALL show "the CLI is writing" within 5 seconds of output, "last output <time> ago" after that, and "no output from the CLI for <time>" in the warning colour after 2 minutes of silence.
+
+#### Scenario: Quiet run
+- **WHEN** a running CLI writes nothing for 2 minutes
+- **THEN** the working row shows "no output from the CLI for <time>" in the warning colour
+
+### Requirement: Run outcomes
+The system SHALL end a run as: success → "needs review" (session recorded, "Task ready for review" notification); failed first run → off the queue into History as failed ("Task failed" notification); failed reply → back to "needs review" with a "Reply run failed" warning in its log; stopped → "interrupted" with its session kept. A failed run, first run or reply, SHALL send the "Task failed" notification.
+
+#### Scenario: Successful run
+- **WHEN** the CLI exits with a successful result
+- **THEN** the task is waiting for review and its log records the run as finished with the result and token usage
+
+#### Scenario: Failed first run
+- **WHEN** a first run fails
+- **THEN** the task leaves the queue and History shows it failed with the CLI's message
+
+#### Scenario: Failed reply
+- **WHEN** a reply's run fails
+- **THEN** the task is back waiting for review, its log has "Reply run failed: <message>" and a "Task failed" notification is sent
+
+#### Scenario: Run that did work then failed
+- **WHEN** a run did real work and then exited with an error
+- **THEN** it is recorded as failed, whatever its text says, not as a limit or logout
+
+### Requirement: Run ends when the CLI exits
+The system SHALL end a run when the CLI process exits, waiting at most 2 seconds more for its output, even if a background process the agent started still holds the output open.
+
+#### Scenario: Agent left a dev server running
+- **WHEN** the CLI exits while a process it started keeps stdout open
+- **THEN** the run still ends and the task goes to review
+
+### Requirement: CLI that cannot start
+The system SHALL keep a task pending (files and session kept) when its CLI could not be started, log "Not started: <reason> It stays in the queue and tries again.", and retry after 1 minute, doubling per failure up to 5 minutes; a missing CLI command blocks that account, a missing folder or failed SSH connection marks the repo unreachable.
+
+#### Scenario: CLI command not found
+- **WHEN** the account's CLI binary is missing
+- **THEN** the task stays pending with "Can't start <account>'s CLI: Command not found: <cmd>. Trying again at <time>."
+
+#### Scenario: Repo folder gone
+- **WHEN** the repo folder no longer exists at start
+- **THEN** the message names the folder ("Folder not found: <path>") and the task waits as for an unreachable repo
+
+### Requirement: Task that could not be set up
+The system SHALL keep a task pending when its run could not be set up before the CLI started (for example its attached files could not be prepared), block that task alone for 1 minute, doubling per failure in a row up to 5 minutes, with the waiting note "Couldn't start: <reason> Trying again at <time>.", and clear the block once one of its runs starts. A task left with nothing to send fails instead (`prompt-assembly` › Deleted prompts are never sent).
+
+#### Scenario: Files could not be copied
+- **WHEN** a task's attachments cannot be prepared as its run starts
+- **THEN** the task stays pending with "Couldn't start: <reason> Trying again at <time>." and other tasks keep starting
+
+### Requirement: Only the task as it is now is started
+The system SHALL check, as it starts a task, that the task is still queued as it was when the scheduler picked it; a task cancelled, replaced, or whose queued reply was cancelled or changed meanwhile SHALL NOT be started, and its repos SHALL be free for the next pass.
+
+#### Scenario: Queued reply cancelled while being scheduled
+- **WHEN** a task's queued reply is cancelled just as the scheduler picks it
+- **THEN** the reply is not run and the task stays as it is now
+
+### Requirement: Cancel a running task
+The system SHALL stop a running task on Cancel by sending SIGINT, then SIGTERM after 5 s, then SIGKILL after 10 s (on Windows: asking the process tree to close, then forcing it), mark it "interrupted" with "Stopped by you. Retry or discard it.", keep its session for replies, and close any tool call left open as stopped.
+
+#### Scenario: Stop mid tool call
+- **WHEN** a task is cancelled while a tool call is open
+- **THEN** that call shows as stopped (no spinner) and the task is interrupted
+
+#### Scenario: Remote run
+- **WHEN** a run on an SSH host is cancelled
+- **THEN** the CLI process on that host is signalled (as defined in `remote-repos`)
+
+### Requirement: Tasks running at shutdown come back interrupted
+The system SHALL mark tasks this platform was running when the server stopped as "interrupted" on the next start with "The server stopped while this task was running. Retry it or discard it.", and SHALL leave tasks another platform runs (shared data folder) untouched.
+
+#### Scenario: App killed mid-run
+- **WHEN** the app restarts after quitting during a run
+- **THEN** the task is interrupted and the repo is left as it is
+
+#### Scenario: Task running on the other computer
+- **GIVEN** a data folder shared with a PC whose task is running
+- **WHEN** the Mac starts
+- **THEN** that task stays running
+
+### Requirement: Restart for update resumes runs
+The system SHALL put tasks stopped by "Update and restart" back to pending on the next start and run them again (a reply resumes its session with the same reply; a first run starts over in a new session).
+
+#### Scenario: Update during a run
+- **WHEN** the app restarts for an update while a task runs
+- **THEN** after restart the task runs again and the log says it was restarted for an update
+
+### Requirement: Nothing starts while quitting
+The system SHALL start no new run once the app is quitting, stop the runs in progress, and put a task that was still being set up back to pending without starting its CLI.
+
+#### Scenario: Quit with a backlog
+- **WHEN** the app quits with tasks pending
+- **THEN** no CLI is left running and the pending tasks stay in the queue
+
+### Requirement: Unrecorded run end
+The system SHALL mark a task "interrupted" when its run ended but the end could not be written to the queue, so a task never stays "running" with no process attached.
+
+#### Scenario: Queue file locked at run end
+- **WHEN** writing the queue fails as a run ends
+- **THEN** the task ends up interrupted with "The run ended but couldn't be recorded"
+
+### Requirement: Scheduler recovers from errors
+The system SHALL retry a scheduling pass that failed while tasks are pending, after 5 seconds doubling up to 60 seconds, so a pending task still starts with nothing else waking the queue.
+
+#### Scenario: Queue briefly unreadable
+- **WHEN** the queue file cannot be read during one pass
+- **THEN** the pending task still starts on a later pass

@@ -78,8 +78,8 @@ Hairlines do the work: panels have a 1px `--color-rule` border and no shadow. On
 ## Motion
 
 Composed and sparse: colour/border shifts at 150ms with `--ease-out`, a 1px press on buttons. The
-only looping motion is the live dot on running work and the streaming caret. Reduced motion turns
-both off.
+only looping motion is the live dot on running work and the streaming caret. Reduced motion stops
+both: every animation runs once in 1 ms and the live dot's ping is hidden.
 
 ## Microinteractions stance
 
@@ -90,13 +90,13 @@ both off.
 ## CTA voice
 
 - **Signal** (`<Button variant="signal">`): coral pill. **One per view**: Queue, Reply,
-  Push + open PR/MR, Log in when an account is logged out.
+  Log in when an account is logged out.
 - **Default**: ink pill, for ordinary confirmations and saves.
 - **Outline / ghost**: secondary and tertiary actions.
 
 ## What every page MUST share
 
-- The sidebar (mark + wordmark, live status, nav with raised active item, accounts with dots).
+- The sidebar (mark + wordmark, live status, nav with raised active item and live counts).
 - `PageHeader` / `PanelHeader` (`packages/web/src/components/page-header.tsx`).
 - The type pair, `.label-mono` voice, coral budget and CTA voice above.
 

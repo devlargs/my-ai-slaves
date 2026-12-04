@@ -4,7 +4,7 @@
 > longer holds: tasks never use git worktrees, and the later plan of checking out an `ai/<task-id>`
 > branch per run and committing there (`BranchService`) is gone too. The app now runs each task
 > directly in the repo as it's checked out and never creates, switches, commits or deletes branches.
-> [CLAUDE.md](../../CLAUDE.md) is the source of truth for how the app works.
+> The specs in [openspec/specs/](../../openspec/specs/) are the source of truth for how the app works.
 
 Status: **proposal, awaiting OK**. Nothing here is built yet.
 

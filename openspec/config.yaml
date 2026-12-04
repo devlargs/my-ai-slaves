@@ -1,13 +1,21 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+# Project context: constraints for every artifact. How to work in the repo (commands, layout, code
+# conventions, commits) is in CLAUDE.md; what the app does is in openspec/specs/.
+context: |
+  My AI Slaves: a local web app, also an Electron desktop app, that queues AI coding tasks and runs them
+  through the Claude Code and Cursor Agent CLIs, falling back across logged-in subscriptions. TypeScript
+  monorepo: packages/shared (zod schemas), server (Fastify + node-pty), web (React + Tailwind), desktop
+  (Electron). Single user, one active computer at a time; data is JSON files in .data/.
+  - Every behaviour must work on macOS and Windows (Linux is not supported yet); designs and tasks cover both.
+  - Every page must work from 320px wide; UI follows design.md.
+  - The app never adds hidden text to what a CLI receives, and never creates branches, worktrees or commits
+    in a task's repo outside the commit-graph actions the user clicks (see prompt-assembly, repo-safety).
+  - Older data folders must load with no file rewritten, and cloud sync must stay optional (see
+    data-storage, cloud-sync).
+  - Specs describe behaviour a user or another program can observe, not implementation: name a file, flag,
+    endpoint or status code only when it is the contract (a CLI flag sent, a data file another build reads).
+  - A rule lives in one capability; other specs refer to it by name instead of restating it.
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.

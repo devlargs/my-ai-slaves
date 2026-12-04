@@ -56,7 +56,7 @@ can't be picked for new tasks until you click **Set the path on this Mac/PC** on
 out, it shows as unreachable instead (sign in again to set its path).
 
 Sync is optional: until you sign in, nothing of it runs (the Firebase SDK isn't even loaded) and no file is
-added to `.data`. Signing out deletes `.data/cloud-session.json` and leaves everything else as it is. If
+added to `.data`, except `cloud.json` once you save a Firebase config. Signing out deletes `.data/cloud-session.json` and leaves everything else as it is. If
 Firebase can't be reached or the config is wrong, the app keeps working locally, the error shows in the
 Cloud sync card, and it retries now and then while you're signed in and the window is active.
 
