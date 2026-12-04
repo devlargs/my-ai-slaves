@@ -1,0 +1,135 @@
+# Spec Delta
+
+## Purpose
+
+Log a subscription account's CLI in from inside the app, the way the CLI does it on its own, without a terminal, and keep each
+account's login status up to date.
+
+## ADDED Requirements
+
+### Requirement: Login runs the CLI's own command in a hidden terminal
+The system SHALL log an account in by running the CLI's own login command in a hidden pseudo-terminal: `claude auth login` for
+Claude Code and `agent login` (or the account's configured command) for Cursor, with the account's config folder as
+`CLAUDE_CONFIG_DIR` / `CURSOR_CONFIG_DIR` and working folder. No terminal window SHALL be shown, and the credentials SHALL end up
+only in the account's own config folder (or Cursor's Keychain entry), never in the app's files.
+
+#### Scenario: Claude login
+- **WHEN** you click Log in on local account `work_1-claude`
+- **THEN** `claude auth login` starts in a hidden terminal with `CLAUDE_CONFIG_DIR` set to that account's folder
+
+#### Scenario: Config folder missing
+- **WHEN** the account's config folder doesn't exist on this computer (a data folder from another computer)
+- **THEN** it is created and the login starts
+
+### Requirement: Remote accounts log in on the server
+The system SHALL run a remote account's login command on its SSH host through `ssh -tt`, so the CLI still sees a terminal.
+
+#### Scenario: Remote login
+- **WHEN** you click Log in on an account on host `box`
+- **THEN** the login command runs on `box` over `ssh -tt`
+
+### Requirement: Login dialog follows the sign-in
+The system SHALL open a "Log in: <account>" dialog that says you sign in on the provider's own website and the app never sees
+your password. It SHALL show "Opening the sign-in page in your browser…", then, once the CLI prints a sign-in link, "Sign in on the
+page that opened in your browser. This finishes by itself." with "Open sign-in page" and "Copy link" buttons, then "Checking the
+login…", then "Logged in as <email>." (or "Logged in.") with Done.
+
+#### Scenario: Browser sign-in completes
+- **WHEN** you sign in on the page the CLI opened and the CLI exits
+- **THEN** the dialog shows "Checking the login…" and then "Logged in as <email>."
+- **AND** the account's status becomes available
+
+### Requirement: Sign-in link is never cut off
+The system SHALL take the sign-in link only from complete output lines (or from the whole output once the command has exited),
+with terminal colours, hyperlink escapes and carriage returns stripped, and run the terminal 500 columns wide so long links are not
+wrapped.
+
+#### Scenario: Link split across chunks
+- **WHEN** the CLI's output arrives with the link cut in the middle of a chunk
+- **THEN** no link is shown until the line is complete, and then the full link is shown
+
+### Requirement: Pasting a code for Claude
+The system SHALL, for Claude Code logins only, offer "The page showed a code instead? Paste it here" while waiting for sign-in. A
+pasted code SHALL be typed into the CLI ("Checking the code…") and the login status checked every two seconds for up to a minute.
+When the CLI prints an error and asks again, the dialog SHALL show "That code didn't work." with the CLI's words. A blank code, or
+one sent when none is awaited, SHALL be refused.
+
+#### Scenario: Wrong code
+- **WHEN** you paste a wrong code and the CLI answers with an error and its code prompt again
+- **THEN** the dialog shows "That code didn't work. <CLI message>" and the code box stays open
+
+#### Scenario: Code pasted before the prompt
+- **WHEN** you paste a code before the CLI's first code prompt has appeared
+- **THEN** the prompt appearing afterwards is not reported as a rejection
+
+### Requirement: Login result is verified by a status check
+The system SHALL decide a login's outcome with the account's status check, not the command's exit code: when the command exits,
+a logged-in status SHALL finish it as success, otherwise it SHALL fail with the last lines of the CLI's output (or "The login
+command exited with code N."). A successful login SHALL wake the queue.
+
+#### Scenario: Login command fails
+- **WHEN** the login command exits and the status check says logged out
+- **THEN** the dialog shows the CLI's last lines as the failure with a Try again button
+
+### Requirement: One login per account at a time
+The system SHALL cancel a running login for the same account when a new one starts ("Replaced by a new login."), stop a login after
+15 minutes ("Timed out. Start the login again."), stop every login when the server stops, and forget a finished login after 10 minutes.
+
+#### Scenario: Login started twice
+- **WHEN** you start a login for an account that already has one in progress
+- **THEN** the earlier one is cancelled and its terminal closed
+
+### Requirement: Cancel and close
+The system SHALL stop the login and close its terminal when you click Cancel or close the dialog before it finishes. Clicking outside
+the dialog SHALL NOT close it. A failed or cancelled login SHALL offer Try again.
+
+#### Scenario: Cancel
+- **WHEN** you click Cancel while waiting for sign-in
+- **THEN** the login is cancelled and its hidden terminal is killed
+
+### Requirement: Login that can't start says why
+The system SHALL show in the dialog why a login couldn't start, e.g. "Could not start the login (<command>): <error>" when the CLI
+isn't installed, and SHALL refuse to start a login for an account blocked on this computer, showing its blocked reason (see
+`cloud-sync`).
+
+#### Scenario: CLI not installed
+- **WHEN** the configured `claude` command doesn't exist
+- **THEN** the dialog shows "Could not start the login (claude): …" instead of waiting
+
+### Requirement: Show details
+The system SHALL offer "Show details" in the dialog, showing the last part of the CLI's plain-text output ("No output yet." before
+any).
+
+#### Scenario: Details
+- **WHEN** you click Show details during a login
+- **THEN** the CLI's recent output is shown as plain text
+
+### Requirement: Login status checks
+The system SHALL check an account's login with `claude auth status --json` (email, subscription type as plan) or `agent status
+--format json` (email, team as "Team: <name>"; older text output read for "not logged in" / "logged in"): on startup for every
+account, when one is added, on Check and after a login. Unreadable output SHALL leave the status unknown (a limited account stays
+limited). Email and plan SHALL stay in memory, never written to the data folder.
+
+#### Scenario: Check button
+- **WHEN** you click Check on an account whose CLI reports it logged in as `me@example.com`, plan `max`
+- **THEN** the account shows available with "me@example.com · max"
+
+#### Scenario: Startup
+- **WHEN** the app starts
+- **THEN** every account's login status is checked and the queue looks for runnable tasks
+
+### Requirement: Never run Cursor status on a server
+The system SHALL NOT run the Cursor status command for an account on an SSH host, because older Cursor CLIs start a login instead;
+such an account's status SHALL stay unknown until a run shows it is logged out.
+
+#### Scenario: Remote Cursor account checked
+- **WHEN** you click Check on a Cursor account on host `box`
+- **THEN** no command runs on `box` and its status stays unknown
+
+### Requirement: Logout only when a local account is deleted
+The system SHALL run the CLI's logout (`claude auth logout` / `agent logout`) only when a local account is deleted (see
+`subscriptions`), and never for a remote account.
+
+#### Scenario: Deleting a local Claude account
+- **WHEN** you delete local account `work_1-claude`
+- **THEN** `claude auth logout` runs with its config folder before the folder is deleted

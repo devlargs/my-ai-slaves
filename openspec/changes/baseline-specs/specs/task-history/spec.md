@@ -1,0 +1,145 @@
+# Spec Delta
+
+## Purpose
+
+The History page: every task that has left the queue, listed and searched page by page, shown read-only with the queue's Live, Diff and History tabs, and brought back to the queue by a reply or Back to queue.
+
+## ADDED Requirements
+
+### Requirement: What History lists
+History SHALL list every task whose activity log has an ending and that is not on the queue now, newest ending first, each with its outcome: done (marked finished, or kept / pushed by older versions), discarded, failed or cancelled. Drafts SHALL NOT appear (they are never logged). Tasks on a hidden repo follow `visibility`.
+
+#### Scenario: A task is marked finished
+- **WHEN** a needs-review task is marked finished
+- **THEN** it appears at the top of History as done
+
+#### Scenario: A failed first run
+- **WHEN** a task's first run fails
+- **THEN** it leaves the queue and History lists it as failed
+
+#### Scenario: A task back on the queue
+- **WHEN** an ended task is put back on the queue
+- **THEN** it is no longer listed in History until it ends again
+
+### Requirement: Paged history
+`GET /api/history?offset=&limit=` SHALL return one page of History as `items`, `total` and `nextOffset` (null at the end); `limit` defaults to 50 and is capped at 500, and a negative or invalid offset counts as 0. The page SHALL show the first 50 and load the next 50 when the end of the list scrolls near, with a "Load more (N left)" button.
+
+#### Scenario: Scrolling to the end
+- **GIVEN** History has 120 tasks
+- **WHEN** you scroll to the end of the first 50
+- **THEN** the next 50 are added below and the button says "Load more (20 left)"
+
+#### Scenario: Past the end
+- **WHEN** `GET /api/history?offset=500&limit=10` is called on a History of 2 tasks
+- **THEN** it answers `{ items: [], total: 2, nextOffset: null }`
+
+### Requirement: Refresh keeps what is shown
+The History page's Refresh (and coming back to the page) SHALL fetch again as many items as were already shown, rounded up to a page, so the list does not shrink back to the first page.
+
+#### Scenario: Refresh after loading more
+- **GIVEN** 100 items are shown
+- **WHEN** you press Refresh
+- **THEN** 100 items are fetched and shown again
+
+### Requirement: Search History on the server
+History's search box SHALL search on the server (`GET /api/history?q=`, at most 500 characters, a moment after typing stops): a task matches when every word of the query (case-insensitive) is in its title, message, repo id, repo name ("No repository" for a task without one), last account, branch, task id or outcome. Paging and the total SHALL apply to the matches. With none it SHALL say "No task matches your search."
+
+#### Scenario: Searching by outcome and repo
+- **WHEN** you search "discarded web"
+- **THEN** only discarded tasks whose fields also contain "web" are listed, and the header count is their number
+
+### Requirement: History rows
+Each History row SHALL show the task's title, outcome badge, repo name, last account, the branch it started on and its end time; the header SHALL show the total. With nothing ended yet the list SHALL say "Finished, failed and discarded tasks show up here."
+
+#### Scenario: A task that ran on a branch
+- **WHEN** a task that started on `feature/x` with account "work" is listed
+- **THEN** its row shows the repo, "work", `feature/x` and when it ended
+
+### Requirement: Read-only task view in History
+Selecting a History row SHALL open the task's title, id, queued and ended times, Back to queue, a reply box, the task message and the same Live, Diff and History tabs as the queue's task view, read-only: no Mark finished, Discard, Retry or Edit.
+
+#### Scenario: Opening an ended task
+- **WHEN** you click a History row
+- **THEN** its view opens on the Live tab with Live, Diff and History tabs and no review buttons
+
+### Requirement: Live output rebuilt from the activity log
+For an ended task the server SHALL rebuild the Live output from its activity log: each run's prompt bubble (the first message or the reply, the repo and saved prompts' names, the skills) with its start time and a timer to the entry that ended that run, the agent's messages, tool calls (shown finished), file edits and warnings. A task with nothing logged SHALL show "No output was logged for this task."
+
+#### Scenario: A task with a reply
+- **GIVEN** a task that ran "COMMIT real work", got the reply "one more thing" and was marked finished
+- **WHEN** its Live tab opens in History
+- **THEN** it shows "COMMIT real work" then "one more thing" as your messages, with the agent's messages between and each prompt's run time
+
+### Requirement: Diff of an ended task
+History's Diff tab SHALL show what changed since the task's first run, from the checkout recorded on that run's `started` entry, as the queue's diff does (`task-review`). A task that never ran SHALL answer 409 "This task never ran, so there is nothing to diff."; the tab SHALL be disabled for a task with no repository.
+
+#### Scenario: Diff after finishing
+- **GIVEN** a finished task that started on `main`
+- **WHEN** its Diff tab opens in History
+- **THEN** it shows the checkout's changes since the task's start commit
+
+### Requirement: Reply from History resumes the logged session
+A reply to an ended task SHALL put the same task back on the queue, rebuilt from its activity log (message, repo, other repos that still exist, prompts, model, effort, mode, skills, start checkout, issue source, and its subscription override when that account still exists and is shown), and resume the last session logged when it ended, sending only the reply. The earlier output SHALL stay above the reply's, and the page SHALL open the task in the Queue.
+
+#### Scenario: Replying to a finished task
+- **GIVEN** a task that finished with a logged session and was marked finished
+- **WHEN** you send "one more change" from its History view
+- **THEN** the task is pending on the queue with that reply, and its run resumes the logged session with only the reply
+- **AND** the Queue page opens on it
+
+### Requirement: Reply from History without a session
+When no session was logged for an ended task, a reply SHALL put the task back on the queue with the reply as its message (with the reply's files and saved prompts), to run in a new session that gets the base and repo prompts like a first run, logged as `queued` "Reply from History, in a new session: …". The reply box SHALL say "Starts a new session in the queue."
+
+#### Scenario: An older task with no session
+- **WHEN** you reply "try again" to an ended task whose activity has no session
+- **THEN** it is queued with "try again" as its message and runs as a first run
+
+### Requirement: Reply box mode in History
+The History reply box SHALL start from the task's last logged mode (Auto for a Plan task, as in `task-review`), and a mode picked with the reply SHALL become the task's mode.
+
+#### Scenario: A planned task in History
+- **GIVEN** an ended task whose last logged mode is plan
+- **WHEN** its History reply box opens
+- **THEN** its Mode picker shows Auto
+
+### Requirement: Cancelling a reply sent from History
+Cancelling a reply sent from History before it runs SHALL take the task off the queue again and put it back in History with the ending it had, logged with that ending and its session.
+
+#### Scenario: Changed your mind
+- **GIVEN** a discarded task got a reply from History that is still pending
+- **WHEN** you cancel it
+- **THEN** the task leaves the queue and History lists it as discarded again
+
+### Requirement: Back to queue
+Back to queue (`POST /api/tasks/:id/restore`) SHALL put the same task back on the queue with the status it had before it ended: needs-review after a finished run or while a reply waited, interrupted after a stopped or failed run or when discarded while running, pending only when it never ran. Only a pending one SHALL run again; it SHALL be logged `restored` ("Back to queue from History, …") and the page SHALL open it in the Queue.
+
+#### Scenario: A finished task
+- **WHEN** you click Back to queue on a task that was marked finished after its run
+- **THEN** it is on the queue as needs-review and no run starts
+
+#### Scenario: A failed task
+- **WHEN** you click Back to queue on a failed task
+- **THEN** it is on the queue as interrupted, so it can be retried
+
+#### Scenario: A task cancelled before it ran
+- **WHEN** you click Back to queue on a task that was cancelled while pending
+- **THEN** it is pending and runs as a first run
+
+### Requirement: Files of a task brought back to run
+A task brought back as pending SHALL keep each of its attached files still on this computer and run without the others, saying how many are gone in its `restored` entry; one with no message, no remaining files and no saved prompts SHALL be refused with 409.
+
+#### Scenario: Its only file is gone
+- **GIVEN** a cancelled, never-run task whose only content was an attached file that has since been deleted
+- **WHEN** you click Back to queue
+- **THEN** it answers 409 "This task's attached files are no longer on this computer and it has no message, so there is nothing to run."
+
+### Requirement: Bringing back is refused when it can't run
+Reply from History and Back to queue SHALL answer 409 "This task is already back in the queue." when it is on the queue, 404 for a task neither on the queue nor in History (or on a hidden repo), and 400 when the task would need to run and its repo has no account chain and it has no subscription override.
+
+#### Scenario: Two clicks on Back to queue
+- **WHEN** Back to queue is posted twice for the same task
+- **THEN** the second answers 409 and the queue holds the task once
+
+#### Scenario: An unknown task
+- **WHEN** a reply is posted for a task id that is in neither the queue nor History
+- **THEN** it answers 404
