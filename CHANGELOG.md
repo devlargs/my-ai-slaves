@@ -2,11 +2,10 @@
 
 ## Unreleased
 
-- **New update signing key**: the release's `sign` job failed because the `UPDATE_SIGNING_KEY` secret was
-  never set, and the private half of the pinned key was lost. A new Ed25519 key pair replaces it: the new
-  public key is pinned in `packages/desktop/src/updater/signature.ts` and its private half is the
-  `UPDATE_SIGNING_KEY` secret. Copies installed before this release trust only the old key, so they can't
-  auto-update to it: install this release by hand once and updates work again.
+- **Update signing key**: the release's `sign` job failed because the `UPDATE_SIGNING_KEY` secret was
+  never set (and later held text that isn't a PEM private key). The original Ed25519 key wasn't lost after
+  all, so its public half stays pinned in `packages/desktop/src/updater/signature.ts` and installed copies
+  keep updating on their own; the secret must hold that key's private half (the whole PKCS#8 PEM file).
 
 - **CI failure issues** (`.github/workflows/ci-failure-issues.yml`): a failed or timed-out Checks or Release
   run on `main` opens a `ci-failure` issue with the run, commit, failed jobs and steps and the last 80 log

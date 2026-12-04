@@ -14,7 +14,7 @@ import crypto from "node:crypto";
  * leaked key, with a release signed by the old key that ships the new one.
  */
 export const UPDATE_SIGNING_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAD/mru3WVtnTmTdKOTYBDr8yE02wzEyeKki9MV+1IOdw=
+MCowBQYDK2VwAyEAW+pa2j9ySzx5WmS/coHIE+Y5uS3h9KC9iaiS53pgeo8=
 -----END PUBLIC KEY-----
 `;
 
