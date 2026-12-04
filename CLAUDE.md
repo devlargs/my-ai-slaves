@@ -369,6 +369,9 @@ desktop app also uses 3005 and refuses to start if it's taken).
   Pushing code to main triggers a desktop release (see `.github/workflows/release.yml`; its actions are
   pinned by commit SHA, keep it that way), and CI then
   pushes its own `chore: bump version` commit, so pull before the next commit.
+- **Don't wait for CI after pushing.** Once the push lands, the request is done: don't watch, poll or
+  wait on GitHub Actions (checks, build, `sign`, release jobs). They take a long time; the local
+  `npm test` + `npm run typecheck` before the push is the check. Only look at a run when asked to.
 - **Author / committer is always `Ralph Largo <devlargs@gmail.com>`** (set in this repo's local git
   config; check with `git config user.email` before committing, never commit as anyone else).
 - **No signature**: no `Co-Authored-By`, no "Generated with Claude Code", no emoji footer.
