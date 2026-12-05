@@ -353,12 +353,14 @@ function RepoTile({ repo, running, onOpen }: { repo: RepoView; running: boolean;
         locked && "bg-paper-2/60",
       )}
     >
-      <div className="flex items-start justify-between gap-1">
-        <FolderGit2Icon
-          className={cn("size-9 shrink-0 text-muted-foreground transition-colors group-hover:text-signal-ink", locked && "opacity-55")}
-          strokeWidth={1.25}
-        />
-        <span className="flex items-center gap-0.5">
+      <div className="flex min-w-0 items-center justify-between gap-1">
+        <span
+          className={cn("truncate text-sm font-medium text-ink transition-colors group-hover:text-signal-ink", locked && "opacity-55")}
+          title={`${repo.name}\n${repo.path}`}
+        >
+          {repo.name}
+        </span>
+        <span className="flex shrink-0 items-center gap-0.5">
           {unreachable && (
             <Tooltip
               content={
@@ -392,9 +394,6 @@ function RepoTile({ repo, running, onOpen }: { repo: RepoView; running: boolean;
         </span>
       </div>
       <div className={cn("flex min-w-0 flex-col gap-1.5", locked && "opacity-55")}>
-        <span className="truncate text-sm font-medium text-ink" title={`${repo.name}\n${repo.path}`}>
-          {repo.name}
-        </span>
         <span className="flex min-w-0 flex-wrap items-center gap-1">
           {repo.labels.map((label) => (
             <LabelBadge key={label} label={label} color={colorOf(label)} className="max-w-full" />
