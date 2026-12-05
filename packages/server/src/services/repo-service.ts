@@ -389,7 +389,8 @@ export class RepoService {
     if (repo.host) throw badRequest(`${repo.name} is on ${repo.host}: its path is the same on every machine.`);
     const { top } = await this.resolveLocal(inputPath);
     const taken = (await this.list()).find((r) => r.id !== id && !r.host && r.path === top && !r.needsPath);
-    if (taken) throw conflict(`${top} is already registered as "${taken.name}".`);
+    // A hidden repo (Settings → Security) is never named: the conflict doesn't say which one it is.
+    if (taken) throw conflict(taken.hidden ? "That folder is already registered." : `${top} is already registered as "${taken.name}".`);
     let saved: Repo | undefined;
     await this.stores.repos.update((file) => {
       saved = file.repos.find((r) => r.id === id);

@@ -269,7 +269,7 @@ describe("ActivityLog", () => {
     const expected = {
       taskId: "task_a",
       firstAt: "2026-11-18T18:02:00+08:00",
-      queued: { title: "Fix it", message: "Fix it now" },
+      queued: { title: "Fix it", message: "Fix it now", extraRepos: [] },
       terminal: { event: "kept", repo: "supertri-web", at: "2026-11-18T18:02:00+08:00" },
       started: { ref: "main" },
       lastAccount: "other-acct",
@@ -281,6 +281,29 @@ describe("ActivityLog", () => {
     await rm(join(dir, ACTIVITY_INDEX_FILE));
     const { log: rebuilt } = await openLog(dir, 600);
     expect(rebuilt.taskSummaries().find((s) => s.taskId === "task_a")).toEqual(expected);
+  });
+
+  it("fills in the other repos an older index left out of its summaries, without rewriting it", async () => {
+    const dir = await tempDir();
+    const { log } = await openLog(dir, 600);
+    await log.append(entry("task_a", "q", { event: "queued", data: { title: "A", message: "a", extraRepos: [{ repo: "other" }] } }));
+    await log.append(entry("task_a", "m".repeat(400)));
+    await log.append(entry("task_b", "q", { event: "queued", data: { title: "B", message: "b" } }));
+    await log.close();
+    // As an older build saved it: summaries' `queued` without `extraRepos`.
+    const indexPath = join(dir, ACTIVITY_INDEX_FILE);
+    const saved = JSON.parse(await readFile(indexPath, "utf8"));
+    for (const summary of saved.summaries) delete summary.queued.extraRepos;
+    const older = `${JSON.stringify(saved)}\n`;
+    await writeFile(indexPath, older);
+
+    const { log: reopened } = await openLog(dir, 600);
+    expect(reopened.taskSummaries().find((s) => s.taskId === "task_a")?.queued).toEqual({ title: "A", message: "a" });
+    await reopened.completeSummaries();
+    const queued = (id: string) => reopened.taskSummaries().find((s) => s.taskId === id)?.queued;
+    expect(queued("task_a")).toEqual({ title: "A", message: "a", extraRepos: [{ repo: "other" }] });
+    expect(queued("task_b")).toEqual({ title: "B", message: "b", extraRepos: [] });
+    expect(await readFile(indexPath, "utf8")).toBe(older);
   });
 
   it("moves historyVersion only when the History list could change", async () => {

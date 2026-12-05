@@ -364,4 +364,46 @@ describe("hidden repos and subscriptions through the routes", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(socket.sent.filter((m) => m.type === "task.replay" || m.type === "scripts.replay")).toEqual([]);
   });
+  it("setting a repo's path to a hidden repo's folder is refused without naming it", async () => {
+    const t = await app();
+    const secret = await t.repos.register(await makeGitRepo(t.dir, "secret-repo"));
+    const other = await t.repos.register(await makeGitRepo(t.dir, "other-repo"));
+    expect((await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: true })).status).toBe(200);
+
+    const res = await t.api("POST", `/api/repos/${other.id}/path`, { path: secret.path });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).not.toContain(secret.id);
+    expect(JSON.stringify(res.body)).not.toContain(secret.name);
+    expect(JSON.stringify(res.body)).not.toContain("secret");
+    expect((await t.repos.list()).find((r) => r.id === other.id)?.path).toBe(other.path);
+  });
+
+  it("a cross-repo task whose other repo is hidden is left out of History and usage", async () => {
+    const t = await app();
+    await t.accounts.create("work", "claude-code");
+    const shown = await t.repos.register(await makeGitRepo(t.dir, "shown-repo"));
+    const secret = await t.repos.register(await makeGitRepo(t.dir, "secret-repo"));
+    for (const r of [shown, secret]) await t.repos.update(r.id, { accountChain: ["work"] });
+    const solo = await t.queue.create({ repo: shown.id, message: "solo task" });
+    const cross = await t.queue.create({ repo: shown.id, extraRepos: [secret.id], message: "cross task" });
+    const status = async (id: string) => (await t.stores.queue.read()).tasks.find((x) => x.id === id)?.status;
+    await waitFor(async () => (await status(solo.id)) === "needs-review" && (await status(cross.id)) === "needs-review");
+    // Ended: off the queue and into History.
+    for (const id of [solo.id, cross.id]) expect((await t.api("POST", `/api/tasks/${id}/finish`)).status).toBe(200);
+
+    const historyIds = async () => ((await t.api("GET", "/api/history")).body.items as { taskId: string }[]).map((h) => h.taskId);
+    const usageIds = async () => ((await t.api("GET", "/api/stats/usage")).body.records as { taskId: string }[]).map((r) => r.taskId);
+    expect(await historyIds()).toEqual(expect.arrayContaining([solo.id, cross.id]));
+    expect(await usageIds()).toEqual(expect.arrayContaining([solo.id, cross.id]));
+
+    expect((await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: true })).status).toBe(200);
+    expect(await historyIds()).toEqual([solo.id]);
+    expect(await usageIds()).toContain(solo.id);
+    expect(await usageIds()).not.toContain(cross.id);
+    expect((await t.api("GET", `/api/tasks/${cross.id}/history`)).status).toBe(404);
+
+    await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: false });
+    expect(await historyIds()).toEqual(expect.arrayContaining([solo.id, cross.id]));
+    expect(await usageIds()).toContain(cross.id);
+  });
 });

@@ -67,7 +67,10 @@ export interface TaskSummary {
   taskId: string;
   /** `at` of the task's first entry. */
   firstAt: string;
-  /** The first "queued" entry's data (title, message). */
+  /**
+   * The first "queued" entry's data (title, message, extraRepos: the task's other repos, [] if none).
+   * An index saved by an older build has no `extraRepos`: `completeSummaries` fills it in.
+   */
   queued: Record<string, unknown> | null;
   /** The last entry whose event is a terminal one (see `TERMINAL_EVENTS`). */
   terminal: { event: string; repo: string; at: string } | null;
@@ -142,6 +145,9 @@ export class ActivityLog {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private startDelayed: (() => void) | null = null;
   private historyVersionValue = 0;
+  /** Summaries loaded from an index saved before it kept `extraRepos` (see `completeSummaries`). */
+  private summariesLackExtraRepos = false;
+  private completing: Promise<void> | null = null;
 
   constructor(options: ActivityLogOptions) {
     this.dir = options.dir;
@@ -177,6 +183,7 @@ export class ActivityLog {
     if (covered) {
       this.index = new Map(Object.entries(covered.tasks).map(([k, v]) => [k, [...v]]));
       this.summaries = new Map(covered.summaries.map((s) => [s.taskId, s]));
+      this.summariesLackExtraRepos = covered.summaries.some((s) => s.queued !== null && !("extraRepos" in s.queued));
       this.usage = covered.usage;
     } else if (saved) {
       this.logger.info(`${this.indexPath} doesn't match the activity files; rebuilding it.`);
@@ -282,6 +289,31 @@ export class ActivityLog {
   /** Every recorded run's token usage, oldest first. */
   usageRecords(): UsageRecord[] {
     return [...this.usage];
+  }
+
+  /**
+   * Fills in the `extraRepos` an index saved by an older build left out of its summaries, from the
+   * activity files (read once, the first time it is needed; the index file isn't rewritten for it).
+   */
+  completeSummaries(): Promise<void> {
+    if (!this.summariesLackExtraRepos) return Promise.resolve();
+    this.completing ??= this.readAll()
+      .then((entries) => {
+        const seen = new Set<string>();
+        for (const entry of entries) {
+          if (entry.event !== "queued" || seen.has(entry.taskId)) continue;
+          seen.add(entry.taskId);
+          const queued = this.summaries.get(entry.taskId)?.queued;
+          if (queued && !("extraRepos" in queued)) queued.extraRepos = queuedSummary(entry.data).extraRepos;
+        }
+        for (const s of this.summaries.values()) if (s.queued && !("extraRepos" in s.queued)) s.queued.extraRepos = [];
+        this.summariesLackExtraRepos = false;
+      })
+      .catch((error: unknown) => this.logger.warn(`Couldn't read the activity files: ${(error as Error).message}`))
+      .finally(() => {
+        this.completing = null;
+      });
+    return this.completing;
   }
 
   /** One summary per task that has entries (any order). */
@@ -567,7 +599,7 @@ export class ActivityLog {
       this.summaries.set(entry.taskId, s);
     }
     const ended = s.terminal !== null;
-    if (entry.event === "queued" && !s.queued) s.queued = pick(entry.data, ["title", "message"]);
+    if (entry.event === "queued" && !s.queued) s.queued = queuedSummary(entry.data);
     if (entry.event === "started") s.started = pick(entry.data, ["ref", "branch"]);
     if (TERMINAL_EVENTS.has(entry.event)) s.terminal = { event: entry.event, repo: entry.repo, at: entry.at };
     if (entry.account) s.lastAccount = entry.account;
@@ -595,6 +627,10 @@ function safeJson(text: string): unknown {
 }
 
 /** Only the fields a summary needs, so it doesn't keep a run's whole prompt alive. */
+function queuedSummary(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  return { ...pick(data, ["title", "message"]), extraRepos: Array.isArray(data?.extraRepos) ? data.extraRepos : [] };
+}
+
 function pick(data: Record<string, unknown> | null | undefined, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of keys) if (data && key in data) out[key] = data[key];

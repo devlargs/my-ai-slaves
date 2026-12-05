@@ -41,7 +41,7 @@ import type { PromptLibrary } from "./prompt-library";
 import type { RepoService } from "./repo-service";
 import type { RepoGit } from "./repo-git";
 import { planRun, type ResolvedRepoPrompts, type RunInputs, runFiles } from "./run-plan";
-import { activityOnHiddenRepo, hiddenRepoOf, readHidden, reorderWithin, shownActivity, shownHistory, shownTask } from "./visibility";
+import { activityOnHiddenRepo, hiddenRepoOf, readHidden, reorderWithin, shownActivity, shownHistory, shownTask, tasksOnHiddenExtraRepos } from "./visibility";
 
 const LIVE_BUFFER_LIMIT = 5000;
 // Raw lines can be huge (a tool result carrying a whole file), and every task in the queue keeps
@@ -1154,7 +1154,10 @@ export class QueueService {
   async history(): Promise<HistoryItem[]> {
     await this.stores.activity.refresh(); // what the other computer of a shared data folder logged meanwhile
     const inQueue = new Set((await this.stores.queue.read()).tasks.map((t) => t.id));
-    const items = shownHistory(this.endedTasks(), await readHidden(this.stores));
+    const hidden = await readHidden(this.stores);
+    if (hidden.repos.size > 0) await this.stores.activity.completeSummaries();
+    const onHidden = tasksOnHiddenExtraRepos(this.stores.activity.taskSummaries(), (await this.stores.queue.read()).tasks, hidden);
+    const items = shownHistory(this.endedTasks(), hidden, onHidden);
     return inQueue.size === 0 ? [...items] : items.filter((item) => !inQueue.has(item.taskId));
   }
 

@@ -439,7 +439,7 @@ describe("a data folder shared by a Mac and a PC", () => {
       // The PC takes over without a restart: its History has the Mac's task.
       expect((await pc.forTask("t1")).map((e) => e.event)).toEqual(["queued", "started", "finished", "marked-finished"]);
       expect(ids(pc)).toEqual(["old", "t1"]);
-      expect(pc.taskSummaries().find((s) => s.taskId === "t1")?.queued).toEqual({ title: "t1 title", message: "x".repeat(200) });
+      expect(pc.taskSummaries().find((s) => s.taskId === "t1")?.queued).toEqual({ title: "t1 title", message: "x".repeat(200), extraRepos: [] });
       await runTask(pc, "t2");
       await mac.close();
       await pc.close();

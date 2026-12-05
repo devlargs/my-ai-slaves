@@ -1,4 +1,5 @@
 import type { ActivityEntry, HistoryItem, Task, UsageRecord, Visibility } from "@my-ai-slaves/shared";
+import type { TaskSummary } from "../storage/activity-log";
 import type { DataStores } from "../storage/data-stores";
 
 /**
@@ -88,19 +89,46 @@ export function shownActivity(entries: ActivityEntry[], hidden: Hidden): Activit
   });
 }
 
-export function shownHistory(items: HistoryItem[], hidden: Hidden): HistoryItem[] {
+/**
+ * The tasks whose other repos (not their main one) include a hidden repo: from the queue's tasks and
+ * from the `extraRepos` each task was queued with (its activity log's first "queued" entry).
+ */
+export function tasksOnHiddenExtraRepos(
+  summaries: Iterable<Pick<TaskSummary, "taskId" | "queued">>,
+  tasks: Iterable<Pick<Task, "id" | "repo" | "extraRepos">>,
+  hidden: Hidden,
+): Set<string> {
+  const ids = new Set<string>();
+  if (hidden.repos.size === 0) return ids;
+  for (const task of tasks) if (hiddenRepoOf(task, hidden)) ids.add(task.id);
+  for (const s of summaries) {
+    const extras = s.queued?.extraRepos;
+    if (Array.isArray(extras) && extras.some((x) => hidden.repos.has(String((x as { repo?: unknown })?.repo ?? "")))) ids.add(s.taskId);
+  }
+  return ids;
+}
+
+/** History as the app may show it: no task on a hidden repo (main or other), hidden subscriptions unnamed. */
+export function shownHistory(items: HistoryItem[], hidden: Hidden, onHiddenExtraRepos: ReadonlySet<string> = new Set()): HistoryItem[] {
   if (hidden.repos.size === 0 && hidden.accounts.size === 0) return items;
   return items
-    .filter((item) => !hidden.repos.has(item.repo))
+    .filter((item) => !hidden.repos.has(item.repo) && !onHiddenExtraRepos.has(item.taskId))
     .map((item) => (item.lastAccount && hidden.accounts.has(item.lastAccount) ? { ...item, lastAccount: null } : item));
 }
 
 /**
- * The runs Statistics counts: none from a hidden repo or subscription, and none from a subscription
+ * The runs Statistics counts: none from a task on a hidden repo (main or other) or a hidden subscription, and none from a subscription
  * that was deleted (`accounts` = the ids that still exist). The activity log keeps them all.
  */
-export function shownUsage(records: UsageRecord[], hidden: Hidden, accounts: ReadonlySet<string>): UsageRecord[] {
-  return records.filter((r) => accounts.has(r.account) && !hidden.repos.has(r.repo) && !hidden.accounts.has(r.account));
+export function shownUsage(
+  records: UsageRecord[],
+  hidden: Hidden,
+  accounts: ReadonlySet<string>,
+  onHiddenExtraRepos: ReadonlySet<string> = new Set(),
+): UsageRecord[] {
+  return records.filter(
+    (r) => accounts.has(r.account) && !hidden.repos.has(r.repo) && !hidden.accounts.has(r.account) && !onHiddenExtraRepos.has(r.taskId),
+  );
 }
 
 /**

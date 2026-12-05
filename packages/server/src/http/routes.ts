@@ -53,7 +53,7 @@ import { listRepoSkills } from "../services/repo-skills";
 import { readSshHosts, setSshAlias } from "../services/ssh-hosts";
 import type { ScriptService } from "../services/script-service";
 import { saveSettings } from "../services/settings";
-import { readHidden, readVisibility, shownUsage } from "../services/visibility";
+import { readHidden, readVisibility, shownUsage, tasksOnHiddenExtraRepos } from "../services/visibility";
 import { AttachmentError, type AttachmentStore } from "../storage/attachment-store";
 import type { DataStores } from "../storage/data-stores";
 import type { LoginService } from "../login/login-service";
@@ -484,8 +484,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 
   app.get("/api/stats/usage", async () => {
     await stores.activity.refresh();
-    const [hidden, { accounts }] = await Promise.all([readHidden(stores), stores.accounts.read()]);
-    return { records: shownUsage(stores.activity.usageRecords(), hidden, new Set(accounts.map((a) => a.id))) };
+    const [hidden, { accounts }, { tasks }] = await Promise.all([readHidden(stores), stores.accounts.read(), stores.queue.read()]);
+    if (hidden.repos.size > 0) await stores.activity.completeSummaries();
+    const onHidden = tasksOnHiddenExtraRepos(stores.activity.taskSummaries(), tasks, hidden);
+    return { records: shownUsage(stores.activity.usageRecords(), hidden, new Set(accounts.map((a) => a.id)), onHidden) };
   });
 
   app.get("/api/history", async (req) => {
