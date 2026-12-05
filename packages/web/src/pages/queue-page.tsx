@@ -6,8 +6,9 @@ import { SearchField } from "@/components/search-field";
 import { ResizeHandle, useResizableWidth } from "@/components/resize-handle";
 import { useRepoName } from "@/lib/hooks";
 import { useStore } from "@/lib/store";
-import { cn } from "@/lib/utils";
+import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
 import { Composer } from "./queue/composer";
+import { EDITING_DRAFT_KEY } from "./queue/drafts";
 import { QueueList } from "./queue/queue-list";
 import { TaskDetail } from "./queue/task-detail";
 import { takeTaskToOpen } from "@/lib/open-task";
@@ -25,8 +26,18 @@ export function QueuePage() {
   const showDetail = detailOpen && selected !== null;
   const previousTasks = useRef<TaskView[]>(tasks);
   // The draft loaded into the composer (queueing or saving it replaces it).
-  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editingDraftId, setEditingDraftIdState] = useState<string | null>(() => storageGet(EDITING_DRAFT_KEY));
+  const setEditingDraftId = (id: string | null) => {
+    setEditingDraftIdState(id);
+    if (id) storageSet(EDITING_DRAFT_KEY, id);
+    else storageRemove(EDITING_DRAFT_KEY);
+  };
   const editingDraft = tasks.find((t) => t.id === editingDraftId && t.status === "draft") ?? null;
+  // The loaded draft is gone (queued from elsewhere, discarded, deleted): the composer is a new task again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the setter only writes state and storage
+  useEffect(() => {
+    if (tasksLoaded && editingDraftId && !editingDraft) setEditingDraftId(null);
+  }, [tasksLoaded, editingDraftId, editingDraft]);
 
   // When the open task leaves the queue (marked finished, discarded, deleted), open the task that was next in
   // line (or the one before it if it was last). With nothing left, fall back to the empty placeholder.

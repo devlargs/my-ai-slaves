@@ -14,6 +14,11 @@ export const DEFAULT_PICK = "__default__";
 /** Unsent text of a message box, kept so it survives switching pages (and restarts). */
 export const draftKey = (box: string) => `slaves.draft.${box}`;
 export const COMPOSER_DRAFT = "composer";
+/**
+ * The draft loaded into the composer. Kept like the composer's text, so leaving the Queue page (or restarting)
+ * doesn't cut the link: Queue / Save draft still replace that draft instead of adding a second task.
+ */
+export const EDITING_DRAFT_KEY = "slaves.editingDraft";
 export const replyDraft = (taskId: string) => `reply.${taskId}`;
 /** The box's text with every collapsed paste marker put back to the full pasted text. */
 export const fullText = (text: string, box: string) => expandPastes(text, loadPastes(draftKey(box)));

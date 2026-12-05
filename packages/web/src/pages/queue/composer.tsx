@@ -32,6 +32,7 @@ import {
   EXTRA_REPOS_KEY,
   draftKey,
   COMPOSER_DRAFT,
+  EDITING_DRAFT_KEY,
   fullText,
   readMessage,
   storedExtras,
@@ -169,28 +170,40 @@ export function Composer({
   };
 
   // A draft clicked in the queue: put its message, repos, account, prompts and files back in the composer.
-  const loadedDraft = useRef<string | null>(null);
+  // Coming back to a draft that was loaded before (another page, a restart): its text, files and repos are still
+  // in the composer (unsaved edits included), so only the picks the composer doesn't keep are put back.
+  const loadedDraft = useRef<string | null>(storageGet(EDITING_DRAFT_KEY));
+  const resumingDraft = useRef(loadedDraft.current !== null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: loads once per draft opened
   useEffect(() => {
-    if (!editingDraft || loadedDraft.current === editingDraft.id) {
-      if (!editingDraft) loadedDraft.current = null;
+    if (!editingDraft) {
+      // Still linked (the queue hasn't loaded yet): keep it, so it resumes rather than reloads.
+      if (storageGet(EDITING_DRAFT_KEY) === null) {
+        loadedDraft.current = null;
+        resumingDraft.current = false;
+      }
       return;
     }
-    loadedDraft.current = editingDraft.id;
     const t = editingDraft;
-    selectRepos({ main: t.repo, extras: t.extraRepos.map((x) => x.repo) });
+    const resume = loadedDraft.current === t.id;
+    if (resume && !resumingDraft.current) return;
+    resumingDraft.current = false;
+    loadedDraft.current = t.id;
+    if (!resume) {
+      selectRepos({ main: t.repo, extras: t.extraRepos.map((x) => x.repo) });
+      setMessage(t.message);
+      files.reset(t.attachments);
+    }
     setAccount(t.accountOverride && accounts.some((a) => a.id === t.accountOverride) ? t.accountOverride : CHAIN);
     setModel(t.model ?? DEFAULT_PICK);
     setEffort(t.effort ?? DEFAULT_PICK);
     setMode(t.mode);
-    setMessage(t.message);
-    files.reset(t.attachments);
     bound.setIds(t.promptIds);
     repoSets.preset({
       ...(t.repoPromptIds ? { [t.repo]: t.repoPromptIds } : {}),
       ...Object.fromEntries(t.extraRepos.map((x) => [x.repo, x.promptIds])),
     });
-    input.current?.focus();
+    if (!resume) input.current?.focus();
   }, [editingDraft?.id]);
 
   const submit = async (asDraft = false) => {
