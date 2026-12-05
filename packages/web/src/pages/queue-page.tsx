@@ -11,7 +11,7 @@ import { Composer } from "./queue/composer";
 import { EDITING_DRAFT_KEY } from "./queue/drafts";
 import { QueueList } from "./queue/queue-list";
 import { TaskDetail } from "./queue/task-detail";
-import { takeTaskToOpen } from "@/lib/open-task";
+import { OPEN_TASK_EVENT, takeTaskToOpen } from "@/lib/open-task";
 import { byStatusGroup, filterByStatus, QUEUE_FILTER_STATUSES, type QueueFilterStatus, statusCounts } from "@/lib/queue-order";
 
 export function QueuePage() {
@@ -24,6 +24,16 @@ export function QueuePage() {
   // Narrow windows show one pane at a time: the task opens when it is picked, not when it is auto-selected.
   const [detailOpen, setDetailOpen] = useState(opened !== null);
   const showDetail = detailOpen && selected !== null;
+  // Asked for while this page is already showing (the commit graph opened from a task queued one): open it here.
+  useEffect(() => {
+    const open = (e: Event) => {
+      takeTaskToOpen();
+      setSelectedId((e as CustomEvent<string>).detail);
+      setDetailOpen(true);
+    };
+    window.addEventListener(OPEN_TASK_EVENT, open);
+    return () => window.removeEventListener(OPEN_TASK_EVENT, open);
+  }, []);
   const previousTasks = useRef<TaskView[]>(tasks);
   // The draft loaded into the composer (queueing or saving it replaces it).
   const [editingDraftId, setEditingDraftIdState] = useState<string | null>(() => storageGet(EDITING_DRAFT_KEY));

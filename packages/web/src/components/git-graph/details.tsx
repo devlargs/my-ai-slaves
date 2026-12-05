@@ -15,6 +15,7 @@ import {
   GitCommitHorizontalIcon,
   GitMergeIcon,
   Loader2Icon,
+  SparklesIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { type FileAction, type FileView, ViewToggle, FileList, CommitFiles } from "./files";
 import { AvatarImg, initial } from "./rows";
 import { Linkified } from "@/components/linkified";
+import { canComposeCommits } from "./compose-commits";
 
 /** Which list of the WIP panel a file was opened from. */
 export type WipSection = "conflicted" | "unstaged" | "staged";
@@ -53,6 +55,7 @@ export function WipPanel({
   onUnstage,
   onCommit,
   onAbortMerge,
+  onComposeCommits,
 }: {
   repoId: string;
   /** The checked-out commit: what "Amend previous commit" replaces. */
@@ -66,6 +69,8 @@ export function WipPanel({
   onUnstage: (files: CommitFile[] | null) => void;
   onCommit: (input: GitCommitRequest) => Promise<boolean>;
   onAbortMerge: () => void;
+  /** Queue a task that splits the staged changes into commits (the button is enabled only when there's something staged). */
+  onComposeCommits: () => Promise<void>;
 }) {
   const [view, setView] = useState<FileView>("path");
   const [closed, setClosed] = useState<Set<WipSection>>(new Set());
@@ -74,6 +79,7 @@ export function WipPanel({
   const [amend, setAmend] = useState(false);
   const [options, setOptions] = useState(false);
   const [noVerify, setNoVerify] = useState(false);
+  const [composing, setComposing] = useState(false);
   const total = changes ? new Set([...changes.staged, ...changes.unstaged, ...changes.conflicted].map((f) => f.path)).size : 0;
   const staged = changes?.staged.length ?? 0;
   const conflicts = changes?.conflicted.length ?? 0;
@@ -283,14 +289,30 @@ export function WipPanel({
             className="scroll-quiet min-h-16 resize-y bg-transparent px-3 pb-2 text-xs leading-relaxed text-ink outline-none placeholder:text-muted-foreground"
           />
         </div>
-        <button
-          type="button"
-          onClick={() => setOptions((o) => !o)}
-          className="flex w-fit cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-ink"
-        >
-          {options ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
-          Commit options
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setOptions((o) => !o)}
+            className="flex w-fit cursor-pointer items-center gap-1 text-xs whitespace-nowrap text-muted-foreground hover:text-ink"
+          >
+            {options ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+            Commit options
+          </button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 px-2 text-[11px] whitespace-nowrap"
+            disabled={composing || !canComposeCommits(changes, busy)}
+            title={staged === 0 ? "Stage the changes to compose first" : "Queue a task that splits the staged changes into commits"}
+            onClick={() => {
+              setComposing(true);
+              void onComposeCommits().finally(() => setComposing(false));
+            }}
+          >
+            {composing ? <Loader2Icon className="animate-spin" /> : <SparklesIcon className="text-signal-ink" />}
+            Compose commits with AI
+          </Button>
+        </div>
         {options && (
           <label className="flex w-fit cursor-pointer items-center gap-2 pl-4 text-xs text-ink-2">
             <input

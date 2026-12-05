@@ -49,6 +49,8 @@ import {
   outcomeLabel,
 } from "./view-state";
 import { Linkified } from "@/components/linkified";
+import { openTaskInQueue } from "@/lib/open-task";
+import { composeCommitsTask } from "./compose-commits";
 
 const WIP_SECTIONS: WipSection[] = ["conflicted", "staged", "unstaged"];
 const WIP_LABEL: Record<WipSection, string> = { conflicted: "Conflicted", unstaged: "Unstaged", staged: "Staged" };
@@ -496,6 +498,18 @@ export function GitGraphDialog({
   };
 
   /** Abort Merge: back to how the repo was before the merge. */
+  // The AI does the committing in a task of its own (its message is all it's told); the graph closes and the Queue opens it.
+  const composeCommits = async () => {
+    setWipActionError(null);
+    try {
+      const task = await api.createTask(composeCommitsTask(repoId));
+      onOpenChange(false);
+      openTaskInQueue(task.id);
+    } catch (e) {
+      setWipActionError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const abortMerge = async () => {
     setWipBusy(true);
     setWorking(workingLabel({ op: "merge-abort" }));
@@ -893,6 +907,7 @@ export function GitGraphDialog({
                 onUnstage={(files) => void stageFiles(false, files)}
                 onCommit={commitStaged}
                 onAbortMerge={() => void abortMerge()}
+                onComposeCommits={composeCommits}
               />
             )}
             {!compare && current && selected !== WIP && (
