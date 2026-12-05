@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { tooComplexForMarkdown } from "@/lib/markdown-limits";
+import { separateListsFromParagraphs } from "@/lib/markdown-lists";
 import { cn, copyToClipboard } from "@/lib/utils";
 import { Linkified } from "@/components/linkified";
 
@@ -63,7 +64,7 @@ export const Markdown = memo(function Markdown({ children, className }: { childr
       ) : (
         <ErrorBoundary resetKey={children} fallback={() => <PlainText text={children} />}>
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-            {children}
+            {separateListsFromParagraphs(children)}
           </ReactMarkdown>
         </ErrorBoundary>
       )}
