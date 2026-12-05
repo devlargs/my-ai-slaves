@@ -219,6 +219,6 @@ export function QueueList({
 
 /** A message sent too soon can go back to the composer until the conversation has moved on (a reply). */
 const editable = (task: TaskView) =>
-  ["pending", "running", "interrupted", "needs-review"].includes(task.status) &&
+  ["pending", "running", "interrupted"].includes(task.status) &&
   task.replies.length === 0 &&
   task.pendingReply === null;
