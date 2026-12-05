@@ -21,9 +21,10 @@ import { rebasePlanQuery, stashListQuery } from "./repo-git";
  *   redo stack is dropped.
  *
  * Undoing a commit is a soft reset (its changes stay staged); undoing a pull, merge or reset is
- * `reset --keep` (refuses rather than overwrite local changes); undoing a checkout checks out the
- * previous branch; undoing a new branch checks out where you were and deletes it (only while it
- * still points at the commit it was created on).
+ * `reset --keep` (refuses rather than overwrite local changes), except a soft / mixed Reset done here, undone
+ * the same way (its changes are the moved commits'); undoing a checkout checks out the previous branch;
+ * undoing a new branch checks out where you were and deletes it (only while it still points at the commit
+ * it was created on). The steps done here are remembered by their reflog entry, so a rebuild keeps them.
  */
 
 /** Reflog message prefix of Undo/Redo's own commands. */
@@ -33,7 +34,7 @@ const DEPTH = 20;
 const SHA = /^[0-9a-f]{40,64}$/i;
 
 type Action =
-  | { kind: "reset"; mode: "soft" | "keep"; before: string; after: string; label: string }
+  | { kind: "reset"; mode: "soft" | "mixed" | "keep"; before: string; after: string; label: string }
   | { kind: "checkout"; from: string; to: string; label: string }
   | { kind: "branch"; name: string; commit: string; from: string; label: string };
 
@@ -42,6 +43,8 @@ interface History {
   redo: Action[];
   /** The newest reflog entry when the history was last in step with the repo. */
   marker: string;
+  /** Steps done here (or redone), by the reflog entry they wrote: a rebuild uses them instead of guessing from the entry. */
+  known: Map<string, Action>;
 }
 
 interface ReflogEntry {
@@ -180,17 +183,30 @@ export class RepoActions {
   private async sync(repo: Repo): Promise<History> {
     const entries = await this.reflog(repo, DEPTH + 1);
     const top = entries[0]?.id ?? "";
-    const known = this.histories.get(repo.id);
-    if (known && known.marker === top) return known;
+    const previous = this.histories.get(repo.id);
+    if (previous && previous.marker === top) return previous;
+    const known = new Map<string, Action>();
+    for (const entry of entries) {
+      const action = previous?.known.get(entry.id);
+      if (action) known.set(entry.id, action);
+    }
     const undo: Action[] = [];
     for (let i = 0; i + 1 < entries.length; i++) {
-      const action = fromReflog(entries[i]!, entries[i + 1]!.hash);
+      const action = known.get(entries[i]!.id) ?? fromReflog(entries[i]!, entries[i + 1]!.hash);
       if (!action) break;
       undo.unshift(action);
     }
-    const history = { undo, redo: [], marker: top };
+    const history: History = { undo, redo: [], marker: top, known };
     this.histories.set(repo.id, history);
     return history;
+  }
+
+  /** A step done here: on the undo stack, remembered by the reflog entry it just wrote. */
+  private async record(repo: Repo, h: History, action: Action): Promise<void> {
+    h.undo.push(action);
+    h.redo = [];
+    h.marker = await this.marker(repo);
+    h.known.set(h.marker, action);
   }
 
   private view(h: History): GitHistory {
@@ -223,6 +239,8 @@ export class RepoActions {
       h.redo.pop();
       h.undo.push(action);
       h.marker = await this.marker(repo);
+      // The redo's own (tagged) entry stands for the step from now on.
+      h.known.set(h.marker, action);
       return this.view(h);
     });
   }
@@ -234,9 +252,10 @@ export class RepoActions {
     } else if (a.kind === "checkout") {
       await this.tagged(repo, ["checkout", a.from, "--"]);
     } else {
-      if ((await this.currentRef(repo)) === a.name) await this.tagged(repo, ["checkout", a.from, "--"]);
+      // Checked before anything moves: a refusal leaves HEAD and the branch where they were.
       const tip = (await this.git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${a.name}`], { ok: [1] })).trim();
       if (tip && tip !== a.commit) throw conflict(`${a.name} has new commits; it was left as it is.`);
+      if ((await this.currentRef(repo)) === a.name) await this.tagged(repo, ["checkout", a.from, "--"]);
       if (tip) await this.git(repo, ["branch", "-D", "--", a.name]);
     }
   }
@@ -278,11 +297,8 @@ export class RepoActions {
         throw error;
       }
       const after = await this.head(repo);
-      if (after !== before) {
-        h.undo.push({ kind: "reset", mode: "keep", before, after, label: "pull" });
-        h.redo = [];
-      }
-      h.marker = await this.marker(repo);
+      if (after !== before) await this.record(repo, h, { kind: "reset", mode: "keep", before, after, label: "pull" });
+      else h.marker = await this.marker(repo);
       return this.view(h);
     }
   }
@@ -383,9 +399,7 @@ export class RepoActions {
     const from = await this.currentRef(repo);
     const commit = at ?? (await this.head(repo));
     await this.git(repo, at ? ["checkout", "-b", clean, at, "--"] : ["checkout", "-b", clean, "--"]);
-    h.undo.push({ kind: "branch", name: clean, commit, from, label: `create branch ${clean}` });
-    h.redo = [];
-    h.marker = await this.marker(repo);
+    await this.record(repo, h, { kind: "branch", name: clean, commit, from, label: `create branch ${clean}` });
     return this.view(h);
   }
 
@@ -507,14 +521,11 @@ export class RepoActions {
     return out.split("\0").filter(Boolean);
   }
 
-  /** Something that moved HEAD: undoable as a `reset --keep` back to `before`. */
-  private async moved(repo: Repo, h: History, before: string, label: string): Promise<GitHistory> {
+  /** Something that moved HEAD: undoable as a reset back to `before` (`--keep` unless said otherwise). */
+  private async moved(repo: Repo, h: History, before: string, label: string, mode: "soft" | "mixed" | "keep" = "keep"): Promise<GitHistory> {
     const after = await this.head(repo);
-    if (after !== before) {
-      h.undo.push({ kind: "reset", mode: "keep", before, after, label });
-      h.redo = [];
-    }
-    h.marker = await this.marker(repo);
+    if (after !== before) await this.record(repo, h, { kind: "reset", mode, before, after, label });
+    else h.marker = await this.marker(repo);
     return this.view(h);
   }
 
@@ -658,7 +669,9 @@ export class RepoActions {
           const h = await this.sync(repo);
           const before = await this.head(repo);
           await this.git(repo, ["reset", `--${action.mode}`, commit, "--"]);
-          return this.moved(repo, h, before, `reset to ${commit.slice(0, 7)}`);
+          // A soft / mixed reset leaves the moved commits' changes in the index / working tree: undone the same way,
+          // so they become the commits again (`--keep` would refuse over them). A hard one is undone with `--keep`.
+          return this.moved(repo, h, before, `reset to ${commit.slice(0, 7)}`, action.mode === "hard" ? "keep" : action.mode);
         }
         case "rename-branch": {
           const branch = await this.localBranch(repo, action.branch);

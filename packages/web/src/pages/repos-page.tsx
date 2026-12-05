@@ -375,7 +375,7 @@ function RepoTile({ repo, running, onOpen }: { repo: RepoView; running: boolean;
             </Tooltip>
           )}
           {!locked && (
-            <Tooltip content="Commit graph (all branches, read-only)">
+            <Tooltip content="Commit graph (all branches)">
               <button
                 type="button"
                 aria-label={`Open the commit graph of ${repo.name}`}
@@ -781,7 +781,7 @@ function RepoCard({
           <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle className="min-w-0 truncate sm:shrink-0">{repo.name}</CardTitle>
           {!locked && (
-            <Tooltip content="Commit graph (all branches, read-only)">
+            <Tooltip content="Commit graph (all branches)">
               <span
                 role="button"
                 tabIndex={0}

@@ -87,6 +87,61 @@ describe("RepoActions", () => {
     expect(sh(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/new");
   });
 
+  it("undoes a commit on a created branch, then the branch itself", async () => {
+    const { path, repo } = await newRepo();
+    const actions = new RepoActions();
+    await actions.createBranch(repo, "feat/a");
+    await commit(path, "b.txt", "on a");
+
+    expect((await actions.undo(repo)).undo).toBe("create branch feat/a");
+    expect(sh(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/a");
+    await actions.undo(repo);
+    expect(sh(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    expect(sh(path, "branch", "--list", "feat/a")).toBe("");
+    // The undone commit's changes are still staged.
+    expect(sh(path, "diff", "--cached", "--name-only")).toBe("b.txt");
+  });
+
+  it("refuses to undo a created branch that moved, leaving HEAD and the branch where they were", async () => {
+    const { path, repo } = await newRepo();
+    const actions = new RepoActions();
+    sh(path, "checkout", "-q", "-b", "other");
+    await commit(path, "o.txt", "other work");
+    const moved = sh(path, "rev-parse", "HEAD");
+    sh(path, "checkout", "-q", "main");
+    await actions.createBranch(repo, "feat/b");
+    // Outside the app: back to main, feat/b moved elsewhere. Undo the checkout, then the branch step refuses.
+    sh(path, "checkout", "-q", "main");
+    sh(path, "branch", "-f", "feat/b", moved);
+    expect((await actions.undo(repo)).undo).toBe("create branch feat/b");
+    expect(sh(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/b");
+    await expect(actions.undo(repo)).rejects.toThrow("feat/b has new commits; it was left as it is.");
+    expect(sh(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/b");
+    expect(sh(path, "rev-parse", "feat/b")).toBe(moved);
+  });
+  it.each(["soft", "mixed", "hard"] as const)("undoes a %s reset, bringing the commits back", async (mode) => {
+    const { path, repo } = await newRepo();
+    const base = sh(path, "rev-parse", "HEAD");
+    await commit(path, "b.txt", "add b");
+    await writeFile(join(path, "a.txt"), "changed\n");
+    sh(path, "commit", "-q", "-am", "change a");
+    const tip = sh(path, "rev-parse", "HEAD");
+    const actions = new RepoActions();
+
+    const h = await actions.refAction(repo, { op: "reset", commit: base, mode }, null);
+    expect(h.undo).toBe(`reset to ${base.slice(0, 7)}`);
+    expect(sh(path, "rev-parse", "HEAD")).toBe(base);
+    await actions.undo(repo);
+    expect(sh(path, "rev-parse", "HEAD")).toBe(tip);
+    expect(sh(path, "status", "--porcelain")).toBe("");
+
+    await actions.redo(repo);
+    expect(sh(path, "rev-parse", "HEAD")).toBe(base);
+    await actions.undo(repo);
+    expect(sh(path, "rev-parse", "HEAD")).toBe(tip);
+    expect(sh(path, "status", "--porcelain")).toBe("");
+  });
+
   it("pulls (fast-forward only), undoes the pull and fetches", async () => {
     const { path: upstream } = await newRepo();
     const clonePath = await tempDir();
