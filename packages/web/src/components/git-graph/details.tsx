@@ -26,7 +26,7 @@ import { api } from "@/lib/api";
 import { normalizePatchPaths } from "@/lib/patch-paths";
 import { cn } from "@/lib/utils";
 import { type FileAction, type FileView, ViewToggle, FileList, CommitFiles } from "./files";
-import { initial, avatarUrl } from "./rows";
+import { AvatarImg, initial } from "./rows";
 import { Linkified } from "@/components/linkified";
 
 /** Which list of the WIP panel a file was opened from. */
@@ -389,16 +389,7 @@ export function CommitPanel({
       <div className="flex items-start gap-2.5">
         <span className="relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-signal-soft text-sm font-medium text-signal-ink">
           {initial(commit.author)}
-          {avatars && commit.avatar && (
-            <img
-              key={commit.avatar}
-              src={avatarUrl(commit.avatar, 64)}
-              alt=""
-              loading="lazy"
-              className="absolute inset-0 size-full"
-              onError={(e) => (e.currentTarget.style.display = "none")}
-            />
-          )}
+          <AvatarImg hash={avatars ? commit.avatar || null : null} size={64} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-ink" title={commit.email}>
@@ -430,16 +421,7 @@ export function CommitPanel({
               className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-signal-soft text-[11px] font-medium text-signal-ink"
             >
               {initial(a.name)}
-              {avatars && (
-                <img
-                  key={a.avatar}
-                  src={avatarUrl(a.avatar, 48)}
-                  alt={a.name}
-                  loading="lazy"
-                  className="absolute inset-0 size-full"
-                  onError={(e) => (e.currentTarget.style.display = "none")}
-                />
-              )}
+              <AvatarImg hash={avatars ? a.avatar : null} size={48} alt={a.name} />
             </span>
           ))}
         </div>

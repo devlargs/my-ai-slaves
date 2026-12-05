@@ -1,6 +1,7 @@
 import type { GraphCommit, WipSummary } from "@my-ai-slaves/shared";
 import { CheckIcon, CloudIcon, FileMinusIcon, FilePenIcon, FilePlusIcon, LaptopIcon, TagIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
+import { useAvatar } from "@/lib/avatar-cache";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -15,6 +16,15 @@ export { initial };
  * the browser never contacts a third party. Only used when Settings → "Show author avatars" is on.
  */
 export const avatarUrl = (hash: string, size: number) => `/api/avatars/${hash}?s=${size}`;
+
+/**
+ * An author's picture over their initials (details panel): drawn only once the page has it loaded (see
+ * lib/avatar-cache), so a picture seen before shows at once and a missing one never flashes.
+ */
+export function AvatarImg({ hash, size, alt = "" }: { hash: string | null; size: number; alt?: string }) {
+  const src = useAvatar(hash ? avatarUrl(hash, size) : null);
+  return src ? <img src={src} alt={alt} className="absolute inset-0 size-full" /> : null;
+}
 
 /**
  * The commit's mark on its lane: the author's initials in a ring of the lane's colour, with their picture
@@ -37,7 +47,8 @@ export function CommitAvatar({
   const cy = ROW / 2;
   const r = DOT - 1;
   const clip = `avatar-${commit.hash}`;
-  const [failed, setFailed] = useState(false);
+  // Cached by the page: a picture loaded before is drawn in the mark's first frame, with no new request.
+  const picture = useAvatar(avatars && commit.avatar ? avatarUrl(commit.avatar, 48) : null);
   return (
     <g>
       {head && <circle cx={cx} cy={cy} r={r + 2} fill="none" stroke="var(--color-signal)" strokeWidth={1.5} />}
@@ -57,16 +68,15 @@ export function CommitAvatar({
       >
         {initial(commit.author)}
       </text>
-      {avatars && commit.avatar && !failed && (
+      {picture && (
         <image
-          href={avatarUrl(commit.avatar, 48)}
+          href={picture}
           x={cx - r}
           y={cy - r}
           width={r * 2}
           height={r * 2}
           clipPath={`url(#${clip})`}
           preserveAspectRatio="xMidYMid slice"
-          onError={() => setFailed(true)}
         >
           <title>{commit.author}</title>
         </image>
