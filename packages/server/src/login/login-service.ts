@@ -37,6 +37,8 @@ interface Session {
   raw: string;
   /** A pasted code being checked: the code, the screen before it was sent and what came after. */
   submitted: { code: string; before: string; after: string } | null;
+  /** A Cursor account on an SSH host: never status-checked, so its login command's exit code is the result. */
+  exitDecides: boolean;
   timers: NodeJS.Timeout[];
 }
 
@@ -120,6 +122,7 @@ export class LoginService {
       alive: true,
       raw: "",
       submitted: null,
+      exitDecides: account.provider === "cursor-agent" && !!account.host,
       timers: [],
     };
     this.sessions.set(session.state.loginId, session);
@@ -217,7 +220,7 @@ export class LoginService {
     // Windows console may not end with a line break) counts too.
     const url = session.state.url ?? URL_RE.exec(plainText(session.raw))?.[0] ?? null;
     this.update(session, { url, status: "verifying", message: "Checking the login…" });
-    if (await this.isLoggedIn(session)) {
+    if (session.exitDecides ? await this.loginExitedOk(session, exitCode) : await this.isLoggedIn(session)) {
       this.finish(session, "success", session.state.email ? `Logged in as ${session.state.email}.` : "Logged in.");
       return;
     }
@@ -242,6 +245,16 @@ export class LoginService {
       if (Date.now() - startedAt < VERIFY_POLL_LIMIT_MS) session.timers.push(setTimeout(() => void tick(), VERIFY_POLL_MS));
     };
     session.timers.push(setTimeout(() => void tick(), VERIFY_POLL_MS));
+  }
+
+  /**
+   * A remote Cursor login (cli-login › "Remote Cursor login result"): exit code 0 means logged in. The
+   * account's check runs no command on the server; it only moves a "logged out" account back to unknown.
+   */
+  private async loginExitedOk(session: Session, exitCode: number): Promise<boolean> {
+    if (exitCode !== 0) return false;
+    await this.accounts.checkAuth(session.state.accountId).catch(() => undefined);
+    return true;
   }
 
   private async isLoggedIn(session: Session): Promise<boolean> {

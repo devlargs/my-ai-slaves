@@ -8,6 +8,8 @@ import { basename, join } from "node:path";
 const args = process.argv.slice(2);
 const label = basename(process.env.CURSOR_CONFIG_DIR ?? "none");
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+// FAKE_CURSOR_ARGS_LOG: every invocation's arguments, one JSON array per line.
+if (process.env.FAKE_CURSOR_ARGS_LOG) appendFileSync(process.env.FAKE_CURSOR_ARGS_LOG, `${JSON.stringify(args)}\n`);
 
 if (args[0] === "status") {
   if (args.includes("--format")) out({ status: "ok", isAuthenticated: true, userInfo: { email: "test@example.com", teamName: "Acme" } });
@@ -16,7 +18,8 @@ if (args[0] === "status") {
 }
 if (args[0] === "login") {
   console.log("Starting login process...\r\nWaiting for browser authentication...\r\nOpen a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=x&mode=login\r\n");
-  setTimeout(() => process.exit(0), 300);
+  // FAKE_CURSOR_LOGIN_EXIT: the login's exit code (default 0).
+  setTimeout(() => process.exit(Number(process.env.FAKE_CURSOR_LOGIN_EXIT ?? 0)), 300);
 } else {
 
 if (args.includes("--")) {

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod } from "node:fs/promises";
+import { chmod, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LoginState } from "@my-ai-slaves/shared";
@@ -146,5 +146,65 @@ describe("LoginService", () => {
     await waitForState(logins, started.loginId, (s) => s.status === "open-url");
     expect(logins.cancel(started.loginId).status).toBe("cancelled");
     expect(() => logins.submitCode(started.loginId, "good")).toThrow();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("LoginService: Cursor on an SSH host", { timeout: 20_000 }, () => {
+  const FAKE_SSH = join(fixtures, "fake-ssh.mjs");
+
+  async function remoteSetup(loginExit: number) {
+    await chmod(FAKE_SSH, 0o755);
+    const ctx = await setup();
+    const dir = await tempDir();
+    const argsLog = join(dir, "cursor-args.ndjson");
+    process.env.SLAVES_SSH_BIN = FAKE_SSH;
+    process.env.FAKE_REMOTE_HOME = dir;
+    process.env.FAKE_CURSOR_ARGS_LOG = argsLog;
+    process.env.FAKE_CURSOR_LOGIN_EXIT = String(loginExit);
+    await ctx.accounts.create("box-cursor", "cursor-agent", "box");
+    await (ctx.accounts as any).patch("box-cursor", (a: { binary: string | null }) => {
+      a.binary = join(fixtures, "fake-cursor.mjs");
+    });
+    const calls = async () =>
+      (await readFile(argsLog, "utf8").catch(() => ""))
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as string[]);
+    return { ...ctx, calls };
+  }
+
+  const cleanup = () => {
+    for (const k of ["SLAVES_SSH_BIN", "FAKE_REMOTE_HOME", "FAKE_CURSOR_ARGS_LOG", "FAKE_CURSOR_LOGIN_EXIT"]) delete process.env[k];
+  };
+
+  it("a login that exits 0 succeeds without a status check on the server", async () => {
+    try {
+      const { accounts, logins, loggedIn, calls } = await remoteSetup(0);
+      await accounts.markLoggedOut("box-cursor");
+      const started = await logins.start("box-cursor");
+      const done = await waitForState(logins, started.loginId, (s) => s.status === "success" || s.status === "failed");
+      expect(done.status).toBe("success");
+      expect(done.url).toBe("https://cursor.com/loginDeepControl?challenge=x&mode=login");
+      expect(loggedIn).toEqual(["box-cursor"]);
+      expect((await accounts.list()).find((a) => a.id === "box-cursor")?.status).toBe("unknown");
+      expect(await calls()).toEqual([["login"]]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("a login that fails stays logged out", async () => {
+    try {
+      const { accounts, logins, loggedIn, calls } = await remoteSetup(1);
+      await accounts.markLoggedOut("box-cursor");
+      const started = await logins.start("box-cursor");
+      const done = await waitForState(logins, started.loginId, (s) => s.status === "success" || s.status === "failed");
+      expect(done.status).toBe("failed");
+      expect(loggedIn).toEqual([]);
+      expect((await accounts.list()).find((a) => a.id === "box-cursor")?.status).toBe("logged-out");
+      expect((await calls()).flat()).not.toContain("status");
+    } finally {
+      cleanup();
+    }
   });
 });
