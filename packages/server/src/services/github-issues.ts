@@ -9,11 +9,15 @@ import {
 } from "@my-ai-slaves/shared";
 import { failureReason, runOn } from "../remote/machine";
 import type { DataStores } from "../storage/data-stores";
+import { conflict } from "./common";
 import type { QueueService } from "./queue-service";
 import type { RepoService } from "./repo-service";
 
 /** How often the open app asks the watcher whether a poll is due (index.ts); the interval itself is a setting. */
 export const GITHUB_POLL_CHECK_MS = 30_000;
+
+/** A manual check reads at most this many pages of 50 (5,000 open issues). */
+const MAX_PAGES = 100;
 
 interface IssueStatus {
   slug: string | null;
@@ -138,7 +142,7 @@ export class GithubIssueWatcher {
    * issue that already has a task on the queue is skipped, so a second click queues nothing twice.
    */
   async checkNow(repo: Repo): Promise<IssueStatus & { queued: number }> {
-    if (this.inFlight.has(repo.id)) throw new GhError("Already checking this repo's issues.");
+    if (this.inFlight.has(repo.id)) throw conflict("Already checking this repo's issues.");
     this.inFlight.add(repo.id);
     const status = { ...this.status(repo.id) };
     let queued = 0;
@@ -204,18 +208,20 @@ export class GithubIssueWatcher {
 
     const saved = (await this.deps.stores.githubIssues.read()).repos[repo.id];
     const etag = !manual && saved && saved.query === query && saved.slug === slug ? saved.etag : null;
-    const args = ["api", "-i", ...(etag ? ["-H", `If-None-Match: ${etag}`] : []), query];
-    const { stdout, stderr } = await runOn(null, this.gh.command, [...this.gh.args, ...args], null, {
-      timeoutMs: 60_000,
-      okExitCodes: [1],
-    });
-    const res = parseHttp(stdout);
-    if (!res) throw new GhError(stderr.trim() || "gh api failed");
-    if (res.status === 304) return 0;
-    if (res.status === 401) throw new GhError("Log in with gh auth login.");
-    if (res.status !== 200) throw new GhError(`GitHub answered ${res.status}: ${messageOf(res.body)}`);
+    const first = await this.listPage(query, etag);
+    if (!first) return 0;
+    const issues = [...first.issues];
+    // A manual check reads every page; polling stays on the first (its ETag keeps an unchanged list free).
+    if (manual) {
+      let next = first.next;
+      for (let page = 2; next && page <= MAX_PAGES; page++) {
+        const res = await this.listPage(`${query}&page=${page}`, null);
+        if (!res) break;
+        issues.push(...res.issues);
+        next = res.next;
+      }
+    }
 
-    const issues = JSON.parse(res.body) as GithubIssue[];
     const since = manual ? Number.NEGATIVE_INFINITY : rule.since ? new Date(rule.since).getTime() : Number.POSITIVE_INFINITY;
     const imported = manual
       ? new Set(
@@ -243,7 +249,7 @@ export class GithubIssueWatcher {
     }
     // A manual check leaves the polling ETag alone: its list skips the `since` filter polling relies on.
     if (manual) return fresh.length;
-    const nextEtag = res.headers.get("etag") ?? null;
+    const nextEtag = first.etag;
     await this.deps.stores.githubIssues.update((file) => {
       const entry = entryOf(file, repo.id, slug);
       entry.etag = nextEtag;
@@ -251,6 +257,25 @@ export class GithubIssueWatcher {
       entry.query = query;
     });
     return fresh.length;
+  }
+
+  /** One page of the issue list: its issues, ETag and whether a next page exists; null = 304 Not Modified. */
+  private async listPage(query: string, etag: string | null): Promise<{ issues: GithubIssue[]; etag: string | null; next: boolean } | null> {
+    const args = ["api", "-i", ...(etag ? ["-H", `If-None-Match: ${etag}`] : []), query];
+    const { stdout, stderr } = await runOn(null, this.gh.command, [...this.gh.args, ...args], null, {
+      timeoutMs: 60_000,
+      okExitCodes: [1],
+    });
+    const res = parseHttp(stdout);
+    if (!res) throw new GhError(stderr.trim() || "gh api failed");
+    if (res.status === 304) return null;
+    if (res.status === 401) throw new GhError("Log in with gh auth login.");
+    if (res.status !== 200) throw new GhError(`GitHub answered ${res.status}: ${messageOf(res.body)}`);
+    return {
+      issues: JSON.parse(res.body) as GithubIssue[],
+      etag: res.headers.get("etag") ?? null,
+      next: /rel="next"/.test(res.headers.get("link") ?? ""),
+    };
   }
 
   private async currentLogin(): Promise<string> {

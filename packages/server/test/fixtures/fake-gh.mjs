@@ -2,7 +2,7 @@
 // Fake `gh` CLI for tests. Logs its argv (one JSON line each) to FAKE_GH_LOG and answers from
 // FAKE_GH_SCRIPT, a JSON file: { login, issues, etag, state, status, pulls }.
 //   pr list …                                  → pulls (JSON)
-//   api -i [-H "If-None-Match: <etag>"] <path>  → HTTP/2.0 200 + Etag + issues (304 when the etag matches)
+//   api -i [-H "If-None-Match: <etag>"] <path>  → HTTP/2.0 200 + Etag + one page of issues (+ Link rel=next), 304 when the etag matches
 //   api user --jq .login                       → login
 //   api <issue path> --jq .state               → state
 //   api -X POST|PATCH …                        → {}
@@ -55,8 +55,15 @@ if (args[1] === "-i") {
     process.stderr.write("gh: HTTP 304\n");
     process.exit(1);
   }
-  process.stdout.write(`HTTP/2.0 200 OK\nContent-Type: application/json\r\nEtag: ${script.etag ?? 'W/"none"'}\r\n\r\n`);
-  process.stdout.write(JSON.stringify(script.issues ?? []));
+  // Pages like GitHub: per_page/page from the query, a Link rel="next" header while more remain.
+  const query = new URLSearchParams(args[args.length - 1].split("?")[1] ?? "");
+  const perPage = Number(query.get("per_page") ?? 30);
+  const page = Number(query.get("page") ?? 1);
+  const all = script.issues ?? [];
+  const slice = all.slice((page - 1) * perPage, page * perPage);
+  const link = all.length > page * perPage ? `Link: <https://api.github.com/x?page=${page + 1}>; rel="next"\r\n` : "";
+  process.stdout.write(`HTTP/2.0 200 OK\nContent-Type: application/json\r\nEtag: ${script.etag ?? 'W/"none"'}\r\n${link}\r\n`);
+  process.stdout.write(JSON.stringify(slice));
   process.exit(0);
 }
 process.stdout.write("{}\n");

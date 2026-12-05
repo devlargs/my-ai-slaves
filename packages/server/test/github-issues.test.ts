@@ -252,6 +252,30 @@ describe("GithubIssueWatcher", () => {
     expect((await queue.list()).map((t) => t.source?.number).sort()).toEqual([1, 5]);
   });
 
+  it("Check for issues reads every page of the list, oldest first; polling reads only the first", async () => {
+    const { repos, repo, issues, queue, script, ghCalls } = await setup();
+    const day = (n: number) => new Date(Date.UTC(2026, 10, 21) + n * 3_600_000).toISOString();
+    // 120 open issues, newest first as GitHub sends them: three pages of 50.
+    await script({ issues: Array.from({ length: 120 }, (_, i) => issue(120 - i, day(120 - i))) });
+    expect(await issues.checkNow(repo)).toMatchObject({ queued: 120, error: null });
+    const pages = listCalls(await ghCalls()).map(queryOf);
+    const base = "repos/o/n/issues?state=open&per_page=50&sort=created&direction=desc";
+    expect(pages).toEqual([base, `${base}&page=2`, `${base}&page=3`]);
+    expect((await queue.list()).map((t) => t.source?.number)).toEqual(Array.from({ length: 120 }, (_, i) => i + 1));
+
+    await repos.update(repo.id, { githubIssues: { mode: "any" } });
+    await issues.pollAll();
+    expect(listCalls(await ghCalls()).slice(3).map(queryOf)).toEqual([base]);
+  });
+
+  it("refuses a second Check for issues while one runs with a 409", async () => {
+    const { repo, issues, script } = await setup();
+    await script({ issues: [issue(1, "2026-11-22T00:00:00Z")] });
+    const first = issues.checkNow(repo);
+    await expect(issues.checkNow(repo)).rejects.toMatchObject({ status: 409, message: "Already checking this repo's issues." });
+    expect(await first).toMatchObject({ queued: 1, error: null });
+  });
+
   it("polls again only once Settings' interval has passed", async () => {
     const { stores, repos, repo, issues, script, ghCalls, clock } = await setup();
     await script({ etag: 'W/"one"', issues: [] });
