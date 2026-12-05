@@ -68,7 +68,24 @@ export function buildTree<T>(items: T[], nameOf: (item: T) => string): TreeNode<
   return root.children;
 }
 
-/** "WIP on main: 59bf2b5 Merge …" → "59bf2b5 Merge …", "On main: my message" → "my message" (as GitKraken lists them). */
+/**
+ * Joins a folder that holds only one folder with it ("openspec" › "changes" › "x" → "openspec/changes/x"), as
+ * code editors do, so a deep path takes one row in a narrow list. The joined folder keeps the inner path.
+ */
+export function compactTree<T>(nodes: TreeNode<T>[]): TreeNode<T>[] {
+  return nodes.map((node) => {
+    if (node.item !== undefined) return node;
+    let folder = node;
+    let name = node.name;
+    while (folder.children.length === 1 && folder.children[0]!.item === undefined) {
+      folder = folder.children[0]!;
+      name = `${name}/${folder.name}`;
+    }
+    return { name, path: folder.path, children: compactTree(folder.children) };
+  });
+}
+
+/** "WIP on main:59bf2b5 Merge …" → "59bf2b5 Merge …", "On main: my message" → "my message" (as GitKraken lists them). */
 export function stashLabel(st: StashEntry): string {
   return st.message.replace(/^(?:WIP on|On) [^:]*: /, "") || st.message;
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   pullBranch,
   buildTree,
+  compactTree,
   groupRefs,
   stashCommit,
   stashLabel,
@@ -76,6 +77,24 @@ describe("buildTree", () => {
       ["fix", null],
       ["fix", "fix"],
     ]);
+  });
+});
+
+describe("compactTree", () => {
+  const names = (nodes: ReturnType<typeof compactTree<string>>): unknown =>
+    nodes.map((n) => (n.item !== undefined ? n.name : { [n.name]: names(n.children) }));
+
+  it("joins a folder holding only one folder into one row", () => {
+    const tree = compactTree(
+      buildTree(["openspec/changes/x/specs/a/spec.md", "openspec/changes/x/specs/b/spec.md", "package.json"], (s) => s),
+    );
+    expect(names(tree)).toEqual([{ "openspec/changes/x/specs": [{ a: ["spec.md"] }, { b: ["spec.md"] }] }, "package.json"]);
+    expect(tree[0]!.path).toBe("openspec/changes/x/specs");
+  });
+
+  it("keeps a folder that also holds a file", () => {
+    const tree = compactTree(buildTree(["src/index.ts", "src/lib/a.ts"], (s) => s));
+    expect(names(tree)).toEqual([{ src: [{ lib: ["a.ts"] }, "index.ts"] }]);
   });
 });
 

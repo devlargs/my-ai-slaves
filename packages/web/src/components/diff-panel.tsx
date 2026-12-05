@@ -1,8 +1,11 @@
 import type { DiffResponse, TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, GitBranchIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { CheckCheckIcon, FileIcon, GitBranchIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Diff, type FileData, Hunk, parseDiff } from "react-diff-view";
 import { ConfirmButton } from "@/components/confirm-dialog";
+import { type FileView, ViewToggle } from "@/components/git-graph/files";
+import { FolderRow } from "@/components/git-graph/sidebar";
+import { buildTree, compactTree, type TreeNode } from "@/components/git-graph/view-state";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
@@ -94,6 +97,124 @@ export const FileDiff = memo(function FileDiff({
   );
 });
 
+type Stats = Map<string, { add: number; del: number }>;
+
+function DiffFileRow({
+  file,
+  label,
+  depth,
+  stats,
+  selected,
+  onSelect,
+  inTree,
+}: {
+  file: FileData;
+  label: ReactNode;
+  depth: number;
+  /** In the tree a file gets the folder rows' chevron slot and an icon, so it lines up under its folder. */
+  inTree?: boolean;
+  stats: Stats;
+  selected: string | null;
+  onSelect: (path: string) => void;
+}) {
+  const path = filePath(file);
+  const { add, del } = stats.get(fileKey(file)) ?? { add: 0, del: 0 };
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(path)}
+        title={file.type === "rename" ? `${file.oldPath} → ${file.newPath}` : path}
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-ink-2 transition-colors hover:bg-paper-2 hover:text-ink",
+          selected === path && "bg-paper-2 font-medium text-ink",
+        )}
+        style={{ paddingLeft: 8 + depth * 14 }}
+      >
+        {inTree && (
+          <>
+            <span className="size-3.5 shrink-0" aria-hidden />
+            <FileIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+          </>
+        )}
+        <span className="flex min-w-0 flex-1 font-mono">{label}</span>
+        <span className="num text-success-ink">+{add}</span>
+        <span className="num text-danger-ink">−{del}</span>
+      </button>
+    </li>
+  );
+}
+
+/** The changed files as a folder tree (a folder holding only one folder joined with it) or as full paths. */
+function DiffFileRows({
+  files,
+  stats,
+  selected,
+  onSelect,
+  view,
+}: {
+  files: FileData[];
+  stats: Stats;
+  selected: string | null;
+  onSelect: (path: string) => void;
+  view: FileView;
+}) {
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const tree = useMemo(() => compactTree(buildTree(files, filePath)), [files]);
+  const row = (file: FileData, label: ReactNode, depth: number) => (
+    <DiffFileRow
+      key={fileKey(file)}
+      file={file}
+      label={label}
+      depth={depth}
+      stats={stats}
+      selected={selected}
+      onSelect={onSelect}
+      inTree={view === "tree"}
+    />
+  );
+
+  if (view === "path") {
+    return files.map((f) => {
+      const path = filePath(f);
+      const slash = path.lastIndexOf("/");
+      return row(
+        f,
+        // A long folder path gives way first, so the file name stays readable.
+        <>
+          {slash >= 0 && <span className="min-w-0 truncate font-normal text-muted-foreground">{path.slice(0, slash + 1)}</span>}
+          <span className="max-w-full shrink-0 truncate">{path.slice(slash + 1)}</span>
+        </>,
+        0,
+      );
+    });
+  }
+
+  const render = (nodes: TreeNode<FileData>[], depth: number): ReactNode =>
+    nodes.map((node) => {
+      if (node.item) return row(node.item, <span className="truncate">{node.name}</span>, depth);
+      const open = !closed.has(node.path);
+      return (
+        <li key={`f:${node.path}`}>
+          <FolderRow
+            depth={depth}
+            name={node.name}
+            open={open}
+            onToggle={() =>
+              setClosed((prev) => {
+                const next = new Set(prev);
+                if (!next.delete(node.path)) next.add(node.path);
+                return next;
+              })
+            }
+          />
+          {open && <ul>{render(node.children, depth + 1)}</ul>}
+        </li>
+      );
+    });
+  return render(tree, 0);
+}
+
 /** What changed since the task started. `actions` (the review buttons) sit beside Refresh; History shows it without them. */
 export function DiffPanel({ taskId, version, actions }: { taskId: string; version?: string; actions?: ReactNode }) {
   const { data, loading, error, reload } = useApi<DiffResponse>(() => api.taskDiff(taskId), [taskId, version], `diff:${taskId}`);
@@ -107,6 +228,7 @@ export function DiffPanel({ taskId, version, actions }: { taskId: string; versio
   }, [data?.patch]);
   const stats = useMemo(() => new Map((files ?? []).map((f) => [fileKey(f), fileStats(f)])), [files]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [view, setView] = useState<FileView>("tree");
   const scroller = useRef<HTMLDivElement>(null);
   const visible = files?.filter((f) => !selected || filePath(f) === selected) ?? [];
 
@@ -142,43 +264,24 @@ export function DiffPanel({ taskId, version, actions }: { taskId: string; versio
         <p className="text-[13px] text-muted-foreground">No changes in the checkout since the task started.</p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-          <ul className="scroll-quiet max-h-28 shrink-0 overflow-auto lg:max-h-none lg:w-56 rounded-lg border border-rule bg-surface p-1.5 text-xs">
-            <li>
+          <ul className="scroll-quiet max-h-40 shrink-0 overflow-auto lg:max-h-none lg:w-64 rounded-lg border border-rule bg-surface p-1.5 text-xs">
+            <li className="mb-1 flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setSelected(null)}
                 className={cn(
-                  "w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-ink-2 transition-colors hover:bg-paper-2 hover:text-ink",
+                  "min-w-0 flex-1 cursor-pointer truncate whitespace-nowrap rounded-md px-2 py-1.5 text-left text-ink-2 transition-colors hover:bg-paper-2 hover:text-ink",
                   !selected && "bg-paper-2 font-medium text-ink",
                 )}
               >
                 All files ({files.length})
               </button>
+              <ViewToggle view={view} onView={setView} />
             </li>
             {data?.truncated && (
               <li className="px-2 py-1.5 text-muted-foreground">Some files aren't listed: the diff is over the size limit.</li>
             )}
-            {files.map((f) => {
-              const path = filePath(f);
-              const { add, del } = stats.get(fileKey(f)) ?? { add: 0, del: 0 };
-              return (
-                <li key={fileKey(f)}>
-                  <button
-                    type="button"
-                    onClick={() => setSelected(path)}
-                    title={path}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-ink-2 transition-colors hover:bg-paper-2 hover:text-ink",
-                      selected === path && "bg-paper-2 font-medium text-ink",
-                    )}
-                  >
-                    <span className="min-w-0 flex-1 truncate font-mono">{path.split("/").pop()}</span>
-                    <span className="num text-success-ink">+{add}</span>
-                    <span className="num text-danger-ink">−{del}</span>
-                  </button>
-                </li>
-              );
-            })}
+            <DiffFileRows files={files} stats={stats} selected={selected} onSelect={setSelected} view={view} />
           </ul>
           <div ref={scroller} className="scroll-quiet min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-rule bg-surface">
             {visible.map((file, i) => (
