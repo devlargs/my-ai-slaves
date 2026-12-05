@@ -184,6 +184,7 @@ export const api = {
   cancelTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/cancel`),
   /** Back to the composer: the task becomes a draft in its place (stopped first if it runs). */
   editTask: (id: string) => request<TaskView>("POST", `/tasks/${enc(id)}/edit`),
+  queueDraft: (id: string) => request<TaskView>("POST", `/tasks/${enc(id)}/queue`),
   restoreTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/restore`),
   retryTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/retry`),
   replyTask: (id: string, message: string, attachmentIds: string[] = [], promptIds: string[] = [], mode?: TaskMode, skills: string[] = []) =>

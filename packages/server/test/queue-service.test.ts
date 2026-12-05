@@ -741,6 +741,18 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await expect(queue.create({ repo: repo.id, message: "x", replacesDraft: task.id })).rejects.toThrow(/not a draft/);
   });
 
+  it("queues a draft from its row as it was saved, at the back of the queue", async () => {
+    const { queue, repo, received } = await setup();
+    const draft = await queue.create({ repo: repo.id, message: "queue me as is", repoPromptIds: [], model: "opus", draft: true });
+    const ahead = await queue.create({ repo: repo.id, message: "also a draft", draft: true });
+    const task = await queue.queueDraft(draft.id);
+    expect(task).toMatchObject({ status: "pending", message: "queue me as is", repo: repo.id, repoPromptIds: [], model: "opus", mode: "auto" });
+    await waitFor(taskWith(queue, task.id, "needs-review"));
+    expect((await queue.list()).map((t) => t.id)).toEqual([ahead.id, task.id]);
+    expect((await received()).map((r) => r.prompt)).toEqual(["GLOBAL RULES\n\nqueue me as is"]);
+    await expect(queue.queueDraft(task.id)).rejects.toThrow(/not a draft/);
+  });
+
   it("takes a task back to the composer as a draft in its place, stopping a running one first", async () => {
     const { queue, repo, stores } = await setup();
     const running = await queue.create({ repo: repo.id, message: "SLOW sent too ear", model: "opus", mode: "plan" });

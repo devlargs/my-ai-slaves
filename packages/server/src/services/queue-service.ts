@@ -712,6 +712,30 @@ export class QueueService {
     return { ...created, waitingNote: null };
   }
 
+  /**
+   * Queue a draft as it was saved (the Queue button on its row): the same as loading it into the composer and
+   * pressing Queue, so every check and the replacing (issue source, files, back of the queue) stay in `create`.
+   */
+  async queueDraft(id: string): Promise<TaskView> {
+    const d = await this.getTask(id);
+    if (d.status !== "draft") throw conflict(`Task "${id}" is not a draft.`);
+    return this.create({
+      repo: d.repo,
+      message: d.message,
+      attachmentIds: d.attachments.map((a) => a.id),
+      promptIds: d.promptIds,
+      repoPromptIds: d.repoPromptIds ?? undefined,
+      extraRepos: d.extraRepos.map((x) => x.repo),
+      extraRepoPromptIds: Object.fromEntries(d.extraRepos.map((x) => [x.repo, x.promptIds])),
+      accountOverride: d.accountOverride,
+      model: d.model,
+      effort: d.effort,
+      mode: d.mode,
+      skills: d.skills,
+      replacesDraft: id,
+    });
+  }
+
   /** Reorder pending tasks; others keep their relative positions. */
   async reorder(ids: string[]): Promise<void> {
     const hidden = await readHidden(this.stores);

@@ -1,5 +1,5 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
 import { useMemo } from "react";
 import { SortableList } from "@/components/sortable-list";
 import { SkillMark } from "@/components/skill-picker";
@@ -149,6 +149,20 @@ export function QueueList({
                 }}
               >
                 <PencilIcon />
+              </Button>
+            )}
+            {draft && !current && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title="Queue it as it was saved, without opening it"
+                aria-label={`Queue ${task.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void attempt(api.queueDraft(task.id));
+                }}
+              >
+                <SendIcon />
               </Button>
             )}
             {task.status === "running" && (
