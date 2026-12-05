@@ -621,6 +621,13 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     try {
       // There's no chain to fall back on: the subscription must be picked.
       await expect(queue.create({ repo: NO_REPO, message: "what is a monad?" })).rejects.toThrow(/Pick the subscription/);
+      // A remote subscription only serves repos on its own host: it can't take a task with no repository.
+      await stores.accounts.update((f) => {
+        const a = f.accounts.find((x) => x.id === "work_1-claude");
+        if (a) f.accounts.push({ ...a, id: "dev-claude", label: "dev", host: "dev" });
+      });
+      await expect(queue.create({ repo: NO_REPO, message: "what is a monad?", accountOverride: "dev-claude" })).rejects.toMatchObject({ status: 400 });
+      await expect(queue.create({ repo: NO_REPO, message: "what is a monad?", accountOverride: "dev-claude", draft: true })).rejects.toThrow(/local subscription/);
       // Whatever mode is asked for, it's Ask; other repos and repo prompts are dropped.
       const t = await queue.create({ repo: NO_REPO, message: "what is a monad?", accountOverride: "personal-claude", mode: "auto", repoPromptIds: ["x"], extraRepos: ["nope"] });
       expect(t).toMatchObject({ repo: NO_REPO, mode: "ask", extraRepos: [], repoPromptIds: [] });

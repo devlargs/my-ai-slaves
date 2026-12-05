@@ -599,7 +599,12 @@ export class QueueService {
     const repo = bare ? noRepo() : await this.deps.repos.getShown(req.repo);
     const override = req.accountOverride || null;
     const draft = req.draft === true;
-    if (override && (await this.deps.accounts.get(override)).hidden) throw notFound(`No account "${override}".`);
+    const overrideAccount = override ? await this.deps.accounts.get(override) : null;
+    if (overrideAccount?.hidden) throw notFound(`No account "${override}".`);
+    // A remote subscription only serves repos on its own host, so it could never run a task with no repository.
+    if (bare && overrideAccount?.host) {
+      throw badRequest(`"${overrideAccount.id}" runs on ${overrideAccount.host}. A task with no repository runs on this computer: pick a local subscription.`);
+    }
     // No repository: there is no chain to fall back on, so the subscription is picked with the task.
     if (bare && !draft && !override) throw badRequest("Pick the subscription to ask with: a task with no repository has no account chain.");
     if (req.replacesDraft !== undefined && (await this.getTask(req.replacesDraft)).status !== "draft") {
