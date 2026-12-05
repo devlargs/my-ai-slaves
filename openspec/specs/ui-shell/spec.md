@@ -91,11 +91,11 @@ The page SHALL treat its window as active only while it is visible and focused, 
 - **THEN** the server is told this window is no longer active
 
 ### Requirement: No looping animation while idle or inactive
-The app SHALL NOT run a looping animation unless something is running (a task, or a repo script). Pulsing dots, the streaming caret and running spinners SHALL stand still while the window is not active; spinners waiting on an action the user started (a login, a button) keep spinning.
+The app SHALL NOT run a looping animation unless something is running (a task, or a repo script). Pulsing dots and the streaming caret SHALL stand still while the window is not active. Spinners SHALL keep spinning while the window is not active: running spinners (a task's tool call, a running repo script) and spinners waiting on an action the user started (a login, a button).
 
 #### Scenario: App in the background
 - **WHEN** a task runs and the user switches to another app
-- **THEN** the live dot and running spinners stop animating until the window is active again
+- **THEN** the live dot stops pulsing until the window is active again, and the running spinners keep spinning
 
 #### Scenario: Idle app
 - **WHEN** nothing runs and the Queue page is open

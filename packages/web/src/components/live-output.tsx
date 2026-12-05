@@ -345,7 +345,7 @@ function WorkingRow({ reason, since, lastOutputAt }: { reason: string; since?: n
   const quiet = lastOutputAt === null ? null : Math.max(0, now - lastOutputAt);
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-[12px] text-muted-foreground">
-      <LoaderIcon className="pause-when-inactive size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+      <LoaderIcon className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
       <span className="min-w-0 break-words">{reason}…</span>
       {since !== undefined && <span className="font-mono text-[11px] tabular-nums">{formatDuration((now - since) / 1000)}</span>}
       {quiet !== null && (
@@ -376,7 +376,7 @@ function ToolRow({ item, full, running }: { item: Extract<LiveItem, { type: "too
     <>
       {item.ok === null ? (
         // Unfinished on a task that isn't running (cut off): a still icon, never a spinner.
-        <LoaderIcon className={cn("mt-0.5 size-3 shrink-0 text-muted-foreground", running && "pause-when-inactive animate-spin")} />
+        <LoaderIcon className={cn("mt-0.5 size-3 shrink-0 text-muted-foreground", running && "animate-spin")} />
       ) : item.ok ? (
         <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-ink" />
       ) : (

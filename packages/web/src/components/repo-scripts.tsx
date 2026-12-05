@@ -148,7 +148,7 @@ function RunBadge({ run }: { run: ScriptRunInfo }) {
     case "running":
       return (
         <Badge variant="signal" className="shrink-0">
-          <Loader2Icon className="pause-when-inactive size-3 animate-spin" /> running
+          <Loader2Icon className="size-3 animate-spin" /> running
         </Badge>
       );
     case "done":

@@ -185,7 +185,7 @@ function ScriptRow({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <Ports script={s} />
           <Badge variant="signal" className="shrink-0">
-            <Loader2Icon className="pause-when-inactive size-3 animate-spin" /> running
+            <Loader2Icon className="size-3 animate-spin" /> running
           </Badge>
           <a href={`#/repos?repo=${encodeURIComponent(s.repoId)}`} className={buttonVariants({ size: "sm", variant: "ghost" })}>
             Repo

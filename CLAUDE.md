@@ -111,8 +111,9 @@ design.md         locked visual design system (Hallmark, Coral theme): read befo
 - **Git:** app code never runs git that writes in a task's repo; only the commit-graph actions the user clicks do.
 - **Security:** bind 127.0.0.1 only; the built page has a strict CSP (no inline scripts: keep index.html's early theme
   code in `public/theme-init.js`); the browser never contacts a third party.
-- **Performance:** the app must cost nothing while idle. No looping animation unless a task is running, paused while
-  the window isn't active (`lib/window-active.ts`; mark such spinners `pause-when-inactive`); draw long lists lazily.
+- **Performance:** the app must cost nothing while idle. No looping animation unless a task is running; pulses and
+  the caret pause while the window isn't active (`lib/window-active.ts`, class `pause-when-inactive`), spinners
+  keep spinning; draw long lists lazily.
   When the desktop app feels slow, check the build first: `file "/Applications/My AI Slaves.app/Contents/MacOS/My AI
   Slaves"` must say `arm64` on Apple Silicon (an `x86_64` build runs through Rosetta). Then measure in the real
   Electron app (a copy on scratch data with `SLAVES_DATA_DIR`, `SLAVES_PORT`, `--user-data-dir`,
