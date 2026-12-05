@@ -10,13 +10,17 @@ import {
 } from "@my-ai-slaves/shared";
 import {
   AlertTriangleIcon,
+  ArrowLeftIcon,
   ChevronRightIcon,
   CircleHelpIcon,
   FolderGit2Icon,
   FolderOpenIcon,
   GitGraphIcon,
   LaptopIcon,
+  LayoutGridIcon,
+  ListIcon,
   Loader2Icon,
+  PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   ServerIcon,
@@ -44,6 +48,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { api, attempt } from "@/lib/api";
 import { setRepoNames, useApi, useLabelColor } from "@/lib/hooks";
 import { MACHINE, THIS_MACHINE, thisMachine } from "@/lib/machine";
+import { parseReposView, REPOS_VIEW_KEY, type ReposView } from "@/lib/repos-view";
 import { useStore } from "@/lib/store";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
 
@@ -52,18 +57,35 @@ storageRemove("slaves.expandedRepos");
 
 export function ReposPage() {
   const { data: repos, setData, reload } = useApi<RepoView[]>(() => api.getRepos(), [], "repos");
+  // Grid of folder tiles (the default) or the list of cards; remembered across visits.
+  const [view, setView] = useState<ReposView>(() => parseReposView(storageGet(REPOS_VIEW_KEY)));
+  const pickView = (next: ReposView) => {
+    setView(next);
+    storageSet(REPOS_VIEW_KEY, next);
+  };
+  // Grid view: the repo opened from its tile (shown on its own), and the ones opened earlier in this
+  // visit, kept mounted but hidden so an unsaved repo prompt survives going back to the grid.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [visited, setVisited] = useState<string[]>([]);
   // Every repo starts collapsed each time the page opens, except the ones with a script running.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the page opens
-  useEffect(() => {
-    void api
+  // Repos with a script running: marked on their tile; refreshed with the reachability below.
+  const [running, setRunning] = useState<Set<string>>(() => new Set());
+  const loadRunning = () =>
+    api
       .getRunningScriptRepos()
       .then(({ repoIds }) => {
-        if (repoIds.length > 0) updateExpanded((set) => {
-          for (const id of repoIds) set.add(id);
-        });
+        setRunning(new Set(repoIds));
+        return repoIds;
       })
-      .catch(() => {});
+      .catch(() => [] as string[]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the page opens
+  useEffect(() => {
+    void loadRunning().then((repoIds) => {
+      if (repoIds.length > 0) updateExpanded((set) => {
+        for (const id of repoIds) set.add(id);
+      });
+    });
   }, []);
 
   const sorted = useMemo(
@@ -78,15 +100,34 @@ export function ReposPage() {
       return next;
     });
   const toggle = (id: string) => updateExpanded((set) => (set.has(id) ? set.delete(id) : set.add(id)));
+  const scrollTo = (id: string) =>
+    requestAnimationFrame(() => document.getElementById(`repo-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  /** Grid view: show one repo's full card instead of the grid. */
+  const openRepo = (id: string) => {
+    setOpenId(id);
+    setVisited((list) => (list.includes(id) ? list : [...list, id]));
+    scrollTo(id);
+  };
+  const backToGrid = () => {
+    setOpenId(null);
+    // Drop "?repo=" so following the same link again opens the repo again.
+    if (location.hash.includes("?")) history.replaceState(null, "", location.hash.split("?")[0]);
+  };
+  /** Open a repo the way the current view does: on its own in the grid, expanded and scrolled to in the list. */
+  const reveal = (id: string, inView: ReposView) => {
+    if (inView === "grid") openRepo(id);
+    else {
+      updateExpanded((set) => set.add(id));
+      scrollTo(id);
+    }
+  };
 
   // "#/repos?repo=<id>" (e.g. from the "repos need their path" alert): open that repo and scroll to it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: listens for the whole visit
   useEffect(() => {
     const go = () => {
       const id = new URLSearchParams(location.hash.split("?")[1] ?? "").get("repo");
-      if (!id) return;
-      updateExpanded((set) => set.add(id));
-      requestAnimationFrame(() => document.getElementById(`repo-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+      if (id) reveal(id, parseReposView(storageGet(REPOS_VIEW_KEY)));
     };
     go();
     window.addEventListener("hashchange", go);
@@ -99,6 +140,7 @@ export function ReposPage() {
     const t = setInterval(() => {
       if (document.hidden) return; // nothing to refresh while the window isn't shown
       void api.getRepos().then(setData).catch(() => {});
+      void loadRunning();
     }, 30_000);
     return () => clearInterval(t);
   }, []);
@@ -130,6 +172,15 @@ export function ReposPage() {
   );
 
   const replace = (repo: Repo) => setData((list) => list?.map((r) => (r.id === repo.id ? { ...r, ...repo } : r)));
+  const removed = (id: string) => {
+    updateExpanded((set) => set.delete(id));
+    setVisited((list) => list.filter((v) => v !== id));
+    if (openId === id) backToGrid();
+    void reload();
+  };
+  const labelNames = allLabels.map((l) => l.label);
+  // The opened repo, if it is still there (removed or hidden repos fall back to the grid).
+  const opened = view === "grid" && openId ? (sorted.find((r) => r.id === openId) ?? null) : null;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
@@ -145,66 +196,238 @@ export function ReposPage() {
 
       <RegisterRepoCard
         onRegistered={(repo) => {
-          updateExpanded((set) => set.add(repo.id)); // open the one you just added
+          reveal(repo.id, view); // open the one you just added
           void reload();
         }}
       />
 
       {repos?.length === 0 && <p className="text-[13px] text-muted-foreground">No repositories yet.</p>}
-      {(allLabels.length > 0 || sorted.length > 1) && (
-        <div className="-mb-2 flex flex-wrap items-center gap-1">
-          {allLabels.length > 0 && (
-            <div className="mr-auto flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Filter by label">
-              <FilterChip active={activeFilter === null} onClick={() => pickFilter(null)} count={sorted.length}>
-                All
-              </FilterChip>
-              {allLabels.map(({ label, count }) => (
-                <FilterChip key={label} active={activeFilter === label} onClick={() => pickFilter(label)} count={count}>
-                  <TagIcon className={cn("size-3", activeFilter !== label && "label-dot")} {...labelColorAttr(colorOf(label))} />
-                  {label}
-                </FilterChip>
-              ))}
-              {unlabelled > 0 && (
-                <FilterChip active={activeFilter === NO_LABEL} onClick={() => pickFilter(NO_LABEL)} count={unlabelled}>
-                  No label
-                </FilterChip>
-              )}
-              <LabelColorsButton labels={allLabels.map((l) => l.label)} />
-            </div>
-          )}
-          {shown.length > 1 && (
-            <span className="ml-auto flex gap-1">
-              <Button size="sm" variant="ghost" onClick={() => updateExpanded((set) => {
-                    for (const r of shown) set.add(r.id);
-                  })}>
-                Expand all
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => updateExpanded((set) => set.clear())}>
-                Collapse all
-              </Button>
-            </span>
-          )}
+      {opened ? (
+        <div>
+          <Button size="sm" variant="ghost" className="-ml-2" onClick={backToGrid}>
+            <ArrowLeftIcon /> All repositories
+          </Button>
         </div>
+      ) : (
+        sorted.length > 0 && (
+          <div className="-mb-2 flex flex-wrap items-center gap-x-1 gap-y-2">
+            {allLabels.length > 0 && (
+              <div className="mr-auto flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Filter by label">
+                <FilterChip active={activeFilter === null} onClick={() => pickFilter(null)} count={sorted.length}>
+                  All
+                </FilterChip>
+                {allLabels.map(({ label, count }) => (
+                  <FilterChip key={label} active={activeFilter === label} onClick={() => pickFilter(label)} count={count}>
+                    <TagIcon className={cn("size-3", activeFilter !== label && "label-dot")} {...labelColorAttr(colorOf(label))} />
+                    {label}
+                  </FilterChip>
+                ))}
+                {unlabelled > 0 && (
+                  <FilterChip active={activeFilter === NO_LABEL} onClick={() => pickFilter(NO_LABEL)} count={unlabelled}>
+                    No label
+                  </FilterChip>
+                )}
+                <LabelColorsButton labels={labelNames} />
+              </div>
+            )}
+            <span className="ml-auto flex items-center gap-1">
+              {view === "list" && shown.length > 1 && (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => updateExpanded((set) => {
+                        for (const r of shown) set.add(r.id);
+                      })}>
+                    Expand all
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => updateExpanded((set) => set.clear())}>
+                    Collapse all
+                  </Button>
+                </>
+              )}
+              <ViewSwitch view={view} onPick={pickView} />
+            </span>
+          </div>
+        )
       )}
-      {shown.map((repo) => (
-        <RepoCard
-          key={repo.id}
-          repo={repo}
-          allLabels={allLabels.map((l) => l.label)}
-          expanded={expanded.has(repo.id)}
-          onToggle={() => toggle(repo.id)}
-          onChange={replace}
-          onDeleted={() => {
-            updateExpanded((set) => set.delete(repo.id));
-            void reload();
-          }}
-        />
-      ))}
+      {view === "list" &&
+        shown.map((repo) => (
+          <RepoCard
+            key={repo.id}
+            repo={repo}
+            allLabels={labelNames}
+            expanded={expanded.has(repo.id)}
+            onToggle={() => toggle(repo.id)}
+            onChange={replace}
+            onDeleted={() => removed(repo.id)}
+          />
+        ))}
+      {view === "grid" && (
+        <>
+          {!opened && shown.length > 0 && (
+            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="Repositories">
+              {shown.map((repo) => (
+                <li key={repo.id} className="min-w-0">
+                  <RepoTile repo={repo} running={running.has(repo.id)} onOpen={() => openRepo(repo.id)} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {visited.map((id) => {
+            const repo = sorted.find((r) => r.id === id);
+            if (!repo) return null;
+            const isOpen = opened?.id === id;
+            return (
+              <div key={id} hidden={!isOpen}>
+                <RepoCard
+                  repo={repo}
+                  allLabels={labelNames}
+                  expanded={isOpen}
+                  onChange={replace}
+                  onDeleted={() => removed(id)}
+                />
+              </div>
+            );
+          })}
+        </>
+      )}
     </div>
   );
 }
 
-/** Register a repo on this Mac, or on an SSH host the way VS Code's Remote Explorer does. */
+const VIEWS: { value: ReposView; label: string; icon: typeof ListIcon }[] = [
+  { value: "grid", label: "Grid", icon: LayoutGridIcon },
+  { value: "list", label: "List", icon: ListIcon },
+];
+
+/** Grid / List switch for the Repos page. */
+function ViewSwitch({ view, onPick }: { view: ReposView; onPick: (view: ReposView) => void }) {
+  return (
+    <div role="radiogroup" aria-label="View" className="flex shrink-0 rounded-full border border-rule bg-surface p-0.5">
+      {VIEWS.map(({ value, label, icon: Icon }) => {
+        const active = view === value;
+        return (
+          <Tooltip key={value} content={`${label} view`}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={active}
+              aria-label={`${label} view`}
+              onClick={() => onPick(value)}
+              className={cn(
+                "inline-flex size-6 cursor-pointer items-center justify-center rounded-full transition-colors duration-150",
+                "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--color-focus)",
+                active ? "bg-paper-3 text-ink" : "text-muted-foreground hover:text-ink",
+              )}
+            >
+              <Icon className="size-3.5" />
+            </button>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A repo as a folder tile in grid view; clicking it (or Enter) opens the repo's full card. */
+function RepoTile({ repo, running, onOpen }: { repo: RepoView; running: boolean; onOpen: () => void }) {
+  const colorOf = useLabelColor();
+  const [graphOpen, setGraphOpen] = useState(false);
+  const unreachable = repo.availability.state === "unreachable";
+  const pathMissing = !repo.host && (repo.needsPath || repo.availability.state === "path-missing");
+  const locked = unreachable || pathMissing;
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`Open ${repo.name}`}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className={cn(
+        "group relative flex h-full min-w-0 cursor-pointer flex-col gap-2 rounded-lg border border-rule bg-surface p-3 text-left transition-colors",
+        "hover:border-rule-strong hover:bg-paper-2/40 focus-visible:outline-2 focus-visible:outline-(--color-focus)",
+        locked && "bg-paper-2/60",
+      )}
+    >
+      <div className="flex items-start justify-between gap-1">
+        <FolderGit2Icon
+          className={cn("size-9 shrink-0 text-muted-foreground transition-colors group-hover:text-signal-ink", locked && "opacity-55")}
+          strokeWidth={1.25}
+        />
+        <span className="flex items-center gap-0.5">
+          {unreachable && (
+            <Tooltip
+              content={
+                <>
+                  <span className="font-medium">Unable to load the repo at this time.</span>
+                  {repo.availability.message && <span className="mt-0.5 block text-paper/75">{repo.availability.message}</span>}
+                  <span className="mt-0.5 block text-paper/75">Tasks for it wait and start once it&apos;s back.</span>
+                </>
+              }
+            >
+              <span role="img" aria-label="Unable to load the repo at this time" className="flex size-6 items-center justify-center text-warning-ink">
+                <AlertTriangleIcon className="size-4" />
+              </span>
+            </Tooltip>
+          )}
+          {!locked && (
+            <Tooltip content="Commit graph (all branches, read-only)">
+              <button
+                type="button"
+                aria-label={`Open the commit graph of ${repo.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setGraphOpen(true);
+                }}
+                className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-paper-2 hover:text-signal-ink focus-visible:outline-2 focus-visible:outline-(--color-focus)"
+              >
+                <GitGraphIcon className="size-3.5" />
+              </button>
+            </Tooltip>
+          )}
+        </span>
+      </div>
+      <div className={cn("flex min-w-0 flex-col gap-1.5", locked && "opacity-55")}>
+        <span className="truncate text-sm font-medium text-ink" title={`${repo.name}\n${repo.path}`}>
+          {repo.name}
+        </span>
+        <span className="flex min-w-0 flex-wrap items-center gap-1">
+          {repo.labels.map((label) => (
+            <LabelBadge key={label} label={label} color={colorOf(label)} className="max-w-full" />
+          ))}
+          {repo.host && (
+            <Badge variant="outline" className="max-w-full gap-1 font-mono" title={`On ${repo.host} (SSH)`}>
+              <ServerIcon className="size-3 shrink-0" />
+              <span className="truncate">{repo.host}</span>
+            </Badge>
+          )}
+          <Badge variant="outline" className="max-w-full font-mono" title="Base branch">
+            <span className="truncate">{repo.defaultBranch}</span>
+          </Badge>
+        </span>
+      </div>
+      {(pathMissing || running) && (
+        <span className="mt-auto flex flex-wrap gap-1">
+          {pathMissing && <Badge variant="warning">path not set</Badge>}
+          {running && (
+            <Badge variant="success" className="gap-1" title="A script of this repo is running">
+              <PlayIcon className="size-3" /> running
+            </Badge>
+          )}
+        </span>
+      )}
+      {/* Its own events stay out of the tile (a click in the graph must not open the repo). */}
+      <div className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        <GitGraphDialog repoId={repo.id} repoName={repo.name} open={graphOpen} onOpenChange={setGraphOpen} />
+      </div>
+    </div>
+  );
+}
+
 function RegisterRepoCard({ onRegistered }: { onRegistered: (repo: RepoView) => void }) {
   const [where, setWhere] = useState<"local" | "remote">("local");
   const [hosts, setHosts] = useState<RemoteHost[] | null>(null);
@@ -504,7 +727,8 @@ function RepoCard({
   repo: RepoView;
   allLabels: string[];
   expanded: boolean;
-  onToggle: () => void;
+  /** Collapses / expands the card; without it (a repo opened from the grid) the card stays open. */
+  onToggle?: () => void;
   onChange: (repo: Repo | RepoView) => void;
   onDeleted: () => void;
 }) {
@@ -512,6 +736,8 @@ function RepoCard({
   // A repo on this machine without a usable folder here (from cloud sync, or moved): set its path.
   const pathMissing = !repo.host && (repo.needsPath || repo.availability.state === "path-missing");
   const locked = unreachable || pathMissing;
+  // The header toggles the card in list view; a repo opened from the grid has nothing to toggle.
+  const HeaderTag = onToggle ? "button" : "div";
   const [settingPath, setSettingPath] = useState(false);
   const colorOf = useLabelColor();
   const [checking, setChecking] = useState(false);
@@ -537,19 +763,21 @@ function RepoCard({
   return (
     <Card id={`repo-${repo.id}`} className={cn("scroll-mt-4", locked && "bg-paper-2/60")} aria-disabled={locked || undefined}>
       <CardHeader className={cn(!expanded && "border-b-0")}>
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          aria-controls={`repo-body-${repo.id}`}
+        <HeaderTag
+          {...(onToggle
+            ? { type: "button", onClick: onToggle, "aria-expanded": expanded, "aria-controls": `repo-body-${repo.id}` }
+            : {})}
           className={cn(
-            "-my-1 flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-1 text-left sm:flex-nowrap",
+            "-my-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-1 text-left sm:flex-nowrap",
+            onToggle && "cursor-pointer",
             locked && "opacity-55",
           )}
         >
-          <ChevronRightIcon
-            className={cn("size-4 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")}
-          />
+          {onToggle && (
+            <ChevronRightIcon
+              className={cn("size-4 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")}
+            />
+          )}
           <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle className="min-w-0 truncate sm:shrink-0">{repo.name}</CardTitle>
           {!locked && (
@@ -605,7 +833,7 @@ function RepoCard({
               </span>
             </span>
           )}
-        </button>
+        </HeaderTag>
         {unreachable && (
           <>
             <Tooltip
@@ -636,7 +864,7 @@ function RepoCard({
             size="sm"
             variant="outline"
             onClick={() => {
-              onToggle();
+              onToggle?.();
               setSettingPath(true);
             }}
           >
