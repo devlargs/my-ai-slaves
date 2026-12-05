@@ -35,6 +35,7 @@ import { GitGraphDialog } from "@/components/git-graph";
 import { RepoScriptsPanel } from "@/components/repo-scripts";
 import { LabelBadge, LabelColorPicker, LabelColorsButton, labelColorAttr } from "@/components/label-badge";
 import { PageHeader } from "@/components/page-header";
+import { pageColumn } from "@/lib/page-column";
 import { RepoPromptsEditor } from "@/components/repo-prompts";
 import { SortableList } from "@/components/sortable-list";
 import { AccountStatusBadge, ProviderLabel } from "@/components/status";
@@ -183,7 +184,7 @@ export function ReposPage() {
   const opened = view === "grid" && openId ? (sorted.find((r) => r.id === openId) ?? null) : null;
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
+    <div className={pageColumn}>
       <PageHeader
         title="Repositories"
         description={
@@ -263,7 +264,7 @@ export function ReposPage() {
       {view === "grid" && (
         <>
           {!opened && shown.length > 0 && (
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="Repositories">
+            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 3xl:grid-cols-6" aria-label="Repositories">
               {shown.map((repo) => (
                 <li key={repo.id} className="min-w-0">
                   <RepoTile repo={repo} running={running.has(repo.id)} onOpen={() => openRepo(repo.id)} />

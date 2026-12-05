@@ -33,6 +33,7 @@ import { SortableList } from "@/components/sortable-list";
 import { AccountStatusBadge, ProviderLabel } from "@/components/status";
 import { LoginDialog } from "@/components/login-dialog";
 import { PageHeader } from "@/components/page-header";
+import { pageColumn } from "@/lib/page-column";
 import { UsageLimitBars } from "@/components/usage-limits";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { Badge } from "@/components/ui/badge";
@@ -51,7 +52,7 @@ import { cn } from "@/lib/utils";
 
 export function SettingsPage() {
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
+    <div className={pageColumn}>
       <PageHeader
         title="Settings"
         description="Log in your Claude and Cursor accounts, and set what every task starts with."

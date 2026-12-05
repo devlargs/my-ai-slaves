@@ -150,7 +150,7 @@ export function LiveOutput({
             ))}
           </pre>
         ) : (
-          <div className={cn("flex flex-col gap-2 px-4 py-3.5", !full && "max-w-3xl")}>
+          <div className={cn("flex flex-col gap-2 px-4 py-3.5", !full && "max-w-3xl 2xl:max-w-5xl 3xl:mx-auto 3xl:w-full")}>
             {showEarlier(hiddenItems, ITEM_WINDOW * 2, (step) => setItemLimit((n) => n + step))}
             {shownItems.map((item, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: append-only

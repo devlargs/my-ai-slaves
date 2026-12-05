@@ -30,6 +30,8 @@
 }
 
 @theme inline {
+  /* Ultrawide windows (34" monitors): one step past 2xl (ui-shell › "Page column on wide windows"). */
+  --breakpoint-3xl: 120rem;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

@@ -2,6 +2,7 @@ import type { RunningScript, ServerMessage } from "@my-ai-slaves/shared";
 import { ChevronRightIcon, ExternalLinkIcon, Loader2Icon, RefreshCwIcon, ServerIcon, SquareIcon, TerminalIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { pageColumn } from "@/lib/page-column";
 import { ScriptOutput, useScriptRuns } from "@/components/repo-scripts";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -88,7 +89,7 @@ export function ScriptsPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
+    <div className={pageColumn}>
       <PageHeader
         title="Running Scripts"
         description="The repo scripts started from the Repos page that are running now, and the ports they listen on."

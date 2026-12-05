@@ -5,6 +5,7 @@ import { DropZone, MissingFilesNote, PromptFiles, sameFiles, useAttachments } fr
 import { ConfirmButton } from "@/components/confirm-dialog";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { PageHeader } from "@/components/page-header";
+import { pageColumn } from "@/lib/page-column";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,7 +31,7 @@ export function PromptsPage() {
   const sorted = useMemo(() => (prompts ? sortByName(prompts) : undefined), [prompts]);
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
+    <div className={pageColumn}>
       <PageHeader
         title="Prompts"
         className="items-start"

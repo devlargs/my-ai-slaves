@@ -2,6 +2,7 @@ import type { TokenUsage, UsageRecord, UsageStatsResponse } from "@my-ai-slaves/
 import { RefreshCwIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { pageColumn } from "@/lib/page-column";
 import { ProviderLabel } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -107,7 +108,7 @@ export function StatsPage() {
   }, [records, accounts]);
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-5 lg:px-8 lg:py-8">
+    <div className={pageColumn}>
       <PageHeader
         title="Statistics"
         description="Tokens your tasks used, per subscription and overall, as the CLIs reported them for each run."
