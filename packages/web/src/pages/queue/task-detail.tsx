@@ -37,6 +37,7 @@ import { cn, storageGet } from "@/lib/utils";
 import { draftKey, forgetDraft, replyDraft, readMessage, unsendableReason } from "./drafts";
 import { MessageInput, SendBlockedNote } from "./message-input";
 import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE, replyModeDefault } from "./modes";
+import { Linkified } from "@/components/linkified";
 
 export function TaskDetail({ task }: { task: TaskView }) {
   const repoName = useRepoName();
@@ -155,7 +156,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
           <span className="ml-auto hidden text-[11px] group-open:inline">Hide</span>
         </summary>
         <pre className="scroll-quiet mx-3 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-          {task.message}
+          <Linkified text={task.message} />
         </pre>
         <AttachmentList files={task.attachments} className="mx-3 mt-2" />
       </details>
@@ -439,7 +440,7 @@ function PromptReceived({ taskId, version }: { taskId: string; version: string }
       </div>
       {open && (
         <pre className="scroll-quiet max-h-64 overflow-auto border-t border-rule bg-paper-2/50 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-          {prompt}
+          <Linkified text={prompt} />
         </pre>
       )}
       {replies > 0 && (

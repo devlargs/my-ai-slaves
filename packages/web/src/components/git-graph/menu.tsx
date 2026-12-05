@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { type MenuTarget, targetName, targetKeys, type GraphView } from "./view-state";
+import { Linkified } from "@/components/linkified";
 
 /** A dialog's text field. */
 interface Field {
@@ -105,7 +106,11 @@ export function ActionDialog({ spec, onClose }: { spec: ActionSpec | null; onClo
               )}
             </label>
           ))}
-          {error && <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs whitespace-pre-wrap text-danger-ink">{error}</p>}
+          {error && (
+            <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs whitespace-pre-wrap text-danger-ink">
+              <Linkified text={error} />
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel

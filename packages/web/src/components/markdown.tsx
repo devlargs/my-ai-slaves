@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { tooComplexForMarkdown } from "@/lib/markdown-limits";
 import { cn, copyToClipboard } from "@/lib/utils";
+import { Linkified } from "@/components/linkified";
 
 /*
  * The agent's replies are markdown (headings, tables, lists, code). Rendered here with the app's
@@ -71,7 +72,9 @@ export const Markdown = memo(function Markdown({ children, className }: { childr
 });
 
 function PlainText({ text }: { text: string }) {
-  return <pre className="font-sans whitespace-pre-wrap wrap-break-word">{text}</pre>;
+  return <pre className="font-sans whitespace-pre-wrap wrap-break-word">
+      <Linkified text={text} />
+    </pre>;
 }
 
 /** A fenced code block with a copy button in its top-right corner (copies the block's text as shown). */

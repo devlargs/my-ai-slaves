@@ -9,6 +9,7 @@ import { ws } from "@/lib/store";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { cn } from "@/lib/utils";
 import { isWindowActive } from "@/lib/window-active";
+import { Linkified } from "@/components/linkified";
 
 /** The last this many characters of a run's output are shown (the server keeps the same). */
 const OUTPUT_CAP = 256 * 1024;
@@ -182,7 +183,9 @@ export function ScriptOutput({ output }: { output: string }) {
       ref={ref}
       className="max-h-72 min-h-16 overflow-auto border-t border-rule bg-paper-2/60 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-2"
     >
-      {text || (
+      {text ? (
+        <Linkified text={text} />
+      ) : (
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <TerminalIcon className="size-3" /> No output yet.
         </span>

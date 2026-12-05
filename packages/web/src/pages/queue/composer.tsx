@@ -39,6 +39,7 @@ import {
 } from "./drafts";
 import { MessageInput, SendBlockedNote } from "./message-input";
 import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE } from "./modes";
+import { Linkified } from "@/components/linkified";
 
 const EFFORT_LABELS: Record<TaskEffort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -506,7 +507,7 @@ function PromptPreview({
         </span>
       </div>
       <pre className="scroll-quiet max-h-56 overflow-auto bg-paper-2/50 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-        {error ? <span className="text-danger-ink">{error}</span> : result ? result.prompt : "Type a message to preview."}
+        {error ? <span className="text-danger-ink">{error}</span> : result ? <Linkified text={result.prompt} /> : "Type a message to preview."}
       </pre>
     </div>
   );

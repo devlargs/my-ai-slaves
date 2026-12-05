@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Linkified } from "@/components/linkified";
 
 const REBASE_ACTIONS: { value: RebaseAction; label: string; hint: string }[] = [
   { value: "pick", label: "Pick", hint: "keep the commit" },
@@ -159,7 +160,11 @@ export function RebaseDialog({
             })}
           </div>
         )}
-        {(error ?? problem) && <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs whitespace-pre-wrap text-danger-ink">{error ?? problem}</p>}
+        {(error ?? problem) && (
+          <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs whitespace-pre-wrap text-danger-ink">
+            <Linkified text={error ?? problem} />
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
             Cancel

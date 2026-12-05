@@ -27,6 +27,7 @@ import { normalizePatchPaths } from "@/lib/patch-paths";
 import { cn } from "@/lib/utils";
 import { type FileAction, type FileView, ViewToggle, FileList, CommitFiles } from "./files";
 import { initial, avatarUrl } from "./rows";
+import { Linkified } from "@/components/linkified";
 
 /** Which list of the WIP panel a file was opened from. */
 export type WipSection = "conflicted" | "unstaged" | "staged";
@@ -222,7 +223,11 @@ export function WipPanel({
           )}
           {busy && <Loader2Icon className="size-3.5 animate-spin text-muted-foreground" />}
         </div>
-        {error && <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs whitespace-pre-wrap text-danger-ink">{error}</p>}
+        {error && (
+          <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs whitespace-pre-wrap text-danger-ink">
+            <Linkified text={error} />
+          </p>
+        )}
         {!changes ? (
           !error && (
             <div className="flex justify-center py-4 text-muted-foreground">
@@ -375,7 +380,11 @@ export function CommitPanel({
       </div>
       <div className="rounded-md border border-rule bg-paper-2/50 p-2.5">
         <p className="font-medium leading-snug whitespace-pre-wrap text-ink">{commit.subject}</p>
-        {detail?.body && <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap text-ink-2">{detail.body}</p>}
+        {detail?.body && (
+          <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap text-ink-2">
+            <Linkified text={detail.body} />
+          </p>
+        )}
       </div>
       <div className="flex items-start gap-2.5">
         <span className="relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-signal-soft text-sm font-medium text-signal-ink">

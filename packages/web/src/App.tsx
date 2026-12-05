@@ -32,6 +32,7 @@ import { ReposPage } from "@/pages/repos-page";
 import { SettingsPage } from "@/pages/settings-page";
 import { ScriptsPage, useRunningScripts } from "@/pages/scripts-page";
 import { StatsPage } from "@/pages/stats-page";
+import { Linkified } from "@/components/linkified";
 
 type Route = "queue" | "repos" | "prompts" | "settings" | "account" | "history" | "stats" | "scripts";
 
@@ -112,7 +113,7 @@ function PageError({ error, onRetry }: { error: Error; onRetry: () => void }) {
         Something on it failed to draw. You can try again, or open another page from the sidebar.
       </p>
       <pre className="scroll-quiet max-h-40 w-full overflow-auto rounded-md border border-rule bg-paper-2 px-3 py-2 font-mono text-[11.5px] text-ink-2 whitespace-pre-wrap">
-        {error.message || String(error)}
+        <Linkified text={error.message || String(error)} />
       </pre>
       <Button variant="outline" size="sm" onClick={onRetry}>
         Try again

@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { api, attempt } from "@/lib/api";
 import { ws } from "@/lib/store";
+import { Linkified } from "@/components/linkified";
 
 const FINAL = new Set(["success", "failed", "cancelled"]);
 
@@ -195,7 +196,7 @@ function LoginFlow({ accountId, onClose }: { accountId: string; onClose: () => v
 
       {showDetails && (
         <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-rule bg-paper-2 px-3 py-2.5 font-mono text-[11px] text-muted-foreground">
-          {login?.output || "No output yet."}
+          {login?.output ? <Linkified text={login.output} /> : "No output yet."}
         </pre>
       )}
     </div>

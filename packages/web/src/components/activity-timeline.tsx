@@ -4,6 +4,7 @@ import { memo, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { cn, formatTime } from "@/lib/utils";
+import { Linkified } from "@/components/linkified";
 
 const eventVariant: Partial<Record<ActivityEntry["event"], BadgeVariant>> = {
   queued: "secondary",
@@ -91,7 +92,9 @@ const TimelineRow = memo(function TimelineRow({ entry }: { entry: ActivityEntry 
       {open && prompt !== null && (
         <div className="mt-2">
           <div className="label-mono mb-1.5">Prompt sent to the CLI</div>
-          <pre className="scroll-quiet max-h-80 overflow-auto rounded-md bg-paper-2 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">{prompt}</pre>
+          <pre className="scroll-quiet max-h-80 overflow-auto rounded-md bg-paper-2 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
+            <Linkified text={prompt} />
+          </pre>
         </div>
       )}
       {open && agentText !== null && (

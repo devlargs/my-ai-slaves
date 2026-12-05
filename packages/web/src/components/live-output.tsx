@@ -23,6 +23,7 @@ import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/sto
 import { cn, formatDuration, storageGet, storageSet } from "@/lib/utils";
 import { workingReason } from "@/lib/working-reason";
 import { isWindowActive, onWindowActive } from "@/lib/window-active";
+import { Linkified } from "@/components/linkified";
 
 const NO_ITEMS: LiveItem[] = [];
 const NO_RAW: LiveState["raw"] = [];
@@ -212,7 +213,11 @@ function StreamingMarkdown({ text }: { text: string }) {
 // Raw lines are appended, never changed: each row renders once instead of on every flush (up to
 // 1000 rows, ten times a second while a task runs).
 const RawRow = memo(function RawRow({ line }: { line: LiveState["raw"][number] }) {
-  return <div className={cn("offscreen-skip", line.src === "stderr" && "text-danger-ink")}>{line.line}</div>;
+  return (
+    <div className={cn("offscreen-skip", line.src === "stderr" && "text-danger-ink")}>
+      <Linkified text={line.line} />
+    </div>
+  );
 });
 
 // Items never change once added (a finished tool call is replaced by a new object), so a row
@@ -384,7 +389,10 @@ function ToolRow({ item, full, running }: { item: Extract<LiveItem, { type: "too
       )}
       <span className="shrink-0 font-medium text-ink">{item.tool}</span>
       {open ? (
-        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-muted-foreground [overflow-wrap:anywhere]">{input}</span>
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-muted-foreground [overflow-wrap:anywhere]">
+          {/* Links can't sit inside the row's toggle button: shown plain there. */}
+          {!full && more ? input : <Linkified text={input} />}
+        </span>
       ) : (
         <>
           <span className="min-w-0 flex-1 truncate text-muted-foreground" title={item.summary}>
@@ -424,7 +432,7 @@ function ToolRow({ item, full, running }: { item: Extract<LiveItem, { type: "too
             item.ok === false ? "text-danger-ink" : "text-muted-foreground",
           )}
         >
-          {output}
+          <Linkified text={output} />
         </pre>
       )}
     </div>

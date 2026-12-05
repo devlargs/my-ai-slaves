@@ -48,6 +48,7 @@ import {
   workingLabel,
   outcomeLabel,
 } from "./view-state";
+import { Linkified } from "@/components/linkified";
 
 const WIP_SECTIONS: WipSection[] = ["conflicted", "staged", "unstaged"];
 const WIP_LABEL: Record<WipSection, string> = { conflicted: "Conflicted", unstaged: "Unstaged", staged: "Staged" };
@@ -954,7 +955,7 @@ export function GitGraphDialog({
           <DialogContent role="alertdialog">
             <DialogTitle>Can't check out {checkoutAlert?.ref}</DialogTitle>
             <DialogDescription className="scroll-quiet max-h-[50vh] overflow-y-auto break-words whitespace-pre-wrap">
-              {checkoutAlert?.message}
+              <Linkified text={checkoutAlert?.message} />
             </DialogDescription>
             <DialogFooter>
               <Button variant="signal" autoFocus onClick={() => setCheckoutAlert(null)}>

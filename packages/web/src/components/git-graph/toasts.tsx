@@ -1,5 +1,6 @@
 import { CircleCheckIcon, CircleXIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Linkified } from "@/components/linkified";
 
 export type GraphToast = { id: number; ok: boolean; title: string; message?: string };
 
@@ -59,7 +60,7 @@ export function GraphToasts({ toasts, onDismiss }: { toasts: GraphToast[]; onDis
             <p className="truncate text-sm font-medium">{t.title}</p>
             {t.message && (
               <p className="scroll-quiet mt-0.5 max-h-40 overflow-y-auto text-xs leading-snug break-words whitespace-pre-wrap text-muted-foreground">
-                {t.message}
+                <Linkified text={t.message} />
               </p>
             )}
           </div>

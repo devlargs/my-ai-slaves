@@ -13,6 +13,7 @@ import { useApi, useRepoName, useTaskSubscription } from "@/lib/hooks";
 import { cn, formatTime } from "@/lib/utils";
 import { openTaskInQueue } from "@/lib/open-task";
 import { ReplyBox, TaskHistory } from "./queue/task-detail";
+import { Linkified } from "@/components/linkified";
 
 /** How many history items each lazy-loaded page fetches. */
 const PAGE_SIZE = 50;
@@ -221,7 +222,7 @@ function HistoryDetail({ item }: { item: HistoryItem }) {
           <span className="ml-auto hidden text-[11px] group-open:inline">Hide</span>
         </summary>
         <pre className="scroll-quiet mx-3 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-          {item.message}
+          <Linkified text={item.message} />
         </pre>
       </details>
       {entries && (
