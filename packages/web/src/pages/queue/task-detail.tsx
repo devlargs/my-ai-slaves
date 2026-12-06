@@ -8,6 +8,8 @@ import {
   GitGraphIcon,
   HistoryIcon,
   MinusIcon,
+  PinIcon,
+  PinOffIcon,
   SendIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -68,6 +70,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
           <TaskStatusBadge status={task.status} className="mt-1 shrink-0" />
           <RepoGraphButton repos={[task.repo, ...task.extraRepos.map((x) => x.repo)]} />
           {(task.status === "pending" || task.status === "running") && <DiscardTaskButton task={task} withLabel />}
+          <PinTaskButton task={task} withLabel />
         </div>
         <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground">
           <Meta label="repo" value={repoName(task.repo)} />
@@ -128,7 +131,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="live" className="flex min-h-0 flex-col gap-3">
-          {readOnly && awaitingReview && (
+          {readOnly && awaitingReview && !task.pinned && (
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               <ReviewActions task={task} onDone={() => setTab("history")} />
             </div>
@@ -137,7 +140,11 @@ export function TaskDetail({ task }: { task: TaskView }) {
         </TabsContent>
         <TabsContent value="diff" className="flex min-h-0 flex-col">
           {reviewable && (
-            <DiffPanel taskId={task.id} version={task.updatedAt} actions={<ReviewActions task={task} onDone={() => setTab("history")} />} />
+            <DiffPanel
+              taskId={task.id}
+              version={task.updatedAt}
+              actions={task.pinned ? undefined : <ReviewActions task={task} onDone={() => setTab("history")} />}
+            />
           )}
         </TabsContent>
         <TabsContent value="history" className="scroll-quiet min-h-0 overflow-auto">
@@ -160,7 +167,9 @@ export function TaskDetail({ task }: { task: TaskView }) {
         </pre>
         <AttachmentList files={task.attachments} className="mx-3 mt-2" />
       </details>
-      {(task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox key={task.id} taskId={task.id} repo={task.repo} taskMode={task.mode} />}
+      {task.pinned ? (
+        <p className="mx-4 mb-3 text-xs text-muted-foreground lg:mx-6">Pinned. Unpin it to reply, mark it finished or discard it.</p>
+      ) : (task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox key={task.id} taskId={task.id} repo={task.repo} taskMode={task.mode} />}
     </div>
   );
 }
@@ -324,6 +333,38 @@ function RepoGraphButton({ repos }: { repos: string[] }) {
         onOpenChange={(open) => !open && setOpenRepo(null)}
       />
     </>
+  );
+}
+
+/**
+ * Pin a task waiting for review (listed first, locked until unpinned) or unpin it. Offered only for a
+ * needs-review or pinned task; renders nothing otherwise.
+ */
+export function PinTaskButton({ task, withLabel = false }: { task: TaskView; withLabel?: boolean }) {
+  const pinned = Boolean(task.pinned);
+  if (!pinned && task.status !== "needs-review") return null;
+  const label = pinned ? "Unpin" : "Pin";
+  return (
+    <Button
+      size={withLabel ? "sm" : "icon-sm"}
+      variant="ghost"
+      className={cn("shrink-0", pinned ? "text-signal hover:text-signal" : "text-muted-foreground")}
+      aria-label={`${label} ${task.title}`}
+      aria-pressed={pinned}
+      title={
+        pinned
+          ? "Unpin: it can be replied to, marked finished or discarded again"
+          : "Pin: keep it at the top of the queue; it can't be replied to, marked finished or discarded until unpinned"
+      }
+      onClick={(e) => {
+        e.stopPropagation();
+        void attempt(api.pinTask(task.id, !pinned));
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      {pinned ? <PinOffIcon /> : <PinIcon />}
+      {withLabel && label}
+    </Button>
   );
 }
 

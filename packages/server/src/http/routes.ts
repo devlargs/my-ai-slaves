@@ -8,6 +8,7 @@ import {
   CreateRepoPromptRequest,
   CreateTaskRequest,
   DiscardRequest,
+  PinTaskRequest,
   GitBranchRequest,
   GitCommitRequest,
   GitPathsRequest,
@@ -475,6 +476,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get("/api/tasks/:id/diff", (req) => queue.diff(params(req).id));
   app.post("/api/tasks/:id/finish", async (req) => {
     await queue.markFinished(params(req).id);
+    return { ok: true };
+  });
+  app.post("/api/tasks/:id/pin", async (req) => {
+    await queue.setPinned(params(req).id, parseBody(PinTaskRequest, req.body).pinned);
     return { ok: true };
   });
   app.post("/api/tasks/:id/discard", async (req) => {

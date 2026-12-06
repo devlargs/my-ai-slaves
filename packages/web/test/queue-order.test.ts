@@ -27,4 +27,9 @@ describe("queue status filter", () => {
     expect(byStatusGroup(filterByStatus(tasks, null)).map((t) => t.id)).toEqual(["c", "h", "a", "d", "b", "g", "e", "f"]);
     expect(tasks.map((t) => t.id)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
   });
+
+  it("shows pinned tasks above everything else, in queue order", () => {
+    const withPins = tasks.map((t) => (t.id === "g" || t.id === "b" ? { ...t, pinned: true } : t));
+    expect(byStatusGroup(withPins).map((t) => t.id)).toEqual(["b", "g", "c", "h", "a", "d", "e", "f"]);
+  });
 });

@@ -793,6 +793,7 @@ export class QueueService {
   async retry(id: string): Promise<void> {
     // Checked inside the update, so two quick clicks can't both pass.
     const task = await this.updateTask(id, (t) => {
+      refuseIfPinned(t);
       if (t.status !== "interrupted" && t.status !== "needs-review") {
         throw conflict(`Only interrupted or needs-review tasks can be retried (this one is ${t.status}).`);
       }
@@ -827,10 +828,12 @@ export class QueueService {
       await this.replyFromHistory(id, message, attachments, promptIds, mode, skills);
       return;
     }
+    refuseIfPinned(queued);
     if (!canReply(queued)) throw refused();
     // Checked again inside the update: a second quick reply finds the task pending and is refused
     // instead of overwriting the first.
     const task = await this.updateTask(id, (t) => {
+      refuseIfPinned(t);
       if (!canReply(t)) throw refused();
       // A mode picked with the reply becomes the task's mode, so a planned task can go on in Auto.
       if (mode) t.mode = t.repo === NO_REPO ? "ask" : mode;
@@ -1019,12 +1022,26 @@ export class QueueService {
     return { repo: started.repo, checkout: { ref: String(started.data?.ref), commit: String(started.data?.commit) }, branch: null };
   }
 
+  /** Pin a task waiting for review (listed first, locked until unpinned), or unpin a task in any state. */
+  async setPinned(id: string, pinned: boolean): Promise<void> {
+    await this.updateTask(id, (t) => {
+      if (!pinned) {
+        delete t.pinned; // absent = not pinned, so an unpinned task looks as it did before
+        return;
+      }
+      if (t.status !== "needs-review") throw conflict("Only a task waiting for review can be pinned.");
+      t.pinned = true;
+    });
+    await this.publish();
+  }
+
   /** You're done with it: off the queue, into History as done. Nothing in the repo is touched. */
   async markFinished(id: string): Promise<void> {
     let task: Task | undefined;
     await this.stores.queue.update((q) => {
       task = q.tasks.find((t) => t.id === id);
       if (!task) throw notFound(`Task "${id}" is not in the queue.`);
+      refuseIfPinned(task);
       if (task.status !== "needs-review" && task.status !== "interrupted") {
         throw conflict(`This task is ${task.status}; only a task waiting for review or interrupted can be marked finished.`);
       }
@@ -1051,6 +1068,7 @@ export class QueueService {
   /** Remove a task from the queue in any state. A running task is stopped first. The repo is left as it is. */
   async discard(id: string): Promise<void> {
     let task = await this.getTask(id);
+    refuseIfPinned(task);
     if (task.status === "draft") {
       // Never queued or logged: it just goes.
       await this.removeTask(id);
@@ -1087,6 +1105,7 @@ export class QueueService {
    */
   async editAsDraft(id: string): Promise<TaskView> {
     let task = await this.getTask(id);
+    refuseIfPinned(task);
     if (task.status === "draft") return { ...task, waitingNote: null };
     if (task.replies.length > 0 || task.pendingReply !== null) {
       throw conflict("This task already has replies. Reply to it instead, or discard it.");
@@ -1099,6 +1118,7 @@ export class QueueService {
       const old = q.tasks[at];
       if (!old) throw notFound(`Task "${id}" is not in the queue.`);
       if (old.status === "running") throw conflict("The task is still stopping. Try again in a moment.");
+      refuseIfPinned(old);
       const slug = old.id.replace(/^task_\d+_/, "") || "task";
       const stamp = this.stamp();
       draft = {
@@ -2101,4 +2121,9 @@ function stillAsScheduled(now: Task, picked: Task): boolean {
   const a = now.replies.at(-1);
   const b = picked.replies.at(-1);
   return a?.at === b?.at && a?.message === b?.message;
+}
+
+/** A pinned task can't be edited, discarded, marked finished, retried or replied to until it is unpinned. */
+function refuseIfPinned(task: Task): void {
+  if (task.pinned) throw conflict("This task is pinned. Unpin it first.");
 }

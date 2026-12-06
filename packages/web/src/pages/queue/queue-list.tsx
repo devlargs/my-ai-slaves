@@ -1,5 +1,5 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
+import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, PinIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
 import { useMemo } from "react";
 import { SortableList } from "@/components/sortable-list";
 import { SkillMark } from "@/components/skill-picker";
@@ -10,7 +10,7 @@ import { useRepoName } from "@/lib/hooks";
 import { getState, setTasks } from "@/lib/store";
 import { cn, formatTime } from "@/lib/utils";
 import { promptCount } from "./drafts";
-import { DiscardTaskButton } from "./task-detail";
+import { DiscardTaskButton, PinTaskButton } from "./task-detail";
 
 export function QueueList({
   tasks,
@@ -80,6 +80,9 @@ export function QueueList({
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={task.message}>
                 {task.title || task.message}
               </span>
+              {task.pinned && (
+                <PinIcon aria-label="Pinned" className="mt-0.5 size-3.5 shrink-0 fill-signal/25 text-signal" />
+              )}
               <TaskStatusBadge status={task.status} className="shrink-0" />
             </div>
             <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
@@ -131,7 +134,8 @@ export function QueueList({
             )}
           </div>
           <div className="flex shrink-0 flex-col gap-1">
-            {editable(task) && (
+            <PinTaskButton task={task} />
+            {!task.pinned && editable(task) && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -193,7 +197,7 @@ export function QueueList({
                 <XIcon />
               </Button>
             )}
-            {task.status === "interrupted" && (
+            {task.status === "interrupted" && !task.pinned && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -207,7 +211,7 @@ export function QueueList({
                 <RotateCcwIcon />
               </Button>
             )}
-            {(task.status === "needs-review" || task.status === "interrupted") && (
+            {(task.status === "needs-review" || task.status === "interrupted") && !task.pinned && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -222,7 +226,7 @@ export function QueueList({
                 <CheckCheckIcon />
               </Button>
             )}
-            <DiscardTaskButton task={task} />
+            {!task.pinned && <DiscardTaskButton task={task} />}
           </div>
         </div>
         );

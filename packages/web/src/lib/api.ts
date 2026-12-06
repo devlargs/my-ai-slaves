@@ -30,6 +30,7 @@ import type {
   ActivityEntry,
   CreateAccountRequest,
   CreateTaskRequest,
+  PinTaskRequest,
   DiffResponse,
   FsBrowseResponse,
   HistoryPage,
@@ -208,6 +209,7 @@ export const api = {
   taskHistory: (id: string) => request<ActivityEntry[]>("GET", `/tasks/${enc(id)}/history`),
   taskDiff: (id: string) => request<DiffResponse>("GET", `/tasks/${enc(id)}/diff`),
   finishTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/finish`),
+  pinTask: (id: string, pinned: boolean) => request<Ok>("POST", `/tasks/${enc(id)}/pin`, { pinned } satisfies PinTaskRequest),
   discardTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/discard`, { confirm: true }),
 
   history: (offset = 0, limit = 50, search = "") =>

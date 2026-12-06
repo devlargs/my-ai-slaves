@@ -260,6 +260,10 @@ export type ReplyRequest = z.infer<typeof ReplyRequest>;
 export const DiscardRequest = z.object({ confirm: z.literal(true) });
 export type DiscardRequest = z.infer<typeof DiscardRequest>;
 
+/** POST /api/tasks/:id/pin: pin (needs-review only) or unpin a queued task. */
+export const PinTaskRequest = z.object({ pinned: z.boolean() });
+export type PinTaskRequest = z.infer<typeof PinTaskRequest>;
+
 // ── Cloud sync (Account → Cloud sync; the server does all the Firebase traffic) ─
 /** PUT /api/cloud/config: the Firebase web config (ignored while SLAVES_FIREBASE_* env vars set it). */
 export const CloudConfigRequest = FirebaseConfig;

@@ -172,13 +172,18 @@ Discarding a draft SHALL remove it from the queue and SHALL NOT add anything to 
 - **THEN** it leaves the queue and History has no entry for it
 
 ### Requirement: Queue grouped by status
-The Queue list SHALL show running tasks first, then pending, then needs-review, then every other status (interrupted, drafts), each group in queue order. The grouping SHALL only change the view: the stored order and which task runs next SHALL NOT change.
+The Queue list SHALL show pinned tasks first, then running tasks, then pending, then needs-review, then every other status (interrupted, drafts), each group in queue order. The grouping SHALL only change the view: the stored order and which task runs next SHALL NOT change.
 
 #### Scenario: A pending task above a review task
 - **GIVEN** the stored order is [needs-review A, pending B, running C, draft D]
 - **WHEN** the Queue page shows the list
 - **THEN** the rows read C, B, A, D
 - **AND** the stored queue order is still A, B, C, D
+
+#### Scenario: A pinned task is listed first
+- **GIVEN** the stored order is [running A, needs-review B, pinned needs-review C]
+- **WHEN** the Queue page shows the list
+- **THEN** the rows read C, A, B
 
 ### Requirement: Reorder pending tasks by dragging
 The system SHALL let you drag pending tasks to reorder them (`PUT /api/tasks/order`); only pending tasks move and every other task keeps its place; a pending task on a hidden repo keeps its place, a shown pending task left out of the new order SHALL be put after the listed ones, and the new order decides which pending task runs next. Dragging SHALL be off while a search or status filter is active. A failed save SHALL put the list back as it was.
@@ -290,11 +295,15 @@ When a task leaves the queue (marked finished, discarded, failed, cancelled), th
 - **THEN** it is kept
 
 ### Requirement: Row actions by status
-A queue row SHALL offer only the actions its status allows: Edit (see above), Stop for running, cancel the queued reply for pending with a queued reply (`task-review` › Cancel a queued reply), Retry for interrupted, Mark as finished for needs-review and interrupted, and Discard (after a confirmation) for every status.
+A queue row SHALL offer only the actions its status allows: Edit (see above), Stop for running, cancel the queued reply for pending with a queued reply (`task-review` › Cancel a queued reply), Retry for interrupted, Pin for needs-review, Mark as finished for needs-review and interrupted, and Discard (after a confirmation) for every status. A pinned task's row SHALL offer only Unpin (see A pinned task is locked).
 
 #### Scenario: A pending task's row
 - **WHEN** a pending task with no queued reply is listed
 - **THEN** its row offers Edit and Discard only
+
+#### Scenario: A review task's row
+- **WHEN** a needs-review task that isn't pinned is listed
+- **THEN** its row offers Pin, Mark as finished and Discard
 
 ### Requirement: Queueing a draft from its row
 A draft's queue row SHALL offer a Queue button that queues the draft as it was saved, the same as loading it into the composer and pressing Queue (same checks, same result, as `Saving or queueing a loaded draft replaces it` defines), without opening it. The draft loaded in the composer SHALL NOT offer it: the composer's own Queue sends it with any unsaved edits. Queueing a task that is not a draft SHALL be refused with 409.
@@ -311,3 +320,31 @@ A draft's queue row SHALL offer a Queue button that queues the draft as it was s
 #### Scenario: Queueing a task that isn't a draft
 - **WHEN** `POST /api/tasks/:id/queue` names a pending task
 - **THEN** it answers 409 "… is not a draft." and nothing changes
+
+### Requirement: Pin a review task
+A needs-review task's queue row and task view SHALL offer Pin, which pins the task (`POST /api/tasks/:id/pin` with `pinned: true`); a pinned task's row and view SHALL offer Unpin in its place. Pinning a task that is not needs-review SHALL be refused with 409 "Only a task waiting for review can be pinned."; unpinning SHALL be allowed in any state. A pinned row SHALL show a pin mark. The pin SHALL be kept on the task in the queue file, so it survives restarts.
+
+#### Scenario: Pinning a review task
+- **GIVEN** a needs-review task
+- **WHEN** you press Pin on its row
+- **THEN** it is pinned, its row shows a pin mark and offers Unpin
+
+#### Scenario: Pinning a pending task
+- **WHEN** `POST /api/tasks/:id/pin` with `pinned: true` names a pending task
+- **THEN** it answers 409 "Only a task waiting for review can be pinned." and nothing changes
+
+### Requirement: A pinned task is locked
+While a task is pinned the system SHALL refuse to edit it as a draft, discard it, mark it finished, retry it or reply to it, each with 409 "This task is pinned. Unpin it first.", and the page SHALL NOT offer those actions (no Edit, Discard, Mark as finished, Retry or reply box). Its output, diff and history SHALL stay readable. After Unpin every action its status allows SHALL be offered again.
+
+#### Scenario: Discarding a pinned task
+- **GIVEN** a pinned task
+- **WHEN** `POST /api/tasks/:id/discard` is called with the confirmation
+- **THEN** it answers 409 "This task is pinned. Unpin it first." and the task stays on the queue
+
+#### Scenario: A pinned task's actions
+- **GIVEN** a pinned needs-review task
+- **THEN** its row offers only Unpin, and its task view shows no reply box and no Mark as finished or Discard button
+
+#### Scenario: Unpinning
+- **WHEN** you unpin the task
+- **THEN** its row offers Pin, Mark as finished and Discard again and its view shows the reply box

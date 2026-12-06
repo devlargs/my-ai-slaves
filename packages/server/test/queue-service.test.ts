@@ -295,6 +295,32 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(await attachments.find(draftFile.id)).toBeNull();
   });
 
+  it("pins only a review task and locks it until it is unpinned", async () => {
+    const { queue, repo, stores } = await setup();
+    const waiting = await queue.create({ repo: repo.id, message: "later", draft: true });
+    await expect(queue.setPinned(waiting.id, true)).rejects.toThrow("Only a task waiting for review can be pinned.");
+
+    const task = await queue.create({ repo: repo.id, message: "keep me" });
+    await waitFor(taskWith(queue, task.id, "needs-review"));
+    await queue.setPinned(task.id, true);
+    expect((await stores.queue.read()).tasks.find((t) => t.id === task.id)?.pinned).toBe(true);
+
+    const locked = "This task is pinned. Unpin it first.";
+    await expect(queue.markFinished(task.id)).rejects.toThrow(locked);
+    await expect(queue.discard(task.id)).rejects.toThrow(locked);
+    await expect(queue.editAsDraft(task.id)).rejects.toThrow(locked);
+    await expect(queue.retry(task.id)).rejects.toThrow(locked);
+    await expect(queue.reply(task.id, "more")).rejects.toThrow(locked);
+    const still = (await stores.queue.read()).tasks.find((t) => t.id === task.id);
+    expect(still?.status).toBe("needs-review");
+    expect(still?.replies).toEqual([]);
+
+    await queue.setPinned(task.id, false);
+    expect((await stores.queue.read()).tasks.find((t) => t.id === task.id)).not.toHaveProperty("pinned");
+    await queue.markFinished(task.id);
+    expect((await stores.queue.read()).tasks.some((t) => t.id === task.id)).toBe(false);
+  });
+
   it("sweeps old attachment folders nothing refers to", async () => {
     const { queue, repo, attachments } = await setup();
     const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");

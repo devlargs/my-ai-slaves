@@ -158,6 +158,8 @@ export const Task = z.object({
    * Absent = none (cleared once a run starts).
    */
   historyEnding: ActivityEvent.optional(),
+  /** Pinned by you (needs-review only): listed first and locked until unpinned. Absent = not pinned. */
+  pinned: z.boolean().optional(),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),
 });

@@ -2,12 +2,13 @@
 const GROUP_ORDER = ["running", "pending", "needs-review"];
 
 /**
- * The queue as it is shown: running tasks first, then pending, then needing review, then everything else
+ * The queue as it is shown: pinned tasks first, then running tasks, then pending, then needing review, then everything else
  * (interrupted, drafts…), each group in queue order. Only the view changes; the stored order (and what runs next)
  * is untouched.
  */
-export function byStatusGroup<T extends { status: string }>(tasks: T[]): T[] {
+export function byStatusGroup<T extends { status: string; pinned?: boolean }>(tasks: T[]): T[] {
   const rank = (t: T) => {
+    if (t.pinned) return -1;
     const i = GROUP_ORDER.indexOf(t.status);
     return i === -1 ? GROUP_ORDER.length : i;
   };
