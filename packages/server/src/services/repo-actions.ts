@@ -120,14 +120,14 @@ export class RepoActions {
   }
 
   /** One action at a time per repo (a double click must not undo twice). */
-  private exclusive<T>(repo: Repo, work: () => Promise<T>): Promise<T> {
+  private exclusive<T>(repo: Repo, work: () => Promise<T>, opts: { whileBusy?: boolean } = {}): Promise<T> {
     // Counted from the click (synchronously), so a task can't start in the repo while it waits or runs.
     this.pending.set(repo.id, (this.pending.get(repo.id) ?? 0) + 1);
     const prev = this.locks.get(repo.id) ?? Promise.resolve();
     const next = prev
       .catch(() => {})
       .then(() => {
-        if (this.busy(repo.id)) throw conflict("A task is running in this repo. Wait for it to finish first.");
+        if (!opts.whileBusy && this.busy(repo.id)) throw conflict("A task is running in this repo. Wait for it to finish first.");
         return work();
       })
       .finally(() => {
@@ -531,6 +531,9 @@ export class RepoActions {
 
   /** The graph's right-click menu on a branch or a commit. */
   refAction(repo: Repo, action: GitRefAction, identity: GitIdentity | null): Promise<GitHistory & { conflicts?: true }> {
+    // Deleting a local branch that isn't checked out leaves HEAD, the index and the working tree alone, so a task
+    // running in the repo can't be disturbed by it (the checked-out branch is refused below).
+    const whileBusy = action.op === "delete-branch" && !action.remote;
     return this.exclusive(repo, async () => {
       const env = gitIdentityEnv(identity);
       const slow = { timeoutMs: 300_000 };
@@ -731,7 +734,7 @@ export class RepoActions {
           return this.view(await this.sync(repo));
         }
       }
-    });
+    }, { whileBusy });
   }
 }
 

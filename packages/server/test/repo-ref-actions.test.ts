@@ -216,6 +216,18 @@ describe("RepoActions.refAction (the graph's right-click menu)", () => {
     await expect(actions.refAction(repo, { op: "checkout", ref: "--orphan" }, identity)).rejects.toThrow();
   });
 
+  it("deletes a local branch that isn't checked out while a task runs in the repo, and refuses everything else", async () => {
+    const { path, repo, f1 } = await forked();
+    sh(path, "branch", "old", f1);
+    const actions = new RepoActions(() => true);
+    await actions.refAction(repo, { op: "delete-branch", ref: "old" }, identity);
+    expect(sh(path, "branch", "--list", "old")).toBe("");
+    await expect(actions.refAction(repo, { op: "delete-branch", ref: "main" }, identity)).rejects.toThrow(/checked out/);
+    await expect(actions.refAction(repo, { op: "rename-branch", branch: "feature", name: "x" }, identity)).rejects.toThrow(/task is running/);
+    await expect(actions.refAction(repo, { op: "delete-branch", ref: "origin/feature", remote: true }, identity)).rejects.toThrow(/task is running/);
+    expect(sh(path, "branch", "--list", "feature")).toContain("feature");
+  });
+
   it("refuses a checkout that would overwrite uncommitted changes, naming the files", async () => {
     const { path, repo } = await forked();
     sh(path, "checkout", "-q", "feature");
