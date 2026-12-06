@@ -254,7 +254,7 @@ function Sidebar({ route }: { route: Route }) {
 
 /**
  * How many tasks are running (coral, live dot) and how many are in the queue: the same number as the Queue
- * pane's header, amber while any of them wait for review. Nothing when the queue is empty.
+ * pane's header, light green while any of them wait for review. Nothing when the queue is empty.
  */
 function QueueCounts({
   total,
@@ -278,7 +278,7 @@ function QueueCounts({
         title={title}
         className={cn(
           "num inline-flex h-4.5 items-center rounded-full px-1.5 text-[11px] font-medium",
-          review > 0 ? "bg-warning-soft text-warning-ink" : "bg-paper-3 text-muted-foreground",
+          review > 0 ? "bg-review-soft text-review-ink" : "bg-paper-3 text-muted-foreground",
         )}
       >
         {total}

@@ -7,7 +7,7 @@ const taskVariants: Record<string, BadgeVariant> = {
   draft: "secondary",
   pending: "outline",
   running: "signal",
-  "needs-review": "warning",
+  "needs-review": "review",
   interrupted: "destructive",
   done: "success",
   failed: "destructive",

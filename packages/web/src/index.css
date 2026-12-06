@@ -69,6 +69,8 @@
   --color-success: var(--color-success);
   --color-success-soft: var(--color-success-soft);
   --color-success-ink: var(--color-success-ink);
+  --color-review-soft: var(--color-review-soft);
+  --color-review-ink: var(--color-review-ink);
   --color-warning: var(--color-warning);
   --color-warning-soft: var(--color-warning-soft);
   --color-warning-ink: var(--color-warning-ink);

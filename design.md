@@ -51,7 +51,8 @@ The same Workbench, one pane at a time. Checked at 320 / 375 / 414 / 768px, on m
 | `--color-focus` | oklch(62% 0.17 38) | oklch(72% 0.15 40) | focus rings |
 
 Status: `success` / `warning` / `danger`, each with `-soft` (fill) and `-ink` (text) steps. Status
-colour is always paired with a word or an icon.
+colour is always paired with a word or an icon. `review` (`-soft` / `-ink` only) is a light leaf green
+(hue ~130°, paler and yellower than `success`) for tasks awaiting review, so it never reads as done.
 
 **Coral budget (< 5% of any view):** the view's one main action, the running/live state, the
 active tab underline, the selected list item, focus. Never decorative icons, never every row.

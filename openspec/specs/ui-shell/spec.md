@@ -15,11 +15,11 @@ The sidebar SHALL list, in this order: Queue, Repos, Prompts, Settings, Account,
 - **THEN** the Queue page is shown and Queue is marked current
 
 ### Requirement: Sidebar counts
-The Queue item SHALL show the number of tasks in the queue (amber while any waits for review, with a tooltip saying how many) and, while tasks run, a coral running count with a live dot; nothing when the queue is empty. The Running Scripts item's count is specified in `repo-scripts` › "Sidebar count".
+The Queue item SHALL show the number of tasks in the queue (light green while any waits for review, with a tooltip saying how many) and, while tasks run, a coral running count with a live dot; nothing when the queue is empty. The Running Scripts item's count is specified in `repo-scripts` › "Sidebar count".
 
 #### Scenario: Running and review tasks
 - **WHEN** the queue has 5 tasks, 1 running and 2 needing review
-- **THEN** the Queue item shows a running badge "1" and an amber "5" titled "5 in the queue · 2 waiting for review"
+- **THEN** the Queue item shows a running badge "1" and a light green "5" titled "5 in the queue · 2 waiting for review"
 
 ### Requirement: Sidebar header and footer
 The sidebar SHALL show the app mark and name, "Reconnecting…" only while the live connection is down, and the cloud sync state (owned by cloud-sync). Its footer SHALL hold "Enable notifications" (only while the browser has not been asked), the desktop update control (owned by desktop-updater) and the Appearance switch. On wide windows the sidebar SHALL be resizable (180 to 400 px, remembered per browser).

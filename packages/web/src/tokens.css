@@ -41,6 +41,9 @@
   --color-danger: oklch(55% 0.2 27);
   --color-danger-soft: oklch(95.6% 0.03 22);
   --color-danger-ink: oklch(47% 0.17 27);
+  /* review: a light, warm leaf green; yellower and paler than success so "review" never reads as "done" */
+  --color-review-soft: oklch(95.2% 0.055 128);
+  --color-review-ink: oklch(46% 0.11 132);
 
   /* floating layers only (popover, select, dialog) */
   --shadow-float: 0 1px 2px oklch(23% 0.012 55 / 0.06), 0 8px 24px -6px oklch(23% 0.012 55 / 0.14);
@@ -116,6 +119,8 @@
   --color-danger: oklch(67% 0.18 27);
   --color-danger-soft: oklch(27.5% 0.06 27);
   --color-danger-ink: oklch(80% 0.12 27);
+  --color-review-soft: oklch(28% 0.055 130);
+  --color-review-ink: oklch(87% 0.13 128);
 
   --shadow-float: 0 1px 2px oklch(0% 0 0 / 0.3), 0 10px 28px -6px oklch(0% 0 0 / 0.5);
   --color-scrim: oklch(10% 0.006 55 / 0.6);
