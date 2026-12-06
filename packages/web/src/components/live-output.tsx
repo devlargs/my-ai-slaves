@@ -7,6 +7,8 @@ import {
   FilePenIcon,
   LibraryBigIcon,
   LoaderIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   PaperclipIcon,
   SparklesIcon,
   WrenchIcon,
@@ -17,6 +19,7 @@ import { memo, useEffect, useState } from "react";
 import { AttachmentList } from "@/components/attachments";
 import { Markdown } from "@/components/markdown";
 import { SkillMark } from "@/components/skill-picker";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useStickToBottom } from "@/lib/stick-to-bottom";
 import { type LiveItem, type LiveState, useStoreTransition, ws } from "@/lib/store";
@@ -60,6 +63,19 @@ export function LiveOutput({
     setFullState(on);
     storageSet(FULL_VIEW_KEY, on ? "1" : "0");
   };
+  // Full screen: the same panel restyled to fill the window, so nothing re-mounts (scroll, rows and
+  // the raw subscription stay). Not remembered: another task opens in the pane.
+  const [fullScreen, setFullScreen] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: leave full screen when the task changes
+  useEffect(() => setFullScreen(false), [taskId]);
+  useEffect(() => {
+    if (!fullScreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setFullScreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullScreen]);
   const [itemLimit, setItemLimit] = useState(ITEM_WINDOW);
   const [rawLimit, setRawLimit] = useState(RAW_WINDOW);
   // The CLI's raw lines are most of what a run sends, and only this view shows them: they are
@@ -95,8 +111,8 @@ export function LiveOutput({
   const current = items[turnStart];
   const currentPrompt = running && current?.type === "user" && current.endedAt === undefined ? turnStart : -1;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when content grows
-  useEffect(() => pin(), [itemCount, rawCount, streamingLength, raw, full]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when content grows or the panel resizes
+  useEffect(() => pin(), [itemCount, rawCount, streamingLength, raw, full, fullScreen]);
 
   const showEarlier = (hidden: number, step: number, more: (step: number) => void) =>
     hidden > 0 && (
@@ -113,7 +129,15 @@ export function LiveOutput({
     );
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className={cn(
+        "flex min-h-0 flex-col",
+        fullScreen ? "fixed inset-0 z-50 bg-paper p-3 lg:px-6 lg:py-4" : "h-full",
+      )}
+      role={fullScreen ? "dialog" : undefined}
+      aria-modal={fullScreen ? true : undefined}
+      aria-label={fullScreen ? "Output, full screen" : undefined}
+    >
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 pb-2.5">
         {!raw && (
           <label
@@ -128,6 +152,17 @@ export function LiveOutput({
           Raw output
           <Switch checked={raw} onCheckedChange={setRaw} />
         </label>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="-my-1 -mr-1.5 whitespace-nowrap text-muted-foreground"
+          onClick={() => setFullScreen((on) => !on)}
+          title={fullScreen ? "Back to the pane (Esc)" : "Show the output full screen"}
+          aria-pressed={fullScreen}
+        >
+          {fullScreen ? <Minimize2Icon /> : <Maximize2Icon />}
+          {fullScreen ? "Exit full screen" : "Full screen"}
+        </Button>
       </div>
       <div
         ref={scrollRef}
@@ -150,7 +185,7 @@ export function LiveOutput({
             ))}
           </pre>
         ) : (
-          <div className={cn("flex flex-col gap-2 px-4 py-3.5", !full && "max-w-3xl 2xl:max-w-5xl 3xl:mx-auto 3xl:w-full")}>
+          <div className={cn("flex flex-col gap-2 px-4 py-3.5", !full && "max-w-3xl 2xl:max-w-5xl 3xl:mx-auto 3xl:w-full", !full && fullScreen && "mx-auto w-full")}>
             {showEarlier(hiddenItems, ITEM_WINDOW * 2, (step) => setItemLimit((n) => n + step))}
             {shownItems.map((item, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: append-only
