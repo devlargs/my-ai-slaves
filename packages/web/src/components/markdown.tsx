@@ -78,7 +78,11 @@ function PlainText({ text }: { text: string }) {
     </pre>;
 }
 
-/** A fenced code block with a copy button in its top-right corner (copies the block's text as shown). */
+/**
+ * A fenced code block with a copy button in its top-right corner (copies the block's text as shown).
+ * Long lines wrap instead of running past the edge: an overlay scrollbar (macOS) stays hidden until
+ * you scroll, so a clipped line looked cut off.
+ */
 function CodeBlock(props: ComponentProps<"pre">) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
@@ -91,7 +95,7 @@ function CodeBlock(props: ComponentProps<"pre">) {
     <div className="group/code relative my-2">
       <pre
         ref={ref}
-        className="scroll-quiet overflow-x-auto rounded-md border border-rule bg-paper-2 py-2.5 pr-10 pl-3 font-mono text-[11.5px] leading-relaxed"
+        className="scroll-quiet overflow-x-auto rounded-md border border-rule bg-paper-2 py-2.5 pr-10 pl-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
         {...props}
       />
       <button

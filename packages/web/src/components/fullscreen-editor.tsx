@@ -38,7 +38,7 @@ function MarkdownPreview({ text }: { text: string }) {
   return (
     <>
       {frontmatter !== null && (
-        <pre className="scroll-quiet mb-3 overflow-x-auto rounded-md border border-rule bg-paper-2 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-ink-2">
+        <pre className="scroll-quiet mb-3 overflow-x-auto rounded-md border border-rule bg-paper-2 px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-2">
           {frontmatter}
         </pre>
       )}
