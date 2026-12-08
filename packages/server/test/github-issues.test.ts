@@ -266,7 +266,7 @@ describe("GithubIssueWatcher", () => {
     await repos.update(repo.id, { githubIssues: { mode: "any" } });
     await issues.pollAll();
     expect(listCalls(await ghCalls()).slice(3).map(queryOf)).toEqual([base]);
-  });
+  }, 60_000); // queues 120 tasks: well past the default timeout on a busy Intel CI runner
 
   it("refuses a second Check for issues while one runs with a 409", async () => {
     const { repo, issues, script } = await setup();

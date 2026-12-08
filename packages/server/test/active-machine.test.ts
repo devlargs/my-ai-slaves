@@ -78,7 +78,7 @@ afterEach(async () => {
 });
 
 /** One install of the app, wired the way index.ts wires it, against the shared in-memory cloud. */
-async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, options: { config?: boolean } = {}) {
+async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, options: { config?: boolean; queueReportMs?: number } = {}) {
   const claude = fakeCli("fake-claude");
   if (process.platform !== "win32") await chmod(claude, 0o755);
   const dir = await tempDir();
@@ -126,7 +126,7 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, opt
     hostname: () => host,
     platform: kind === "mac" ? "darwin" : "win32",
     debounceMs: 5,
-    queueReportMs: 20,
+    queueReportMs: options.queueReportMs ?? 20,
     env: {},
   });
   queue.onRunEnded(() => sync.runEnded());
@@ -582,11 +582,14 @@ describe("stale shared queue", () => {
     });
     expect((await out.stores.queue.read()).writes).toBeUndefined();
 
-    const mac = await machine(cloud, "mac", "Other-Mac");
+    // A report delay well past how long the burst takes, even on a slow CI runner (20ms isn't).
+    const mac = await machine(cloud, "mac", "Other-Mac", { queueReportMs: 1000 });
     await mac.signIn(true);
     await settle();
     const id = await mac.machineId();
     const before = (await mac.stores.queue.read()).writes?.[id] ?? 0;
+    // Any write made while signing in is reported first, so the burst starts its own report.
+    if (before > 0) await waitFor(async () => cloud.all()[`machines/${id}`]?.queueWrites === before);
     const reportsBefore = cloud.writes.filter((w) => w.path === `machines/${id}` && "queueWrites" in w.data).length;
     for (let i = 0; i < 3; i++) {
       await mac.stores.queue.update((q) => {
