@@ -1,6 +1,15 @@
 import type { UsageLimits } from "./schemas/accounts";
 import type { Attachment } from "./schemas/attachment";
 
+export type BackgroundTaskType = "agent" | "command" | "other";
+export type BackgroundTaskEnd = "completed" | "failed" | "stopped";
+
+/** A background subagent's message or tool call: the same shapes as the main output's. */
+export type BackgroundActivity =
+  | { kind: "message"; text: string }
+  | { kind: "tool-start"; callId: string; tool: string; summary: string; detail?: string }
+  | { kind: "tool-end"; callId: string; ok: boolean; summary: string; output?: string };
+
 /** Normalized live events from either CLI, as streamed to the browser. */
 export type StreamEvent =
   | { kind: "init"; sessionId: string; model: string; permissionMode: string }
@@ -21,7 +30,34 @@ export type StreamEvent =
    * Something the CLI runs in the background while the agent goes on (a subagent, a command) started
    * (`done: false`) or ended. The CLI stays running until they end, so the live output says it waits on them.
    */
-  | { kind: "background"; id: string; description: string; done: boolean }
+  | {
+      kind: "background";
+      id: string;
+      description: string;
+      done: boolean;
+      /** A subagent, a shell command, or something else the CLI runs. Absent from older servers. */
+      taskType?: BackgroundTaskType;
+      /** How it ended (on `done: true`). */
+      status?: BackgroundTaskEnd;
+      /** What it reported when it ended (on `done: true`). */
+      summary?: string;
+    }
+  /** How far a background task got: the CLI's latest progress report for it. */
+  | {
+      kind: "background-progress";
+      id: string;
+      /** The tool it used last. */
+      lastTool?: string;
+      summary?: string;
+      tokens: number;
+      toolUses: number;
+      durationMs: number;
+    }
+  /**
+   * What a background subagent said or did (its own message or tool call): shown in that task's view,
+   * never in the task's main output.
+   */
+  | { kind: "background-activity"; id: string; event: BackgroundActivity }
   /** The CLI started (`on: true`) or finished compacting the conversation, which can take minutes and shows nothing else. */
   | { kind: "compacting"; on: boolean }
   /** The agent's turn is over (Claude's `result`): whatever the CLI does after it, the agent isn't working on it. */

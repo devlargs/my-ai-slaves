@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LiveItem } from "@/lib/store";
+import type { BackgroundTask, LiveItem } from "@/lib/store";
 import { workingReason } from "@/lib/working-reason";
 
 const idle = { background: [], compacting: false, turnEnded: false };
@@ -21,10 +21,21 @@ describe("workingReason", () => {
   });
 
   it("names what the CLI waits on: background tasks, compaction, its exit after the agent is done", () => {
-    const background = [
-      { id: "a", description: "Mine chunk 00" },
-      { id: "b", description: "Mine chunk 01" },
-    ];
+    const task = (id: string, description: string, status: BackgroundTask["status"] = "running"): BackgroundTask => ({
+      id,
+      description,
+      kind: "agent",
+      status,
+      startedAt: 0,
+      items: [],
+      dropped: 0,
+    });
+    const background = [task("a", "Mine chunk 00"), task("b", "Mine chunk 01")];
+    // Only the ones still running are waited on.
+    expect(workingReason([user, init], { ...idle, background: [task("c", "Done one", "completed"), ...background] })).toBe(
+      "Waiting on 2 background tasks: Mine chunk 00, Mine chunk 01",
+    );
+    expect(workingReason([user, init], { ...idle, background: [task("c", "Done one", "completed")] })).toBe("Waiting for the model's first reply");
     expect(workingReason([user, init], { ...idle, background })).toBe("Waiting on 2 background tasks: Mine chunk 00, Mine chunk 01");
     expect(workingReason([user, init], { ...idle, background: background.slice(0, 1) })).toBe("Waiting on 1 background task: Mine chunk 00");
     expect(workingReason([user, init], { ...idle, compacting: true, background })).toBe("Compacting the conversation (it got too long for the model)");

@@ -10,9 +10,10 @@ export function workingReason(
   live: Pick<LiveState, "background" | "compacting" | "turnEnded">,
 ): string {
   if (live.compacting) return "Compacting the conversation (it got too long for the model)";
-  if (live.background.length > 0) {
-    const names = live.background.map((b) => b.description).filter(Boolean);
-    const what = live.background.length === 1 ? "1 background task" : `${live.background.length} background tasks`;
+  const running = live.background.filter((b) => b.status === "running");
+  if (running.length > 0) {
+    const names = running.map((b) => b.description).filter(Boolean);
+    const what = running.length === 1 ? "1 background task" : `${running.length} background tasks`;
     return `Waiting on ${what}${names.length > 0 ? `: ${names.join(", ")}` : ""}`;
   }
   if (live.turnEnded) return "The agent is done; waiting for the CLI to exit";

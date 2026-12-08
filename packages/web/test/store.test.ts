@@ -1,6 +1,6 @@
 import type { StreamEvent } from "@my-ai-slaves/shared";
-import { describe, expect, it } from "vitest";
-import { type LiveState, RAW_CAP, appendRaw, applyEvent, emptyLive, replaceRaw } from "@/lib/store";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BACKGROUND_ITEMS_CAP, type LiveState, RAW_CAP, appendRaw, applyEvent, backgroundElapsed, emptyLive, replaceRaw } from "@/lib/store";
 
 function reduce(events: StreamEvent[]): LiveState {
   const live = emptyLive();
@@ -9,7 +9,7 @@ function reduce(events: StreamEvent[]): LiveState {
 }
 
 describe("live output reduction", () => {
-  it("keeps what runs in the background, compaction and the end of the agent's turn until the run ends", () => {
+  it("keeps what runs in the background, compaction and the end of the agent's turn", () => {
     const live = reduce([
       { kind: "background", id: "a", description: "one", done: false },
       { kind: "background", id: "b", description: "two", done: false },
@@ -17,14 +17,67 @@ describe("live output reduction", () => {
       { kind: "compacting", on: true },
       { kind: "turn-end" },
     ]);
-    expect(live.background).toEqual([{ id: "b", description: "two" }]);
+    expect(live.background.map((b) => [b.id, b.status])).toEqual([["a", "completed"], ["b", "running"]]);
     expect(live.turnEnded).toBe(true);
     expect(live.compacting).toBe(false);
     // A background task's result starts the agent again.
     applyEvent(live, { kind: "text-delta", text: "Chunk b is in" });
     expect(live.turnEnded).toBe(false);
-    applyEvent(live, { kind: "run-end", at: "2026-01-01T00:06:00.000Z" });
-    expect(live.background).toEqual([]);
+  });
+
+  describe("background tasks", () => {
+    afterEach(() => vi.useRealTimers());
+    const user = { kind: "user" as const, text: "go", reply: false, attachments: [], prompts: [] };
+    const run: StreamEvent[] = [
+      user,
+      { kind: "background", id: "a1", description: "Find bugs", done: false, taskType: "agent" },
+      { kind: "background", id: "b1", description: "npm run dev", done: false, taskType: "command" },
+      { kind: "background-activity", id: "a1", event: { kind: "message", text: "Looking" } },
+      { kind: "background-activity", id: "a1", event: { kind: "tool-start", callId: "g1", tool: "Grep", summary: "TODO" } },
+      { kind: "background-progress", id: "a1", lastTool: "Grep", tokens: 12400, toolUses: 7, durationMs: 5000 },
+      { kind: "background-activity", id: "a1", event: { kind: "tool-end", callId: "g1", ok: true, summary: "a.ts:1" } },
+      { kind: "background", id: "a1", description: "Find bugs", done: true, taskType: "agent", status: "completed", summary: "Found 2 bugs" },
+    ];
+
+    it("keeps each one's kind, progress, own messages and tool calls, and how it ended", () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      const live = reduce(run);
+      const [a1, b1] = live.background;
+      expect(a1).toMatchObject({ kind: "agent", status: "completed", summary: "Found 2 bugs", startedAt: 1_000_000, endedAt: 1_000_000 });
+      expect(a1?.progress).toEqual({ lastTool: "Grep", tokens: 12400, toolUses: 7, durationMs: 5000, at: 1_000_000 });
+      expect(a1?.items).toEqual([
+        { type: "message", text: "Looking" },
+        { type: "tool", callId: "g1", tool: "Grep", summary: "TODO", ok: true, result: "a.ts:1" },
+      ]);
+      expect(b1).toMatchObject({ kind: "command", status: "running", items: [] });
+      // Its subagent's steps aren't in the main output.
+      expect(live.items).toEqual([{ type: "user", text: "go", reply: false, attachments: [], prompts: [], skills: undefined }]);
+      expect(backgroundElapsed(a1!, 2_000_000)).toBe(5000);
+    });
+
+    it("a replay of the same events gives the same state", () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      expect(reduce(run)).toEqual(reduce(run));
+    });
+
+    it("marks what still runs stopped when the run ends, and clears them when the next prompt starts", () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      const live = reduce([...run, { kind: "run-end", at: "2026-01-01T00:06:00.000Z" }]);
+      expect(live.background.map((b) => [b.id, b.status])).toEqual([["a1", "completed"], ["b1", "stopped"]]);
+      applyEvent(live, { ...user, reply: true });
+      expect(live.background).toEqual([]);
+    });
+
+    it("keeps the newest 300 steps of a busy one, counting the rest", () => {
+      const live = reduce([
+        { kind: "background", id: "a1", description: "Busy", done: false, taskType: "agent" },
+        ...Array.from({ length: 320 }, (_, i): StreamEvent => ({ kind: "background-activity", id: "a1", event: { kind: "message", text: `m${i}` } })),
+      ]);
+      const a1 = live.background[0];
+      expect(a1?.items).toHaveLength(BACKGROUND_ITEMS_CAP);
+      expect(a1?.items[0]).toEqual({ type: "message", text: "m20" });
+      expect(a1?.dropped).toBe(20);
+    });
   });
 
   it("times each prompt from its run's start to its end", () => {

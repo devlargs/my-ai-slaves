@@ -211,6 +211,29 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect((await again.list()).find((a) => a.id === "work_1-claude")?.usageLimits).toEqual(view?.usageLimits);
   });
 
+  it("streams background tasks' progress and activity to the live output, never to the activity log", async () => {
+    const { queue, stores, repo } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "BACKGROUND check" });
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+
+    const events = queue.replay(created.id).events;
+    const background = events.filter((e) => e.kind.startsWith("background"));
+    expect(background).toEqual([
+      { kind: "background", id: "a1", description: "Find bugs", done: false, taskType: "agent" },
+      { kind: "background", id: "b1", description: "npm run dev", done: false, taskType: "command" },
+      { kind: "background-activity", id: "a1", event: { kind: "tool-start", callId: "g1", tool: "Grep", summary: "TODO" } },
+      // Three reports in a row, two of a1's: only its latest is kept.
+      { kind: "background-progress", id: "b1", tokens: 0, toolUses: 0, durationMs: 1000 },
+      { kind: "background-progress", id: "a1", lastTool: "Grep", tokens: 12400, toolUses: 7, durationMs: 2000 },
+      { kind: "background-activity", id: "a1", event: { kind: "tool-end", callId: "g1", ok: true, summary: "a.ts:1" } },
+      { kind: "background", id: "a1", description: "Find bugs", done: true, taskType: "agent", status: "completed", summary: "Found 2 bugs" },
+    ]);
+    // The subagent's Grep is not in the main output.
+    expect(events.some((e) => e.kind === "tool-start" && e.tool === "Grep")).toBe(false);
+    const logged = await stores.activity.forTask(created.id);
+    expect(logged.some((e) => e.event === "tool-call" && e.detail.startsWith("Grep"))).toBe(false);
+  });
+
   it("stays on whatever branch you're on, and the diff follows commits the agent makes", async () => {
     const { queue, repo } = await setup();
     sh(repo.path, "checkout", "-q", "-b", "feature/mine");

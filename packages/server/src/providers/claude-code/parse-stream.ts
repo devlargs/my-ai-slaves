@@ -1,4 +1,9 @@
-import { formatLocalIso, type StreamEvent, type TokenUsage, type UsageLimits, type UsageWindow } from "@my-ai-slaves/shared";
+import {
+  type BackgroundActivity,
+  type BackgroundTaskEnd,
+  type BackgroundTaskType,
+  formatLocalIso,
+  type StreamEvent, type TokenUsage, type UsageLimits, type UsageWindow } from "@my-ai-slaves/shared";
 import { epochToIso } from "../reset-time";
 import { type ExitInfo, fullText, preview, type StreamParser } from "../spawn";
 import type { RunResult } from "../types";
@@ -6,6 +11,10 @@ import { addUsage, emptyUsage, fromAnthropicUsage, fromClaudeModelUsage, hasToke
 import { type ClaudeRunFacts, detectClaudeLimit, detectClaudeLoggedOut } from "./detect-limit";
 
 const FILE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+/** The tools that start a subagent. */
+const AGENT_TOOLS = new Set(["Agent", "Task"]);
+/** A background task's messages and tool calls kept from before it was backgrounded. */
+export const BACKGROUND_ACTIVITY_CAP = 300;
 
 type Json = Record<string, any>;
 
@@ -37,6 +46,60 @@ function usageWindowOf(window: Json | undefined): UsageWindow | null {
   return { utilization: window.utilization, resetsAt: epochToIso(window.resetsAt) };
 }
 
+/** One assistant message's text and tool calls, as live events. */
+function assistantActivity(content: Json[]): BackgroundActivity[] {
+  const events: BackgroundActivity[] = [];
+  for (const block of content) {
+    if (block.type === "text" && block.text) events.push({ kind: "message", text: block.text });
+    if (block.type === "tool_use") {
+      const summary = summarizeToolInput(block.name, block.input);
+      const detail = fullText(toolInputText(block.name, block.input), summary);
+      events.push({ kind: "tool-start", callId: block.id, tool: block.name, summary, ...(detail ? { detail } : {}) });
+    }
+  }
+  return events;
+}
+
+/** One user message's tool results, as live events. */
+function toolResults(content: unknown): BackgroundActivity[] {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((b: Json) => b?.type === "tool_result")
+    .map((b: Json) => {
+      const text = toolResultText(b.content);
+      const summary = preview(text, 160);
+      const output = fullText(text, summary);
+      return { kind: "tool-end" as const, callId: b.tool_use_id, ok: !b.is_error, summary, ...(output ? { output } : {}) };
+    });
+}
+
+function taskTypeOf(type: unknown): BackgroundTaskType | null {
+  if (type === "local_agent" || type === "remote_agent") return "agent";
+  if (type === "local_bash") return "command";
+  return typeof type === "string" ? "other" : null;
+}
+
+function taskEndOf(status: unknown): BackgroundTaskEnd | null {
+  if (status === "completed") return "completed";
+  if (status === "failed") return "failed";
+  if (status === "killed" || status === "stopped") return "stopped";
+  return null;
+}
+
+interface CliTask {
+  description: string;
+  /** Said to run in the background (and so listed). */
+  shown: boolean;
+  ended: boolean;
+  taskType: BackgroundTaskType;
+  /** The tool call that started it (a subagent's Agent call). */
+  toolUseId: string | null;
+  /** Its activity from before it was backgrounded, sent when it is (the newest BACKGROUND_ACTIVITY_CAP). */
+  pending: BackgroundActivity[];
+  /** Its last progress report, to send only changes. */
+  progress: string;
+}
+
 /**
  * The 5-hour session and weekly windows of a `rate_limit_event` (`unifiedWindows`, read by the CLI
  * from the API's rate-limit headers), or null when it carries neither.
@@ -51,7 +114,8 @@ export function usageLimitsOf(info: Json | undefined, now: Date): UsageLimits | 
 
 /**
  * Parses `claude -p --output-format stream-json --verbose --include-partial-messages`.
- * Messages from subagents (parent_tool_use_id set) are left to the raw view.
+ * Messages from subagents (`agent_id` or `parent_tool_use_id` set) never reach the main output; a
+ * background subagent's are sent as its `background-activity`, the rest are left to the raw view.
  */
 export class ClaudeStreamParser implements StreamParser {
   sessionId: string | null = null;
@@ -66,7 +130,9 @@ export class ClaudeStreamParser implements StreamParser {
   private readonly stepUsage = new Map<string, TokenUsage>();
   private resultUsage: TokenUsage | null = null;
   /** The CLI's tasks (subagents, commands) by id: what each is, and whether it was said to run in the background. */
-  private readonly tasks = new Map<string, { description: string; shown: boolean }>();
+  private readonly tasks = new Map<string, CliTask>();
+  /** The main thread's Agent / Task tool calls: a task started by one is a subagent. */
+  private readonly agentCalls = new Set<string>();
   private compacting = false;
 
   constructor(
@@ -77,7 +143,7 @@ export class ClaudeStreamParser implements StreamParser {
   onLine(line: string): StreamEvent[] {
     if (!line.trim().startsWith("{")) return [];
     const msg = JSON.parse(line) as Json;
-    const topLevel = msg.parent_tool_use_id == null;
+    const topLevel = msg.parent_tool_use_id == null && msg.agent_id == null;
 
     switch (msg.type) {
       case "system": {
@@ -136,7 +202,7 @@ export class ClaudeStreamParser implements StreamParser {
         if (typeof msg.error !== "string" && content.some((b) => (b.type === "text" && b.text) || b.type === "tool_use")) {
           this.facts.agentOutput = true;
         }
-        if (!topLevel) return [];
+        if (!topLevel) return this.subagentActivity(msg, assistantActivity(content));
         const events: StreamEvent[] = [];
         for (const block of content) {
           if (block.type === "text" && block.text) events.push({ kind: "message", text: block.text });
@@ -144,6 +210,7 @@ export class ClaudeStreamParser implements StreamParser {
             const summary = summarizeToolInput(block.name, block.input);
             const detail = fullText(toolInputText(block.name, block.input), summary);
             events.push({ kind: "tool-start", callId: block.id, tool: block.name, summary, ...(detail ? { detail } : {}) });
+            if (AGENT_TOOLS.has(block.name) && typeof block.id === "string") this.agentCalls.add(block.id);
             const path = block.input?.file_path ?? block.input?.notebook_path;
             if (FILE_EDIT_TOOLS.has(block.name) && path) events.push({ kind: "file-edit", path });
           }
@@ -152,17 +219,8 @@ export class ClaudeStreamParser implements StreamParser {
       }
 
       case "user": {
-        if (!topLevel) return [];
-        const content = msg.message?.content;
-        if (!Array.isArray(content)) return [];
-        return content
-          .filter((b: Json) => b.type === "tool_result")
-          .map((b: Json) => {
-            const text = toolResultText(b.content);
-            const summary = preview(text, 160);
-            const output = fullText(text, summary);
-            return { kind: "tool-end" as const, callId: b.tool_use_id, ok: !b.is_error, summary, ...(output ? { output } : {}) };
-          });
+        const results = toolResults(msg.message?.content);
+        return topLevel ? results : this.subagentActivity(msg, results);
       }
 
       case "rate_limit_event": {
@@ -201,52 +259,133 @@ export class ClaudeStreamParser implements StreamParser {
   }
 
   /**
+   * A subagent's own message or tool results: sent as its background task's activity once it runs in
+   * the background, kept until then (it may be moved there later), else dropped (the raw view has it).
+   */
+  private subagentActivity(msg: Json, activity: BackgroundActivity[]): StreamEvent[] {
+    if (activity.length === 0) return [];
+    const agentId = typeof msg.agent_id === "string" ? msg.agent_id : null;
+    let id: string | null = agentId !== null && this.tasks.has(agentId) ? agentId : null;
+    if (id === null && typeof msg.parent_tool_use_id === "string") {
+      for (const [taskId, task] of this.tasks) if (task.toolUseId === msg.parent_tool_use_id) id = taskId;
+    }
+    const task = id === null ? undefined : this.tasks.get(id);
+    if (id === null || !task || task.ended) return [];
+    if (task.shown) return activity.map((event) => ({ kind: "background-activity", id, event }));
+    task.pending.push(...activity);
+    if (task.pending.length > BACKGROUND_ACTIVITY_CAP) task.pending.splice(0, task.pending.length - BACKGROUND_ACTIVITY_CAP);
+    return [];
+  }
+
+  /**
    * The CLI's own task messages: what it runs in the background (subagents, commands) while the agent
    * goes on, or after its last reply. The CLI doesn't end before they do, so the live output says so.
    * A task run in the foreground is already shown as its open tool call.
    */
   private onTaskMessage(msg: Json): StreamEvent[] {
     const id = typeof msg.task_id === "string" ? msg.task_id : null;
-    const show = (taskId: string, description: string): StreamEvent[] => {
-      const task = this.tasks.get(taskId);
-      if (task?.shown) return [];
-      this.tasks.set(taskId, { description, shown: true });
-      return [{ kind: "background", id: taskId, description, done: false }];
+    const track = (taskId: string, description: string, taskType: BackgroundTaskType | null, toolUseId: unknown): CliTask => {
+      let task = this.tasks.get(taskId);
+      const callId = typeof toolUseId === "string" ? toolUseId : null;
+      const type = taskType ?? (callId !== null && this.agentCalls.has(callId) ? "agent" : null);
+      if (!task) {
+        task = { description, shown: false, ended: false, taskType: type ?? "other", toolUseId: callId, pending: [], progress: "" };
+        this.tasks.set(taskId, task);
+      } else {
+        if (description) task.description = description;
+        if (type) task.taskType = type;
+        if (callId !== null) task.toolUseId = callId;
+      }
+      return task;
     };
-    const end = (taskId: string): StreamEvent[] => {
+    const show = (taskId: string, task: CliTask): StreamEvent[] => {
+      if (task.shown || task.ended) return [];
+      task.shown = true;
+      const events: StreamEvent[] = [
+        { kind: "background", id: taskId, description: task.description, done: false, taskType: task.taskType },
+      ];
+      for (const event of task.pending) events.push({ kind: "background-activity", id: taskId, event });
+      task.pending = [];
+      return events;
+    };
+    const end = (taskId: string, status: BackgroundTaskEnd | null, summary: string): StreamEvent[] => {
       const task = this.tasks.get(taskId);
-      this.tasks.delete(taskId);
-      return task?.shown ? [{ kind: "background", id: taskId, description: task.description, done: true }] : [];
+      if (!task) return [];
+      if (!task.shown) {
+        // Never in the background: shown as its tool call, and its activity isn't needed any more.
+        this.tasks.delete(taskId);
+        return [];
+      }
+      // Already ended (it left the background list): only a later report of how it ended is sent.
+      if (task.ended && !status && !summary) return [];
+      task.ended = true;
+      return [
+        {
+          kind: "background",
+          id: taskId,
+          description: task.description,
+          done: true,
+          taskType: task.taskType,
+          ...(status ? { status } : {}),
+          ...(summary ? { summary } : {}),
+        },
+      ];
+    };
+    const progress = (taskId: string, report: Json): StreamEvent[] => {
+      const task = this.tasks.get(taskId);
+      const usage = (report.usage ?? {}) as Json;
+      if (!task?.shown || typeof usage !== "object") return [];
+      const event: Extract<StreamEvent, { kind: "background-progress" }> = {
+        kind: "background-progress",
+        id: taskId,
+        ...(typeof report.last_tool_name === "string" && report.last_tool_name ? { lastTool: report.last_tool_name } : {}),
+        ...(typeof report.summary === "string" && report.summary ? { summary: preview(report.summary, 200) } : {}),
+        tokens: typeof usage.total_tokens === "number" ? usage.total_tokens : 0,
+        toolUses: typeof usage.tool_uses === "number" ? usage.tool_uses : 0,
+        durationMs: typeof usage.duration_ms === "number" ? usage.duration_ms : 0,
+      };
+      const key = JSON.stringify(event);
+      if (key === task.progress) return [];
+      task.progress = key;
+      return [event];
     };
     switch (msg.subtype) {
       case "task_started": {
         if (!id) return [];
-        const description = preview(msg.description ?? "", 100);
-        if (msg.is_backgrounded === true) return show(id, description);
-        this.tasks.set(id, { description, shown: false });
-        return [];
+        const task = track(id, preview(msg.description ?? "", 100), taskTypeOf(msg.task_type), msg.tool_use_id);
+        return msg.is_backgrounded === true ? show(id, task) : [];
       }
+      case "task_progress":
+        return id ? progress(id, msg) : [];
       case "task_updated": {
         if (!id) return [];
         const patch = (msg.patch ?? {}) as Json;
-        if (["completed", "failed", "killed"].includes(patch.status)) return end(id);
+        const status = taskEndOf(patch.status);
+        if (status) return end(id, status, typeof patch.error === "string" ? preview(patch.error, 2000) : "");
         if (patch.is_backgrounded === true) {
-          return show(id, preview(patch.description ?? this.tasks.get(id)?.description ?? "", 100));
+          const task = track(id, preview(patch.description ?? "", 100), null, undefined);
+          return show(id, task);
         }
         return [];
       }
-      case "task_notification":
-        return id ? end(id) : [];
+      case "task_notification": {
+        if (!id) return [];
+        const summary = typeof msg.summary === "string" ? msg.summary.slice(0, 4000) : "";
+        return [...(msg.usage ? progress(id, msg) : []), ...end(id, taskEndOf(msg.status), summary)];
+      }
       case "background_tasks_changed": {
         // The whole list of what runs in the background now.
         if (!Array.isArray(msg.tasks)) return [];
-        const now = new Map<string, string>();
-        for (const t of msg.tasks as Json[]) {
-          if (typeof t?.task_id === "string") now.set(t.task_id, preview(t.description ?? "", 100));
-        }
+        const now = new Map<string, Json>();
+        for (const t of msg.tasks as Json[]) if (typeof t?.task_id === "string") now.set(t.task_id, t);
         const events: StreamEvent[] = [];
-        for (const [taskId, task] of [...this.tasks]) if (task.shown && !now.has(taskId)) events.push(...end(taskId));
-        for (const [taskId, description] of now) events.push(...show(taskId, description));
+        for (const [taskId, task] of [...this.tasks]) {
+          if (task.shown && !task.ended && !now.has(taskId)) events.push(...end(taskId, null, ""));
+        }
+        for (const [taskId, t] of now) {
+          const task = track(taskId, preview(t.description ?? "", 100), taskTypeOf(t.task_type), undefined);
+          events.push(...show(taskId, task));
+        }
         return events;
       }
       default:

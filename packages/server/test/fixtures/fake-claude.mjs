@@ -4,6 +4,8 @@
 //   FAIL           → run fails
 //   SLOW           → waits 30s (for cancel tests)
 //   TOOL-HANG      → starts a Bash tool call, then waits 30s without finishing it
+//   BACKGROUND     → a subagent sent to the background: progress (twice, from two tasks in turn), a
+//                    tool call of its own, its summary; and a background command still running at exit
 //   HOLD           → runs until the file FAKE_HOLD_FILE exists (checked before anything else)
 //   AUTH401        → refused with HTTP 401 while `.oauth_refresh.lock` is in its config dir (a stuck
 //                    token-refresh lock: issue #99); AUTH401-STUCK first leaves an hour-old one there,
@@ -105,6 +107,18 @@ process.stdin.on("end", async () => {
     // A report like real agents write: headings, a table, lists, inline code.
     const md = "I looked at it without changing anything.\n\n## Repos that need fixing\n\n| Repo | Needs a fix? | Why |\n|---|---|---|\n| **api** | **Yes** | Sends the wrong `regionId`. |\n| **web** | Probably not | Already shows it. |\n\n## Root cause\n- `utils/map.ts:57` fills both ids.\n- On submit only `regionId` is sent.\n\n```ts\nconst payload = { regionId: data.regionId };\n```";
     out({ type: "assistant", message: { content: [{ type: "text", text: md }] }, parent_tool_use_id: null });
+  }
+  if (prompt.includes("BACKGROUND")) {
+    const sys = (fields) => out({ type: "system", session_id: session, uuid: "u", ...fields });
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "ag1", name: "Agent", input: { description: "Find bugs", prompt: "look", run_in_background: true } }] }, parent_tool_use_id: null });
+    sys({ subtype: "task_started", task_id: "a1", tool_use_id: "ag1", description: "Find bugs", task_type: "local_agent", is_backgrounded: true });
+    sys({ subtype: "task_started", task_id: "b1", description: "npm run dev", task_type: "local_bash", is_backgrounded: true });
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "g1", name: "Grep", input: { pattern: "TODO" } }] }, parent_tool_use_id: "ag1", agent_id: "a1" });
+    sys({ subtype: "task_progress", task_id: "a1", description: "Find bugs", last_tool_name: "Grep", usage: { total_tokens: 100, tool_uses: 1, duration_ms: 1000 } });
+    sys({ subtype: "task_progress", task_id: "b1", description: "npm run dev", usage: { total_tokens: 0, tool_uses: 0, duration_ms: 1000 } });
+    sys({ subtype: "task_progress", task_id: "a1", description: "Find bugs", last_tool_name: "Grep", usage: { total_tokens: 12400, tool_uses: 7, duration_ms: 2000 } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "g1", content: "a.ts:1" }] }, parent_tool_use_id: "ag1", agent_id: "a1" });
+    sys({ subtype: "task_notification", task_id: "a1", status: "completed", output_file: "", summary: "Found 2 bugs" });
   }
   const file = join(process.cwd(), `out-${label}.txt`);
   out({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Write", input: { file_path: file, content: prompt } }] }, parent_tool_use_id: null });

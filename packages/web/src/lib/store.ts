@@ -1,6 +1,9 @@
 import type {
   AccountView,
   Attachment,
+  BackgroundActivity,
+  BackgroundTaskEnd,
+  BackgroundTaskType,
   ClientMessage,
   CloudStatus,
   RawLine,
@@ -42,6 +45,35 @@ export type LiveItem =
       endedAt?: number;
     };
 
+/** A background task's messages and tool calls kept for its view (the newest). */
+export const BACKGROUND_ITEMS_CAP = 300;
+
+/** Something the CLI runs in the background (a subagent, a command), as its list row and view show it. */
+export interface BackgroundTask {
+  id: string;
+  description: string;
+  kind: BackgroundTaskType;
+  status: "running" | BackgroundTaskEnd;
+  /** When this page learnt it started / ended (epoch ms): a replay's times are when it was applied. */
+  startedAt: number;
+  endedAt?: number;
+  /** The CLI's latest progress report, and when it came (epoch ms). */
+  progress?: { lastTool?: string; summary?: string; tokens: number; toolUses: number; durationMs: number; at: number };
+  /** What it reported when it ended. */
+  summary?: string;
+  /** Its own messages and tool calls (the newest BACKGROUND_ITEMS_CAP). */
+  items: LiveItem[];
+  /** How many older ones the cap dropped. */
+  dropped: number;
+}
+
+/** How long a background task ran, or has run so far (ms): the CLI's own count when it gave one. */
+export function backgroundElapsed(task: BackgroundTask, now: number): number {
+  const end = task.endedAt ?? now;
+  if (task.progress) return task.progress.durationMs + Math.max(0, end - task.progress.at);
+  return Math.max(0, end - task.startedAt);
+}
+
 export interface LiveState {
   items: LiveItem[];
   /** Assistant text currently being generated (text-delta). */
@@ -56,8 +88,11 @@ export interface LiveState {
   lastStatus: { status: string; detail: string | null } | null;
   /** While the CLI runs: when it last wrote anything (epoch ms), so a run that went quiet shows it. */
   lastOutputAt: number | null;
-  /** What the CLI runs in the background now (subagents, commands): it doesn't end before they do. */
-  background: { id: string; description: string }[];
+  /**
+   * What the CLI runs, or ran, in the background (subagents, commands) since this prompt started: it
+   * doesn't end before they do. Ended ones stay (with how they ended) until the next prompt.
+   */
+  background: BackgroundTask[];
   /** The CLI is compacting the conversation (minutes, with nothing else to show). */
   compacting: boolean;
   /** The agent's turn is over and nothing came after it: whatever keeps the CLI running, it isn't the agent. */
@@ -84,6 +119,44 @@ export function replaceRaw(live: LiveState, raw: RawLine[]): void {
   live.raw = dropped > 0 ? raw.slice(dropped) : raw;
 }
 
+/** Applies a message or tool call to a list of rows (a tool's end replaces its start's row). */
+function applyActivity(items: LiveItem[], event: BackgroundActivity): void {
+  switch (event.kind) {
+    case "message":
+      items.push({ type: "message", text: event.text });
+      break;
+    case "tool-start":
+      items.push({
+        type: "tool",
+        callId: event.callId,
+        tool: event.tool,
+        summary: event.summary,
+        ok: null,
+        result: null,
+        ...(event.detail ? { detail: event.detail } : {}),
+      });
+      break;
+    case "tool-end": {
+      const index = items.findLastIndex((i) => i.type === "tool" && i.callId === event.callId);
+      const item = items[index];
+      if (item && item.type === "tool") {
+        items[index] = { ...item, ok: event.ok, result: event.summary || null, ...(event.output ? { output: event.output } : {}) };
+      }
+      break;
+    }
+  }
+}
+
+/** Replaces background task `id` with `change(it)` (never changed in place: drafts share it with the shown state). */
+function updateBackground(live: LiveState, id: string, change: (task: BackgroundTask) => BackgroundTask): void {
+  const index = live.background.findIndex((b) => b.id === id);
+  const task = live.background[index];
+  if (!task) return;
+  const next = live.background.slice();
+  next[index] = change(task);
+  live.background = next;
+}
+
 /**
  * Applies one event to a task's live state in place. Callers pass a draft whose `items` array is
  * already their own copy (one copy per flush, not one per event: a replay can hold thousands of events).
@@ -108,24 +181,11 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
       break;
     case "tool-start":
       flushStreaming();
-      items.push({
-        type: "tool",
-        callId: event.callId,
-        tool: event.tool,
-        summary: event.summary,
-        ok: null,
-        result: null,
-        ...(event.detail ? { detail: event.detail } : {}),
-      });
+      applyActivity(items, event);
       break;
-    case "tool-end": {
-      const index = items.findLastIndex((i) => i.type === "tool" && i.callId === event.callId);
-      const item = items[index];
-      if (item && item.type === "tool") {
-        items[index] = { ...item, ok: event.ok, result: event.summary || null, ...(event.output ? { output: event.output } : {}) };
-      }
+    case "tool-end":
+      applyActivity(items, event);
       break;
-    }
     case "file-edit":
       items.push({ type: "file-edit", path: event.path });
       break;
@@ -133,11 +193,38 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
       items.push({ type: "warning", text: event.text });
       break;
     case "background": {
-      // Replaced, never changed in place: drafts share it with the state the page shows.
-      const rest = live.background.filter((b) => b.id !== event.id);
-      live.background = event.done ? rest : [...rest, { id: event.id, description: event.description }];
+      const now = Date.now();
+      if (event.done) {
+        // It left the CLI's background list with no word on how it ended: it's done.
+        updateBackground(live, event.id, (task) => ({
+          ...task,
+          status: event.status ?? (task.status === "running" ? "completed" : task.status),
+          endedAt: task.endedAt ?? now,
+          ...(event.summary ? { summary: event.summary } : {}),
+        }));
+      } else if (live.background.some((b) => b.id === event.id)) {
+        updateBackground(live, event.id, (task) => ({ ...task, description: event.description, status: "running", endedAt: undefined }));
+      } else {
+        live.background = [
+          ...live.background,
+          { id: event.id, description: event.description, kind: event.taskType ?? "other", status: "running", startedAt: now, items: [], dropped: 0 },
+        ];
+      }
       break;
     }
+    case "background-progress": {
+      const { kind: _kind, id, ...report } = event;
+      updateBackground(live, id, (task) => ({ ...task, progress: { ...report, at: Date.now() } }));
+      break;
+    }
+    case "background-activity":
+      updateBackground(live, event.id, (task) => {
+        const next = task.items.slice();
+        applyActivity(next, event.event);
+        const over = Math.max(0, next.length - BACKGROUND_ITEMS_CAP);
+        return { ...task, items: over > 0 ? next.slice(over) : next, dropped: task.dropped + over };
+      });
+      break;
     case "compacting":
       live.compacting = event.on;
       break;
@@ -159,12 +246,17 @@ export function applyEvent(live: LiveState, event: StreamEvent): void {
       });
       // Its run just started: the CLI's silence is counted from here.
       if (event.at) live.lastOutputAt = Date.parse(event.at);
+      // The previous run's background tasks are over and done with.
+      live.background = [];
       break;
     case "run-end": {
       flushStreaming();
       live.lastOutputAt = null;
-      // The CLI has ended: nothing it started runs any more.
-      live.background = [];
+      // The CLI has ended: nothing it started runs any more (what still did was stopped with it).
+      if (live.background.some((b) => b.status === "running")) {
+        const now = Date.now();
+        live.background = live.background.map((b) => (b.status === "running" ? { ...b, status: "stopped", endedAt: b.endedAt ?? now } : b));
+      }
       live.compacting = false;
       live.turnEnded = false;
       const index = items.findLastIndex((i) => i.type === "user");

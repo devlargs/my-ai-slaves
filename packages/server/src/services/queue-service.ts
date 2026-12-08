@@ -1755,6 +1755,18 @@ export class QueueService {
     const last = buffer.events.at(-1);
     if (event.kind === "text-delta" && last?.kind === "text-delta") {
       buffer.events[buffer.events.length - 1] = { ...last, text: last.text + event.text };
+    } else if (event.kind === "background-progress") {
+      // Only a background task's latest progress matters: in a run of progress reports (several tasks
+      // report in turn), its earlier one is dropped, so reports can't push real output out of the cap.
+      for (let i = buffer.events.length - 1; i >= 0; i--) {
+        const e = buffer.events[i];
+        if (e?.kind !== "background-progress") break;
+        if (e.id === event.id) {
+          buffer.events.splice(i, 1);
+          break;
+        }
+      }
+      pushCapped(buffer.events, event);
     } else {
       pushCapped(buffer.events, event);
     }

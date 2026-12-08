@@ -100,15 +100,111 @@ describe("ClaudeStreamParser", () => {
       sys({ subtype: "status", status: null }),
     ]);
     expect(events).toEqual([
-      { kind: "background", id: "a1", description: "Mine chunk 00", done: false },
-      { kind: "background", id: "a2", description: "Explore repo", done: false },
-      { kind: "background", id: "a1", description: "Mine chunk 00", done: true },
-      { kind: "background", id: "a2", description: "Explore repo", done: true },
-      { kind: "background", id: "b1", description: "npm run dev", done: false },
-      { kind: "background", id: "b1", description: "npm run dev", done: true },
+      { kind: "background", id: "a1", description: "Mine chunk 00", done: false, taskType: "other" },
+      { kind: "background", id: "a2", description: "Explore repo", done: false, taskType: "other" },
+      { kind: "background", id: "a1", description: "Mine chunk 00", done: true, taskType: "other", status: "completed" },
+      { kind: "background", id: "a2", description: "Explore repo", done: true, taskType: "other", status: "stopped" },
+      { kind: "background", id: "b1", description: "npm run dev", done: false, taskType: "command" },
+      { kind: "background", id: "b1", description: "npm run dev", done: true, taskType: "command" },
       { kind: "compacting", on: true },
       { kind: "compacting", on: false },
     ]);
+  });
+
+  describe("background tasks' progress and activity", () => {
+    const sys = (fields: Record<string, unknown>) => ({ type: "system", session_id: "s1", uuid: "u", ...fields });
+    const agentCall = { type: "assistant", message: { content: [{ type: "tool_use", id: "call1", name: "Agent", input: { description: "Find bugs", prompt: "look" } }] }, parent_tool_use_id: null };
+    const subText = (text: string, extra: Record<string, unknown> = { agent_id: "a1" }) => ({ type: "assistant", message: { content: [{ type: "text", text }] }, parent_tool_use_id: "call1", ...extra });
+    const subTool = { type: "assistant", message: { content: [{ type: "tool_use", id: "g1", name: "Grep", input: { pattern: "TODO" } }] }, parent_tool_use_id: "call1", agent_id: "a1" };
+    const subResult = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "g1", content: "a.ts:1" }] }, parent_tool_use_id: "call1", agent_id: "a1" };
+
+    it("sends a backgrounded subagent's kind, progress, messages, tool calls and how it ended", () => {
+      const p = new ClaudeStreamParser("auto");
+      const events = lines(p, [
+        agentCall,
+        sys({ subtype: "task_started", task_id: "a1", tool_use_id: "call1", description: "Find bugs", is_backgrounded: true }),
+        subText("Looking"),
+        subTool,
+        subResult,
+        sys({ subtype: "task_progress", task_id: "a1", description: "Find bugs", last_tool_name: "Grep", usage: { total_tokens: 12400, tool_uses: 7, duration_ms: 5000 } }),
+        // The same report again: nothing new to send.
+        sys({ subtype: "task_progress", task_id: "a1", description: "Find bugs", last_tool_name: "Grep", usage: { total_tokens: 12400, tool_uses: 7, duration_ms: 5000 } }),
+        sys({ subtype: "task_notification", task_id: "a1", status: "completed", output_file: "/tmp/x", summary: "Found 2 bugs" }),
+        // After it ended: nothing more.
+        subText("late"),
+      ]);
+      expect(events).toEqual([
+        { kind: "tool-start", callId: "call1", tool: "Agent", summary: "Find bugs" },
+        { kind: "background", id: "a1", description: "Find bugs", done: false, taskType: "agent" },
+        { kind: "background-activity", id: "a1", event: { kind: "message", text: "Looking" } },
+        { kind: "background-activity", id: "a1", event: { kind: "tool-start", callId: "g1", tool: "Grep", summary: "TODO" } },
+        { kind: "background-activity", id: "a1", event: { kind: "tool-end", callId: "g1", ok: true, summary: "a.ts:1" } },
+        { kind: "background-progress", id: "a1", lastTool: "Grep", tokens: 12400, toolUses: 7, durationMs: 5000 },
+        { kind: "background", id: "a1", description: "Find bugs", done: true, taskType: "agent", status: "completed", summary: "Found 2 bugs" },
+      ]);
+    });
+
+    it("sends what a subagent did in the foreground once it's moved to the background", () => {
+      const p = new ClaudeStreamParser("auto");
+      const events = lines(p, [
+        agentCall,
+        sys({ subtype: "task_started", task_id: "a1", tool_use_id: "call1", description: "Find bugs" }),
+        // Older CLIs: no agent_id, matched by the Agent call.
+        subText("Before", {}),
+        sys({ subtype: "task_progress", task_id: "a1", usage: { total_tokens: 1, tool_uses: 0, duration_ms: 1 } }),
+        sys({ subtype: "task_updated", task_id: "a1", patch: { is_backgrounded: true } }),
+        subText("After"),
+      ]);
+      expect(events.slice(1)).toEqual([
+        { kind: "background", id: "a1", description: "Find bugs", done: false, taskType: "agent" },
+        { kind: "background-activity", id: "a1", event: { kind: "message", text: "Before" } },
+        { kind: "background-activity", id: "a1", event: { kind: "message", text: "After" } },
+      ]);
+    });
+
+    it("sends nothing for a subagent that stays in the foreground, and keeps subagents out of the main output", () => {
+      const p = new ClaudeStreamParser("auto");
+      const events = lines(p, [
+        agentCall,
+        sys({ subtype: "task_started", task_id: "a1", tool_use_id: "call1", description: "Find bugs" }),
+        subText("Looking"),
+        subTool,
+        subResult,
+        // agent_id without parent_tool_use_id is still the subagent's, not the main thread's.
+        { type: "assistant", message: { content: [{ type: "text", text: "sub" }] }, parent_tool_use_id: null, agent_id: "zz" },
+        sys({ subtype: "task_notification", task_id: "a1", status: "completed", output_file: "", summary: "done" }),
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call1", content: "done" }] }, parent_tool_use_id: null },
+      ]);
+      expect(events.map((e: any) => e.kind)).toEqual(["tool-start", "tool-end"]);
+    });
+
+    it("keeps the newest 300 steps from before a subagent was backgrounded", () => {
+      const p = new ClaudeStreamParser("auto");
+      const events = lines(p, [
+        agentCall,
+        sys({ subtype: "task_started", task_id: "a1", tool_use_id: "call1", description: "Find bugs" }),
+        ...Array.from({ length: 310 }, (_, i) => subText(`m${i}`)),
+        sys({ subtype: "task_updated", task_id: "a1", patch: { is_backgrounded: true } }),
+      ]);
+      const activity = events.filter((e: any) => e.kind === "background-activity") as any[];
+      expect(activity).toHaveLength(300);
+      expect(activity[0].event.text).toBe("m10");
+    });
+
+    it("reports a failed or stopped end, and a later notification's summary after it left the list", () => {
+      const p = new ClaudeStreamParser("auto");
+      const events = lines(p, [
+        sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "npm test" }, { task_id: "a2", task_type: "local_agent", description: "Review" }] }),
+        sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "a2", task_type: "local_agent", description: "Review" }] }),
+        sys({ subtype: "task_notification", task_id: "b1", status: "failed", output_file: "", summary: "exit 1" }),
+        sys({ subtype: "task_updated", task_id: "a2", patch: { status: "failed", error: "boom" } }),
+      ]);
+      expect(events.filter((e: any) => e.done)).toEqual([
+        { kind: "background", id: "b1", description: "npm test", done: true, taskType: "command" },
+        { kind: "background", id: "b1", description: "npm test", done: true, taskType: "command", status: "failed", summary: "exit 1" },
+        { kind: "background", id: "a2", description: "Review", done: true, taskType: "agent", status: "failed", summary: "boom" },
+      ]);
+    });
   });
 
   it("keeps a tool's whole command and output for the full view, only when longer than the preview", () => {
