@@ -127,6 +127,38 @@ design.md         locked visual design system (Hallmark, Coral theme): read befo
   `~/.claude`, `SLAVES_AGY_HOME` replaces `~/.gemini/antigravity-cli`. Real temp git repos, never the user's.
 - Verify CLI flags against the official docs before using them; don't guess.
 
+## React code (packages/web)
+
+Apply these whenever you write, review or refactor web code.
+
+- **File size:** a component file stays under ~200 lines. Past 250 lines, or once it handles more than one concern,
+  split it into a feature folder (the shape `pages/queue/` and `components/git-graph/` already use), kebab-case like
+  the rest of the app:
+
+  ```text
+  pages/<feature>/  (or components/<feature>/)
+  ├── <feature>-page.tsx     layout and composition only (keeps the old export name)
+  ├── use-<feature>.ts       state, effects, event handlers, api calls
+  ├── <feature>.utils.ts     pure helpers: parsing, formatting, validation
+  ├── <feature>.types.ts     types, constants, static option lists
+  └── components/            one focused component per file
+  ```
+- **Separation of concerns:** components are declarative. No business logic or data transforms inline in JSX; no
+  `fetch` in a component: server calls go through `lib/api.ts` from a hook. Stateless logic lives in `*.utils.ts`
+  (or a named pure module like `git-graph/layout.ts`); types, enums and static arrays in `*.types.ts`.
+- **State and props:** no prop drilling past 2 levels: compose with `children` / render props or a small scoped
+  context. Derive values while rendering instead of syncing state with `useEffect`. `useMemo` / `useCallback` only
+  for a measured cost or a memoized child's props.
+- **Types:** never `any` (use `unknown` and narrow). Every component has an explicit props type; exported hooks and
+  utils have explicit return types.
+- **Async states:** every async data flow renders its loading, error and empty state, inline in the view
+  (no toasts or alert banners).
+- **Tests:** web tests run without a DOM (`packages/web/test/`, pure parts only), so every extracted `*.utils.ts`
+  gets a test there; keep a hook thin by moving its decisions (reducers, derivations, validation) into utils.
+- **Refactoring:** before splitting a big file, outline the new file tree; keep every export, prop and behaviour
+  the same (a pure refactor changes no requirement: code-only commit, no OpenSpec change). Split a file that's
+  already too big when you substantively change it rather than growing it further.
+
 ## Commits
 
 - Work on `main` directly. Never create worktrees or feature branches. `git pull` main before starting.
