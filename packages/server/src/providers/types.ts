@@ -1,4 +1,4 @@
-import type { Account, ProviderId, RawLine, SettingsFile, StreamEvent, TokenUsage } from "@my-ai-slaves/shared";
+import type { Account, ProviderId, RawLine, SettingsFile, StreamEvent, TokenUsage, UsageLimits } from "@my-ai-slaves/shared";
 
 export interface SpawnSpec {
   command: string;
@@ -99,6 +99,18 @@ export interface AuthInfo {
   state: "logged-in" | "logged-out" | "unknown";
   email: string | null;
   plan: string | null;
+  /** The subscription's usage windows, when the status check reports them (Antigravity's `agy usage`). */
+  usageLimits?: UsageLimits | null;
+}
+
+/** How a CLI's login runs in the hidden terminal, beyond the defaults (see LoginService). */
+export interface LoginProfile {
+  /** Keys to type once when the screen shows `match` (e.g. picking a menu entry). */
+  autoAnswers?: { match: RegExp; send: string }[];
+  /** The login command doesn't exit once signed in: check the status every this many ms from the start. */
+  pollStatusMs?: number;
+  /** The sign-in page may show a code to paste back into the CLI. */
+  acceptsCode?: boolean;
 }
 
 export interface ProviderAdapter {
@@ -107,6 +119,8 @@ export interface ProviderAdapter {
   prepare?(ctx: AccountContext, settings: SettingsFile): Promise<void>;
   run(input: RunInput, settings: SettingsFile): RunHandle;
   loginCommand(ctx: AccountContext, settings: SettingsFile): SpawnSpec;
-  logoutCommand(ctx: AccountContext, settings: SettingsFile): SpawnSpec;
+  /** null: the CLI has no non-interactive logout, so deleting an account leaves its login alone. */
+  logoutCommand(ctx: AccountContext, settings: SettingsFile): SpawnSpec | null;
+  readonly login?: LoginProfile;
   checkAuth(ctx: AccountContext, settings: SettingsFile): Promise<AuthInfo>;
 }

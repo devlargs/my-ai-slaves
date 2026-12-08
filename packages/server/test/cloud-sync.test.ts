@@ -829,6 +829,7 @@ describe("cloud docs (pure)", () => {
       providers: {
         "claude-code": { binary: "claude", model: "opus", permissionMode: "auto" as const },
         "cursor-agent": { binary: "agent", model: "m", permissionMode: "auto-review" as const, limitPatterns: ["x"] },
+        antigravity: { binary: "agy", model: "g", permissionMode: "skip-permissions" as const, limitPatterns: ["y"] },
       },
       updatedAt: "2026-11-30T10:00:00+08:00",
     };

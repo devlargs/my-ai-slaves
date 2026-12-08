@@ -24,6 +24,11 @@ export interface StreamParser {
   readonly sessionId: string | null;
   /** Tokens used so far, if the CLI reports them; added to the run's result whatever the outcome. */
   readonly usage?: TokenUsage | null;
+  /**
+   * The CLI's final result is in. A CLI still running five seconds later is stopped (its outcome is still
+   * the parser's), for CLIs that may not exit by themselves once their input is done.
+   */
+  readonly settled?: boolean;
   onLine(line: string): StreamEvent[];
   finish(exit: ExitInfo, stderrTail: string): RunResult;
 }
@@ -31,6 +36,8 @@ export interface StreamParser {
 const STDERR_TAIL_BYTES = 4096;
 /** How long a CLI's output may keep arriving after it has exited before the run stops waiting for it. */
 const STDIO_GRACE_MS = 2000;
+/** How long a CLI may keep running after its parser has its final result (StreamParser.settled). */
+export const SETTLED_GRACE_MS = 5000;
 
 export interface Launch {
   command: string;
@@ -98,6 +105,7 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
     stdio: [stdinText === null ? "ignore" : "pipe", "pipe", "pipe"],
   });
 
+  let lingerTimer: ReturnType<typeof setTimeout> | undefined;
   const emitRaw = (raw: RawLine) => {
     for (const cb of rawListeners) cb(raw);
   };
@@ -117,6 +125,9 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
       events = [{ kind: "warning", text: `Could not parse CLI output: ${(error as Error).message}` }];
     }
     for (const event of events) for (const cb of streamListeners) cb(event);
+    if (parser.settled && lingerTimer === undefined) {
+      lingerTimer = setTimeout(() => void terminate(), SETTLED_GRACE_MS);
+    }
   });
   createInterface({ input: child.stderr! }).on("line", (line) => {
     emitRaw({ src: "stderr", line });
@@ -167,6 +178,44 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
     });
   });
 
+  void exited.then(() => clearTimeout(lingerTimer));
+
+  /** SIGINT → SIGTERM after 5s → SIGKILL after 10s (on the server itself for a remote run). Resolves on exit. */
+  const terminate = async (): Promise<void> => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // Remote, stopped before the wrapper announced its pid: wait for it (or the exit), since
+    // signalling only the local ssh doesn't stop the CLI on the server.
+    if (remote && remotePid === null) {
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([pidKnown, exited, new Promise((r) => { waited = setTimeout(r, 5000); })]);
+      clearTimeout(waited);
+      if (child.exitCode !== null || child.signalCode !== null) return;
+    }
+    // Remote: stop the process on the server itself; killing the local ssh alone can leave it running.
+    const signal = (sig: "INT" | "TERM" | "KILL") => {
+      if (remote && remotePid && spec.host) {
+        void runOn(spec.host, "kill", [`-${sig}`, remotePid], null, { timeoutMs: 15_000 }).catch(() => {});
+      } else if (process.platform === "win32" && child.pid) {
+        // No signals there (child.kill ends only the top process, at once): ask the whole tree to
+        // close first, then force it.
+        killWindowsTree(child.pid, sig !== "INT");
+      } else {
+        child.kill(`SIG${sig}`);
+      }
+    };
+    signal("INT");
+    const term = setTimeout(() => signal("TERM"), 5000);
+    const kill = setTimeout(() => signal("KILL"), 10000);
+    const local = setTimeout(() => {
+      if (process.platform === "win32" && child.pid && !remote) killWindowsTree(child.pid, true);
+      else child.kill("SIGKILL");
+    }, 15000);
+    await exited;
+    clearTimeout(term);
+    clearTimeout(kill);
+    clearTimeout(local);
+  };
+
   const done = exited.then((exit): RunResult => {
     if (cancelled) return { outcome: "cancelled", sessionId: parser.sessionId, usage: parser.usage ?? null };
     // It never ran: the task can wait and try again instead of failing.
@@ -193,38 +242,7 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
     done,
     async cancel() {
       cancelled = true;
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      // Remote, cancelled before the wrapper announced its pid: wait for it (or the exit), since
-      // signalling only the local ssh doesn't stop the CLI on the server.
-      if (remote && remotePid === null) {
-        let waited: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([pidKnown, exited, new Promise((r) => { waited = setTimeout(r, 5000); })]);
-        clearTimeout(waited);
-        if (child.exitCode !== null || child.signalCode !== null) return;
-      }
-      // Remote: stop the process on the server itself; killing the local ssh alone can leave it running.
-      const signal = (sig: "INT" | "TERM" | "KILL") => {
-        if (remote && remotePid && spec.host) {
-          void runOn(spec.host, "kill", [`-${sig}`, remotePid], null, { timeoutMs: 15_000 }).catch(() => {});
-        } else if (process.platform === "win32" && child.pid) {
-          // No signals there (child.kill ends only the top process, at once): ask the whole tree to
-          // close first, then force it.
-          killWindowsTree(child.pid, sig !== "INT");
-        } else {
-          child.kill(`SIG${sig}`);
-        }
-      };
-      signal("INT");
-      const term = setTimeout(() => signal("TERM"), 5000);
-      const kill = setTimeout(() => signal("KILL"), 10000);
-      const local = setTimeout(() => {
-        if (process.platform === "win32" && child.pid && !remote) killWindowsTree(child.pid, true);
-        else child.kill("SIGKILL");
-      }, 15000);
-      await exited;
-      clearTimeout(term);
-      clearTimeout(kill);
-      clearTimeout(local);
+      await terminate();
     },
   };
 }

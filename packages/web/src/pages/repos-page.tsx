@@ -2,6 +2,8 @@ import {
   type Committer,
   DEFAULT_ISSUE_TEMPLATE,
   type GithubIssueMode,
+  PROVIDER_SHORT_NAMES,
+  type ProviderId,
   type RemoteHost,
   type Repo,
   type RepoView,
@@ -558,7 +560,7 @@ function RegisterRepoCard({ onRegistered }: { onRegistered: (repo: RepoView) => 
         </form>
         {where === "remote" && (
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Tasks for a remote repo run on that server over SSH, with git and the Claude / Cursor CLI installed and
+            Tasks for a remote repo run on that server over SSH, with git and the Claude / Cursor / Gemini (agy) CLI installed and
             logged in there. Add a matching account under Settings → Accounts (&ldquo;Runs on&rdquo; the host).
           </p>
         )}
@@ -1484,6 +1486,9 @@ function ChainEditor({ repo, onSave }: { repo: Repo; onSave: (chain: string[]) =
  * A remote repo can only use accounts that run on its host. Offer to create them right here:
  * they use the login that's already on the server, so there's nothing else to set up.
  */
+/** A new remote account's label ends with its CLI: `box-claude`, `box-cursor`, `box-gemini`. */
+const LABEL_SUFFIX: Record<ProviderId, string> = { "claude-code": "claude", "cursor-agent": "cursor", antigravity: "gemini" };
+
 function RemoteAccountActions({
   repo,
   chain,
@@ -1496,11 +1501,11 @@ function RemoteAccountActions({
   const accounts = useStore((s) => s.accounts);
   const host = repo.host as string;
   const onHost = accounts.filter((a) => a.host === host);
-  const missing = (["claude-code", "cursor-agent"] as const).filter((p) => !onHost.some((a) => a.provider === p));
+  const missing = (["claude-code", "cursor-agent", "antigravity"] as const).filter((p) => !onHost.some((a) => a.provider === p));
   const [busy, setBusy] = useState<string | null>(null);
 
-  const add = async (provider: "claude-code" | "cursor-agent") => {
-    const base = `${host.split(".")[0]?.toLowerCase().replace(/[^a-z0-9_-]/g, "-") || "remote"}-${provider === "claude-code" ? "claude" : "cursor"}`;
+  const add = async (provider: ProviderId) => {
+    const base = `${host.split(".")[0]?.toLowerCase().replace(/[^a-z0-9_-]/g, "-") || "remote"}-${LABEL_SUFFIX[provider]}`;
     let label = base;
     for (let n = 2; accounts.some((a) => a.id === label); n++) label = `${base}-${n}`;
     setBusy(provider);
@@ -1515,7 +1520,7 @@ function RemoteAccountActions({
       {onHost.length === 0 && (
         <p className="text-xs leading-relaxed text-muted-foreground">
           Tasks for this repo run on <code className="font-mono text-ink-2">{host}</code>, so they need an account that
-          runs there. Your accounts on {thisMachine} can&apos;t be used. It uses the Claude / Cursor login that&apos;s already
+          runs there. Your accounts on {thisMachine} can&apos;t be used. It uses the Claude / Cursor / Gemini login that&apos;s already
           on the server.
         </p>
       )}
@@ -1524,7 +1529,7 @@ function RemoteAccountActions({
           {missing.map((provider) => (
             <Button key={provider} size="sm" variant="outline" disabled={busy !== null} onClick={() => void add(provider)}>
               {busy === provider ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
-              {provider === "claude-code" ? "Claude Code" : "Cursor"} on {host}
+              {PROVIDER_SHORT_NAMES[provider]} on {host}
             </Button>
           ))}
         </div>

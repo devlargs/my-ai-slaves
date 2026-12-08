@@ -179,7 +179,7 @@ export function SkillMenu({
       )}
       <p className="shrink-0 border-t border-rule px-3 py-1.5 text-[11px] text-muted-foreground">
         <kbd className="font-mono">↑↓</kbd> move · <kbd className="font-mono">↵</kbd>/<kbd className="font-mono">tab</kbd> pick ·{" "}
-        <kbd className="font-mono">esc</kbd> close. Claude Code runs it from your message; Cursor ignores it.
+        <kbd className="font-mono">esc</kbd> close. Claude Code runs it from your message; Cursor and Gemini ignore it.
       </p>
     </div>,
     document.body,

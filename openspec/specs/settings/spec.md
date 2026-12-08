@@ -112,3 +112,10 @@ The Account page SHALL show the header "Account" ("Sign in to keep your settings
 #### Scenario: Opening Account
 - **WHEN** the user opens the Account page
 - **THEN** it shows the Account header and the Cloud sync card only
+
+### Requirement: Gemini settings group
+The General section SHALL show a "Gemini (Antigravity)" group only once a Gemini subscription exists, setting the CLI binary (default `agy`), the model (blank = the CLI's default) and the permission mode (auto, accept-edits, skip-permissions; default auto). These settings SHALL be saved in `settings.json` only once they are saved from the page.
+
+#### Scenario: Older settings file
+- **WHEN** `settings.json` has no Gemini settings
+- **THEN** it loads unchanged and Gemini runs with `agy`, no model and auto

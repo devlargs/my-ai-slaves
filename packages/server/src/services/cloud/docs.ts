@@ -73,6 +73,7 @@ export function localDocs(local: LocalData, machineId: string): Map<string, DocD
   const s = local.settings;
   const claude = s.providers["claude-code"];
   const cursor = s.providers["cursor-agent"];
+  const gemini = s.providers.antigravity;
   docs.set("settings/general", {
     basePrompt: s.basePrompt,
     maxParallelTasks: s.maxParallelTasks,
@@ -89,6 +90,17 @@ export function localDocs(local: LocalData, machineId: string): Map<string, DocD
         limitPatterns: cursor.limitPatterns,
         binaries: { [machineId]: cursor.binary },
       },
+      // Only once this machine has Antigravity settings (older files have none).
+      ...(gemini
+        ? {
+            antigravity: {
+              model: gemini.model,
+              permissionMode: gemini.permissionMode,
+              limitPatterns: gemini.limitPatterns,
+              binaries: { [machineId]: gemini.binary },
+            },
+          }
+        : {}),
     },
   });
   docs.set("settings/committers", { committers: s.committers, defaultCommitterId: s.defaultCommitterId });
@@ -215,6 +227,7 @@ const SETTINGS_SHAPES: Record<string, Shape> = {
     providers: {
       "claude-code": { model: true, permissionMode: true, binaries: true },
       "cursor-agent": { model: true, permissionMode: true, limitPatterns: true, binaries: true },
+      antigravity: { model: true, permissionMode: true, limitPatterns: true, binaries: true },
     },
   },
   "settings/committers": { committers: true, defaultCommitterId: true },

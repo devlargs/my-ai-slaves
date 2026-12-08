@@ -35,6 +35,6 @@ const fixtures = resolve(fileURLToPath(new URL("./fixtures", import.meta.url)));
  * A fake CLI to put in Settings: the script itself, or on Windows (which can't start a `.mjs`) the
  * `.cmd` shim beside it, written like npm's so the app runs it with node the way it does real CLIs.
  */
-export function fakeCli(name: "fake-claude" | "fake-cursor"): string {
+export function fakeCli(name: "fake-claude" | "fake-cursor" | "fake-agy"): string {
   return join(fixtures, `${name}${process.platform === "win32" ? ".cmd" : ".mjs"}`);
 }

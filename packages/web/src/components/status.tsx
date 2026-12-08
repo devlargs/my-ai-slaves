@@ -1,4 +1,4 @@
-import type { AccountView } from "@my-ai-slaves/shared";
+import { type AccountView, PROVIDER_NAMES, type ProviderId } from "@my-ai-slaves/shared";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { useNow } from "@/lib/hooks";
 import { cn, formatDuration } from "@/lib/utils";
@@ -65,9 +65,12 @@ export function AccountStatusBadge({ account }: { account: AccountView }) {
 }
 
 export function ProviderLabel({ provider }: { provider: string }) {
+  const full = PROVIDER_NAMES[provider as ProviderId] ?? provider;
+  // Compact: rows keep room for the account's name; the full name (with the CLI) is the tooltip.
+  const short = provider === "antigravity" ? "Gemini" : full;
   return (
-    <span className="font-mono text-[11px] text-muted-foreground">
-      {provider === "claude-code" ? "Claude Code" : provider === "cursor-agent" ? "Cursor Agent" : provider}
+    <span className="font-mono text-[11px] text-muted-foreground" title={full}>
+      {short}
     </span>
   );
 }

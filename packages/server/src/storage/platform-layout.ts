@@ -2,6 +2,7 @@ import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Account,
+  antigravitySettings,
   type AccountsFile,
   type PlatformAccountsFile,
   type PlatformKey,
@@ -249,7 +250,7 @@ export function accountsView(shared: JsonStore<AccountsFile>, own: JsonStore<Pla
 }
 
 const PROVIDERS = ["claude-code", "cursor-agent"] as const;
-const DEFAULT_BINARY = { "claude-code": "claude", "cursor-agent": "agent" } as const;
+const DEFAULT_BINARY = { "claude-code": "claude", "cursor-agent": "agent", antigravity: "agy" } as const;
 
 /** Settings: the CLI commands are this platform's (a Mac's /opt/homebrew/bin/claude means nothing on a PC). */
 export function settingsView(
@@ -267,6 +268,10 @@ export function settingsView(
         const binary = mine.binaries[p] ?? (usable(file.providers[p].binary) ? file.providers[p].binary : DEFAULT_BINARY[p]);
         file.providers[p].binary = binary;
       }
+      // Antigravity's settings are optional (older files have none): only there once saved.
+      const gemini = file.providers.antigravity;
+      if (gemini) gemini.binary = mine.binaries.antigravity ?? (usable(gemini.binary) ? gemini.binary : DEFAULT_BINARY.antigravity);
+      else if (mine.binaries.antigravity) file.providers.antigravity = { ...antigravitySettings(file), binary: mine.binaries.antigravity };
       return file;
     },
     (merged, before, mine) => {
@@ -277,6 +282,13 @@ export function settingsView(
         const shown = mine.binaries[p] ?? (usable(sharedWas) ? sharedWas : DEFAULT_BINARY[p]);
         if (value !== shown || mine.binaries[p]) binaries[p] = value;
         merged.providers[p].binary = sharedWas;
+      }
+      const gemini = merged.providers.antigravity;
+      if (gemini) {
+        const sharedWas = before.providers.antigravity?.binary ?? DEFAULT_BINARY.antigravity;
+        const shown = mine.binaries.antigravity ?? (usable(sharedWas) ? sharedWas : DEFAULT_BINARY.antigravity);
+        if (gemini.binary !== shown || mine.binaries.antigravity) binaries.antigravity = gemini.binary;
+        gemini.binary = sharedWas;
       }
       return { shared: merged, own: { ...mine, binaries } };
     },

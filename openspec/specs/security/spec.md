@@ -55,11 +55,15 @@ The system SHALL start every child process (CLI runs, logins, git, gh, repo scri
 - **AND** a batch file it cannot resolve that way runs with every argument escaped for the Windows command interpreter, and is refused when an argument contains a line break
 
 ### Requirement: Credentials never reach a child process
-Every child process SHALL start with an environment that omits `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and `CURSOR_API_KEY`, so a CLI always bills the subscription it is logged in with.
+Every child process SHALL start with an environment that omits `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CURSOR_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_API_KEY`, so a CLI always bills the subscription it is logged in with.
 
 #### Scenario: API key in the app's environment
 - **WHEN** the app was started with `ANTHROPIC_API_KEY` set and a task runs
 - **THEN** the Claude CLI's environment has no `ANTHROPIC_API_KEY`
+
+#### Scenario: Gemini key in the app's environment
+- **WHEN** the app was started with `GEMINI_API_KEY` set and a task runs on a Gemini account
+- **THEN** the CLI's environment has no `GEMINI_API_KEY`
 
 ### Requirement: The app's own variables never reach a child process
 Every child process (CLI runs, git and its hooks, gh, repo scripts, logins) SHALL start without `NODE_ENV`, `ELECTRON_RUN_AS_NODE`, any `SLAVES_*` variable or the variables npm and Yarn set for the app's own scripts (`npm_*`, `INIT_CWD` and the like), and otherwise SHALL see the app's environment plus only the variables the app adds (for example `CLAUDE_CONFIG_DIR`, `GIT_*` identity).
@@ -138,7 +142,7 @@ The server SHALL refuse a request body over 10 MB (attachment uploads have their
 - **THEN** the request is refused without being handled
 
 ### Requirement: No AI attribution in commits or PRs
-Claude runs SHALL get `--settings` with `attribution: false`, and a local Cursor account's `cli-config.json` SHALL have `attribution.attributeCommitsToAgent` and `attribution.attributePRsToAgent` set to false before each run, so no Co-Authored-By trailer, "Made with" line or PR footer is added. A remote Cursor account's server config SHALL be left as it is.
+Claude runs SHALL get `--settings` with `attribution: false`, and a local Cursor account's `cli-config.json` SHALL have `attribution.attributeCommitsToAgent` and `attribution.attributePRsToAgent` set to false before each run, so no Co-Authored-By trailer, "Made with" line or PR footer is added. A remote Cursor account's server config SHALL be left as it is. The Antigravity CLI has no attribution setting, so none is set for it.
 
 #### Scenario: Claude run arguments
 - **WHEN** a task runs on a Claude account

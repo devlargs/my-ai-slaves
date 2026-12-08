@@ -141,8 +141,9 @@ export function Composer({
 
   const currentRepo = repos?.find((r) => r.id === repo);
   const downRepo = repos?.find((r) => (r.id === repo || extras.includes(r.id)) && r.availability.state === "unreachable");
-  // Model and effort are Claude Code flags: nothing to pick when the task is sent to a Cursor account.
-  const cursorOnly = accounts.find((a) => a.id === account)?.provider === "cursor-agent";
+  // Model and effort are Claude Code flags: nothing to pick when the task is sent to a Cursor or Gemini account.
+  const pickedProvider = accounts.find((a) => a.id === account)?.provider;
+  const cursorOnly = pickedProvider === "cursor-agent" || pickedProvider === "antigravity";
   const modelOptions = [
     { value: DEFAULT_PICK, label: "Default model" },
     ...CLAUDE_MODEL_ALIASES.map((m) => ({ value: m as string, label: capitalize(m) })),
@@ -284,8 +285,8 @@ export function Composer({
               className="flex max-w-full min-w-0 gap-1.5"
               title={
                 cursorOnly
-                  ? "Model and effort are Claude Code options. Cursor uses the model from Settings."
-                  : "Model and effort for this task's Claude Code runs. Cursor accounts use the model from Settings."
+                  ? `Model and effort are Claude Code options. ${pickedProvider === "antigravity" ? "Gemini" : "Cursor"} uses the model from Settings.`
+                  : "Model and effort for this task's Claude Code runs. Cursor and Gemini accounts use the model from Settings."
               }
             >
               <Select

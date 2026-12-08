@@ -5,7 +5,9 @@ import {
   AccountLabel,
   type AccountView,
   formatLocalIso,
+  PROVIDER_SHORT_NAMES,
   type ProviderId,
+  SINGLE_LOGIN_PROVIDERS,
   type UsageLimits,
 } from "@my-ai-slaves/shared";
 import type { AdapterRegistry } from "../providers";
@@ -18,6 +20,17 @@ import type { DataStores } from "../storage/data-stores";
 import { effectiveStatus } from "./account-router";
 import { badRequest, type Broadcaster, conflict, notFound } from "./common";
 import { reorderWithin } from "./visibility";
+
+/** A server's own command for each CLI (servers often only have Cursor's older `cursor-agent` name). */
+const REMOTE_BINARY: Record<ProviderId, string> = { "claude-code": "claude", "cursor-agent": "cursor-agent", antigravity: "agy" };
+
+/** Why a CLI allows one local account, in the words the refusals use. */
+const SINGLE_LOGIN_WHY: Partial<Record<ProviderId, string>> = {
+  "cursor-agent": "the Cursor CLI keeps its login in one place under a fixed name",
+  antigravity: "the Antigravity CLI keeps its Google login in the system keyring under a fixed name",
+};
+
+const singleLogin = (provider: ProviderId) => SINGLE_LOGIN_PROVIDERS.includes(provider);
 
 /** What cloud sync carries for an account: metadata only, never its login or its status here. */
 export interface SyncedAccountFields {
@@ -166,13 +179,13 @@ export class AccountService {
     const accounts = await this.listRaw();
     // Worded the same whether the taken name is shown or hidden, so it never tells a hidden one exists.
     if (accounts.some((a) => a.id === label)) throw conflict(`The name "${label}" is already taken. Pick another one.`);
-    const cli = provider === "claude-code" ? "Claude Code" : "Cursor";
+    const cli = PROVIDER_SHORT_NAMES[provider];
     if (host && accounts.some((a) => a.host === host && a.provider === provider)) {
       throw conflict(`${host} already has a ${cli} account. It uses the server's own login, so one is enough.`);
     }
-    if (!host && provider === "cursor-agent" && accounts.some((a) => !a.host && a.provider === "cursor-agent")) {
+    if (!host && singleLogin(provider) && accounts.some((a) => !a.host && a.provider === provider)) {
       throw conflict(
-        `Only one Cursor account is supported on ${THIS_MACHINE}: the Cursor CLI keeps its login in one place under a fixed name, so a second account would share the same login.`,
+        `Only one ${cli} account is supported on ${THIS_MACHINE}: ${SINGLE_LOGIN_WHY[provider]}, so a second account would share the same login.`,
       );
     }
 
@@ -192,7 +205,7 @@ export class AccountService {
       configDir,
       // On a server, use its own commands (found via ~/.local/bin); servers often only have the
       // older `cursor-agent` name. Settings' binary is a path on this Mac, so it isn't used there.
-      binary: host ? (provider === "cursor-agent" ? "cursor-agent" : "claude") : null,
+      binary: host ? REMOTE_BINARY[provider] : null,
       status: "unknown",
       limitedUntil: null,
       lastLimitReason: null,
@@ -275,7 +288,8 @@ export class AccountService {
     const configDir = this.configDirOf(account);
     // Remote accounts use the server's own login: removing one from the app never logs the server out.
     if (configDir) {
-      await runToCompletion(adapter.logoutCommand(await this.context(account), settings), 20000);
+      const logout = adapter.logoutCommand(await this.context(account), settings);
+      if (logout) await runToCompletion(logout, 20000);
       await rm(configDir, { recursive: true, force: true });
     }
 
@@ -298,9 +312,9 @@ export class AccountService {
       // A legacy (v0.1.61) block in this file goes the same way as one in cloud.json below.
       for (const a of file.accounts) if (a.blocked !== undefined) delete a.blocked;
     });
-    // The Cursor login here is free again: a synced Cursor account waiting for it can use it.
-    if (gone && !gone.host && gone.provider === "cursor-agent" && !gone.blocked) {
-      unblocked = before.find((a) => a.id !== id && !a.host && a.provider === "cursor-agent" && a.blocked)?.id ?? null;
+    // The single login here is free again: a synced account of that CLI waiting for it can use it.
+    if (gone && !gone.host && singleLogin(gone.provider) && !gone.blocked) {
+      unblocked = before.find((a) => a.id !== id && !a.host && a.provider === gone.provider && a.blocked)?.id ?? null;
     }
     const blocked = Object.fromEntries(
       before.filter((a) => a.id !== id && a.id !== unblocked && a.blocked).map((a) => [a.id, a.blocked as string]),
@@ -335,7 +349,7 @@ export class AccountService {
   /**
    * Cloud sync: create or update an account from another machine's metadata. A new local account
    * gets its own config folder here (built the way create() does) and shows logged out until you
-   * log in on this machine. A second local Cursor account is kept, blocked and logged out.
+   * log in on this machine. A second local Cursor or Gemini account (one login per machine) is kept, blocked and logged out.
    */
   async applySynced(incoming: SyncedAccountFields): Promise<void> {
     const parsed = AccountLabel.safeParse(incoming.id);
@@ -345,16 +359,16 @@ export class AccountService {
     const existing = accounts.find((a) => a.id === incoming.id);
     const stamp = formatLocalIso(this.now());
     let created: Account | null = null;
-    let otherCursor: Account | undefined;
+    let otherSameLogin: Account | undefined;
     if (!existing) {
       let configDir = "";
       if (!incoming.host) {
         await mkdir(join(this.stores.paths.cliConfigDir, incoming.id), { recursive: true });
         configDir = join("cli-config", incoming.id);
       }
-      otherCursor =
-        !incoming.host && incoming.provider === "cursor-agent"
-          ? accounts.find((a) => !a.host && a.provider === "cursor-agent" && !a.blocked)
+      otherSameLogin =
+        !incoming.host && singleLogin(incoming.provider)
+          ? accounts.find((a) => !a.host && a.provider === incoming.provider && !a.blocked)
           : undefined;
       created = {
         id: incoming.id,
@@ -372,8 +386,8 @@ export class AccountService {
         updatedAt: stamp,
       };
     }
-    const blocked = otherCursor
-      ? `Only one Cursor account can log in on ${THIS_MACHINE}: Cursor keeps its login in one place, and "${otherCursor.id}" already uses it. Delete that one here to use this one.`
+    const blocked = otherSameLogin
+      ? `Only one ${PROVIDER_SHORT_NAMES[incoming.provider]} account can log in on ${THIS_MACHINE}: ${PROVIDER_SHORT_NAMES[incoming.provider]} keeps its login in one place, and "${otherSameLogin.id}" already uses it. Delete that one here to use this one.`
       : null;
     if (created && blocked) {
       await this.stores.cloud.update((c) => {
@@ -428,7 +442,7 @@ export class AccountService {
 
   async checkAuth(id: string): Promise<AccountView> {
     const account = await this.get(id);
-    // A second Cursor account on this machine would read the one Cursor login here: never ask.
+    // A second Cursor / Gemini account on this machine would read the one login here: never ask.
     if (account.blocked) {
       this.authInfo.delete(id);
       return this.patch(id, (a) => {
@@ -439,6 +453,7 @@ export class AccountService {
     await this.clearStaleLocks(account);
     const info = await this.adapters[account.provider].checkAuth(await this.context(account), settings);
     const state = info.state;
+    if (info.usageLimits) await this.recordUsageLimits(id, info.usageLimits);
     if (state === "logged-in") this.authInfo.set(id, { email: info.email, plan: info.plan });
     else if (state === "logged-out") this.authInfo.delete(id);
     return this.patch(id, (a) => {

@@ -2,7 +2,14 @@
  * Credentials that would silently override an account's own login
  * (e.g. ANTHROPIC_API_KEY makes `claude -p` bill the API key instead of the subscription).
  */
-export const SCRUBBED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CURSOR_API_KEY"];
+export const SCRUBBED_ENV = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CURSOR_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+];
 
 /**
  * Variables of the app's own process that must not reach anything it starts (CLI runs, git and its

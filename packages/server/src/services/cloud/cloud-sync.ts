@@ -17,6 +17,7 @@ import { hostname as osHostname } from "node:os";
 import {
   type CloudActiveMachine,
   type CloudFile,
+  AntigravitySettings,
   ClaudeCodeSettings,
   type CloudChoice,
   type CloudMachine,
@@ -28,7 +29,7 @@ import {
   type LabelColor,
   LabelColor as LabelColorSchema,
   localMachineName,
-  type ProviderId,
+  ProviderId,
   RepoPrompt,
   SavedPrompt,
   type SettingsFile,
@@ -1153,6 +1154,17 @@ export class CloudSync {
           binary: binary("cursor-agent", CursorAgentSettings.parse({}).binary),
         }),
       };
+      const gemini = g.providers.antigravity;
+      const geminiHere = current.providers.antigravity;
+      if (gemini) {
+        const parsed = AntigravitySettings.safeParse({
+          model: gemini.model,
+          permissionMode: gemini.permissionMode,
+          limitPatterns: gemini.limitPatterns,
+          binary: binary("antigravity", AntigravitySettings.parse({}).binary),
+        });
+        next.providers.antigravity = parsed.success ? parsed.data : geminiHere;
+      } else if (geminiHere) next.providers.antigravity = geminiHere;
     } else return;
     await saveSettings(this.deps.stores, next as Omit<SettingsFile, "updatedAt">);
   }
@@ -1233,7 +1245,7 @@ export class CloudSync {
 const SyncedAccount = z.object({
   id: z.string(),
   label: z.string(),
-  provider: z.enum(["claude-code", "cursor-agent"]),
+  provider: ProviderId,
   host: z.string().min(1).nullable().default(null),
   binary: z.string().min(1).nullable().default(null),
   hidden: z.boolean().default(false),
@@ -1285,6 +1297,14 @@ const SyncedGeneral = z.object({
           limitPatterns: z.array(z.string()).default([]),
         })
         .prefault({}),
+      // No default: a document from a machine without Antigravity settings keeps this machine's.
+      antigravity: z
+        .object({
+          model: z.string().min(1).nullable().default(null),
+          permissionMode: z.string().optional(),
+          limitPatterns: z.array(z.string()).default([]),
+        })
+        .optional(),
     })
     .prefault({}),
 });

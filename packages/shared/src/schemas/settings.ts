@@ -17,6 +17,16 @@ export const CursorAgentSettings = z.object({
   limitPatterns: z.array(z.string()).default([]),
 });
 
+export const AntigravitySettings = z.object({
+  binary: z.string().min(1).default("agy"),
+  model: z.string().min(1).nullable().default(null),
+  /** auto: `--mode auto`; accept-edits: `--mode accept-edits`; skip-permissions: `--dangerously-skip-permissions`. */
+  permissionMode: z.enum(["auto", "accept-edits", "skip-permissions"]).default("auto"),
+  /** Case-insensitive regexes matched against the run's error. Empty = use the built-in starter list. */
+  limitPatterns: z.array(z.string()).default([]),
+});
+export type AntigravitySettings = z.infer<typeof AntigravitySettings>;
+
 /** A saved git identity (Settings page); repos pick one to commit as. */
 export const Committer = z.object({
   id: z.string().min(1).max(100),
@@ -58,8 +68,15 @@ export const SettingsFile = z.object({
     .object({
       "claude-code": ClaudeCodeSettings.prefault({}),
       "cursor-agent": CursorAgentSettings.prefault({}),
+      /** Added with the Antigravity CLI: no default, so older files load unchanged (see antigravitySettings). */
+      antigravity: AntigravitySettings.optional(),
     })
     .prefault({}),
   updatedAt: timestampNow(),
 });
 export type SettingsFile = z.infer<typeof SettingsFile>;
+
+/** The Antigravity settings, with their defaults when the file has none yet. */
+export function antigravitySettings(settings: Pick<SettingsFile, "providers">): AntigravitySettings {
+  return settings.providers.antigravity ?? AntigravitySettings.parse({});
+}

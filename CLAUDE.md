@@ -6,7 +6,8 @@ Guidance for Claude Code when working in this repository: how to work here. **Wh
 ## What this is
 
 **My AI Slaves**: a local web app, also packaged as an Electron desktop app for **macOS and Windows**, that
-queues AI coding tasks and runs them through the Claude Code CLI and the Cursor Agent CLI, falling back across
+queues AI coding tasks and runs them through the Claude Code CLI, the Cursor Agent CLI and the Antigravity CLI
+(`agy`, Gemini / Google AI Pro), falling back across
 several logged-in subscriptions. Start with `openspec/specs/task-queue` and `task-run`; `openspec list --specs`
 lists every capability.
 
@@ -56,7 +57,7 @@ packages/shared   zod schemas for every .data file and every REST request body (
                   validates with them, the web app uses their inferred types) + REST/WS contract types (api.ts, ws.ts, stream.ts)
 packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with tsx)
   src/storage     JsonStore, ActivityLog, AttachmentStore, platform layout, carry (unknown fields kept). The only code that touches .data/.
-  src/providers   one ProviderAdapter per CLI: claude-code/, cursor-agent/ (args, stream parser, limit detection)
+  src/providers   one ProviderAdapter per CLI: claude-code/, cursor-agent/, antigravity/ (args, stream parser, limit detection)
   src/services    QueueService (scheduler, runs, fallback, replies, review; what a run sends is the pure planRun in
                   run-plan.ts), PromptAssembler, AccountRouter (pure) + AccountService, RepoService, RepoActions (commit
                   graph actions), RepoWatcher, ScriptService + script-ports.ts, GithubIssueWatcher, repo-skills.ts +
@@ -123,7 +124,7 @@ design.md         locked visual design system (Hallmark, Coral theme): read befo
   `max-lg:` / `lg:` variants; a row of actions wraps as a group and its labels never wrap.
 - **Tests:** fake CLIs (`test/fixtures/fake-*.mjs`, `.cmd` shims on Windows), `fake-ssh.mjs` (`SLAVES_SSH_BIN`) runs
   remote commands locally, `memory-cloud.ts` stands in for Firebase, `SLAVES_CLAUDE_HOME` points at an empty
-  `~/.claude`. Real temp git repos, never the user's.
+  `~/.claude`, `SLAVES_AGY_HOME` replaces `~/.gemini/antigravity-cli`. Real temp git repos, never the user's.
 - Verify CLI flags against the official docs before using them; don't guess.
 
 ## Commits

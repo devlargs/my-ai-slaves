@@ -1,12 +1,13 @@
-import type {
-  AccountView,
-  Committer,
-  DataFileRecovery,
-  ProviderId,
-  Settings,
-  SshHosts,
-  UpdateSettingsRequest,
-  Visibility,
+import {
+  type AccountView,
+  antigravitySettings,
+  type Committer,
+  type DataFileRecovery,
+  type ProviderId,
+  type Settings,
+  type SshHosts,
+  type UpdateSettingsRequest,
+  type Visibility,
 } from "@my-ai-slaves/shared";
 import {
   ArrowUpRightIcon,
@@ -55,7 +56,7 @@ export function SettingsPage() {
     <div className={pageColumn}>
       <PageHeader
         title="Settings"
-        description="Log in your Claude and Cursor accounts, and set what every task starts with."
+        description="Log in your Claude, Cursor and Gemini accounts, and set what every task starts with."
       />
       <AccountsCard />
       <CommittersCard />
@@ -347,8 +348,10 @@ function AccountsCard() {
   const [hosts, setHosts] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const remoteHost = runsOn === THIS_MAC ? null : runsOn;
-  // This Mac: one Cursor account (Keychain). A host: one account per CLI (it uses the server's login).
+  // This Mac: one Cursor and one Gemini account (each keeps one login in the keychain). A host: one account per CLI
+  // (it uses the server's login).
   const hasCursor = accounts.some((a) => (a.host ?? null) === remoteHost && a.provider === "cursor-agent");
+  const hasGemini = accounts.some((a) => (a.host ?? null) === remoteHost && a.provider === "antigravity");
 
   useEffect(() => {
     void api
@@ -358,8 +361,8 @@ function AccountsCard() {
   }, []);
 
   useEffect(() => {
-    if (hasCursor && provider === "cursor-agent") setProvider("claude-code");
-  }, [hasCursor, provider]);
+    if ((hasCursor && provider === "cursor-agent") || (hasGemini && provider === "antigravity")) setProvider("claude-code");
+  }, [hasCursor, hasGemini, provider]);
 
   const labelValid = LABEL_RE.test(label);
 
@@ -444,6 +447,7 @@ function AccountsCard() {
               options={[
                 { value: "claude-code", label: "Claude Code" },
                 { value: "cursor-agent", label: "Cursor Agent", disabled: hasCursor },
+                { value: "antigravity", label: "Gemini (Antigravity)", disabled: hasGemini },
               ]}
             />
           </div>
@@ -453,14 +457,15 @@ function AccountsCard() {
           <p className="w-full text-[11px] text-muted-foreground">
             {remoteHost ? (
               <>
-                Runs tasks on <code className="font-mono">{remoteHost}</code> over SSH with whatever Claude / Cursor login is
+                Runs tasks on <code className="font-mono">{remoteHost}</code> over SSH with whatever Claude / Cursor / Gemini login is
                 already on that server. Use it in the chains of repos on that host.
               </>
             ) : (
               <>
                 Labels: lowercase letters, digits, <code>_</code> and <code>-</code>. Each Claude account gets its own
-                config folder so logins don&apos;t collide. Only one Cursor account is supported on {thisMachine}: the Cursor
-                CLI keeps its login in one place, shared by every config folder.
+                config folder so logins don&apos;t collide. Only one Cursor and one Gemini account are supported on{" "}
+                {thisMachine}: the Cursor and Antigravity (<code className="font-mono">agy</code>) CLIs each keep their login in
+                one place, shared by every config folder.
               </>
             )}
           </p>
@@ -564,6 +569,14 @@ function AccountRow({
               <p>
                 This removes it from the app and from every repo&apos;s chain. The login on{" "}
                 <code className="font-mono text-xs">{account.host}</code> is left as it is.
+              </p>
+            ) : account.provider === "antigravity" ? (
+              <p>
+                This deletes its config folder <code className="font-mono text-xs">{account.configDir}</code> and removes it
+                from every repo&apos;s chain. The Antigravity CLI has no logout command, so{" "}
+                <code className="font-mono text-xs">agy</code> stays signed in on this {MACHINE}: to sign out, run{" "}
+                <code className="font-mono text-xs">agy</code> and type <code className="font-mono text-xs">/logout</code>.
+                It can&apos;t be deleted while a task is running on it.
               </p>
             ) : (
               <p>
@@ -874,6 +887,7 @@ function GeneralSettingsCard() {
   const accounts = useStore((s) => s.accounts);
   const hasClaude = accounts.some((a) => a.provider === "claude-code");
   const hasCursorAccount = accounts.some((a) => a.provider === "cursor-agent");
+  const hasGemini = accounts.some((a) => a.provider === "antigravity");
 
   // Settings pulled from another machine (cloud sync) show at once, unless you have unsaved edits
   // here: those stay (e.g. made before this machine got locked, still there after Take over here).
@@ -896,6 +910,8 @@ function GeneralSettingsCard() {
 
   const claude = draft.providers["claude-code"];
   const cursor = draft.providers["cursor-agent"];
+  // Saved only once edited here (older settings files have none).
+  const gemini = antigravitySettings(draft);
   const dirty = generalDirty(data, draft);
 
   const set = (patch: Partial<UpdateSettingsRequest>) => setDraft({ ...draft, ...patch });
@@ -903,6 +919,8 @@ function GeneralSettingsCard() {
     set({ providers: { ...draft.providers, "claude-code": { ...claude, ...patch } } });
   const setCursor = (patch: Partial<typeof cursor>) =>
     set({ providers: { ...draft.providers, "cursor-agent": { ...cursor, ...patch } } });
+  const setGemini = (patch: Partial<typeof gemini>) =>
+    set({ providers: { ...draft.providers, antigravity: { ...gemini, ...patch } } });
 
   const save = async () => {
     setBusy(true);
@@ -1036,7 +1054,7 @@ function GeneralSettingsCard() {
           </label>
         </div>
 
-        {(hasClaude || hasCursorAccount) && (
+        {(hasClaude || hasCursorAccount || hasGemini) && (
         <div className="grid gap-4 sm:grid-cols-2">
           {hasClaude && (
           <fieldset className="flex flex-col gap-2.5 rounded-lg border border-rule p-3.5">
@@ -1081,6 +1099,30 @@ function GeneralSettingsCard() {
                 { value: "auto-review", label: "auto-review" },
                 { value: "allowlist", label: "allowlist" },
                 { value: "force", label: "force (run everything)" },
+              ]}
+            />
+          </fieldset>
+          )}
+          {hasGemini && (
+          <fieldset className="flex flex-col gap-2.5 rounded-lg border border-rule p-3.5">
+            <legend className="px-1 text-xs font-semibold">Gemini (Antigravity)</legend>
+            <Label>Binary</Label>
+            <Input value={gemini.binary} onChange={(e) => setGemini({ binary: e.target.value })} className="font-mono text-xs" />
+            <Label>Model (blank = CLI default)</Label>
+            <Input
+              value={gemini.model ?? ""}
+              onChange={(e) => setGemini({ model: e.target.value.trim() ? e.target.value : null })}
+              placeholder="CLI default (agy models lists them)"
+              className="font-mono text-xs"
+            />
+            <Label>Permission mode</Label>
+            <Select
+              value={gemini.permissionMode}
+              onValueChange={(v) => setGemini({ permissionMode: v as typeof gemini.permissionMode })}
+              options={[
+                { value: "auto", label: "auto" },
+                { value: "accept-edits", label: "accept-edits" },
+                { value: "skip-permissions", label: "skip-permissions (run everything)" },
               ]}
             />
           </fieldset>

@@ -4,7 +4,8 @@ schema: spec-driven
 # conventions, commits) is in CLAUDE.md; what the app does is in openspec/specs/.
 context: |
   My AI Slaves: a local web app, also an Electron desktop app, that queues AI coding tasks and runs them
-  through the Claude Code and Cursor Agent CLIs, falling back across logged-in subscriptions. TypeScript
+  through the Claude Code, Cursor Agent and Antigravity (Gemini) CLIs, falling back across logged-in
+  subscriptions. TypeScript
   monorepo: packages/shared (zod schemas), server (Fastify + node-pty), web (React + Tailwind), desktop
   (Electron). Single user, one active computer at a time; data is JSON files in .data/.
   - Every behaviour must work on macOS and Windows (Linux is not supported yet); designs and tasks cover both.

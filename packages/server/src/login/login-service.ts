@@ -39,6 +39,8 @@ interface Session {
   submitted: { code: string; before: string; after: string } | null;
   /** A Cursor account on an SSH host: never status-checked, so its login command's exit code is the result. */
   exitDecides: boolean;
+  /** The adapter's auto answers not given yet (each is typed once, when its text shows). */
+  pendingAnswers: { match: RegExp; send: string }[];
   timers: NodeJS.Timeout[];
 }
 
@@ -83,7 +85,9 @@ export class LoginService {
     }
 
     const settings = await this.stores.settings.read();
-    const spec = this.adapters[account.provider].loginCommand(await this.accounts.context(account), settings);
+    const adapter = this.adapters[account.provider];
+    const profile = adapter.login ?? {};
+    const spec = adapter.loginCommand(await this.accounts.context(account), settings);
     // Remote accounts log in on the server through `ssh -tt`, so the CLI still sees a terminal.
     let launch: ReturnType<typeof resolveSpawn>;
     try {
@@ -113,7 +117,7 @@ export class LoginService {
         provider: account.provider,
         status: "starting",
         url: null,
-        acceptsCode: account.provider === "claude-code",
+        acceptsCode: account.provider === "claude-code" || profile.acceptsCode === true,
         message: "Starting the login…",
         email: null,
         output: "",
@@ -123,6 +127,7 @@ export class LoginService {
       raw: "",
       submitted: null,
       exitDecides: account.provider === "cursor-agent" && !!account.host,
+      pendingAnswers: [...(profile.autoAnswers ?? [])],
       timers: [],
     };
     this.sessions.set(session.state.loginId, session);
@@ -133,6 +138,8 @@ export class LoginService {
       void this.onExit(session, exitCode);
     });
     session.timers.push(setTimeout(() => this.finish(session, "failed", "Timed out. Start the login again."), LOGIN_TIMEOUT_MS));
+    // A CLI that keeps running once signed in (Antigravity): its status says when the login is done.
+    if (profile.pollStatusMs) this.pollWhileOpen(session, profile.pollStatusMs);
 
     this.publish(session);
     return session.state;
@@ -195,6 +202,11 @@ export class LoginService {
     const output = text.slice(-OUTPUT_TAIL);
 
     if (session.submitted) session.submitted.after = (session.submitted.after + data).slice(-100_000);
+    const answer = session.pendingAnswers.find((a) => a.match.test(text));
+    if (answer && session.alive) {
+      session.pendingAnswers = session.pendingAnswers.filter((a) => a !== answer);
+      session.pty.write(answer.send);
+    }
     const rejected = session.state.status === "verifying" ? this.rejection(session) : null;
     if (rejected !== null) {
       // Asked for the code again after an error: the one we sent was turned down.
@@ -245,6 +257,32 @@ export class LoginService {
       if (Date.now() - startedAt < VERIFY_POLL_LIMIT_MS) session.timers.push(setTimeout(() => void tick(), VERIFY_POLL_MS));
     };
     session.timers.push(setTimeout(() => void tick(), VERIFY_POLL_MS));
+  }
+
+  /**
+   * The login command keeps running once signed in: check the status every `everyMs` until it says logged in, then
+   * finish (which stops the CLI). Stops with the session.
+   */
+  private pollWhileOpen(session: Session, everyMs: number): void {
+    let checking = false;
+    const tick = async () => {
+      if (isFinal(session.state.status)) return;
+      if (!checking && session.state.status !== "verifying") {
+        checking = true;
+        try {
+          if (await this.isLoggedIn(session)) {
+            if (!isFinal(session.state.status)) {
+              this.finish(session, "success", session.state.email ? `Logged in as ${session.state.email}.` : "Logged in.");
+            }
+            return;
+          }
+        } finally {
+          checking = false;
+        }
+      }
+      if (!isFinal(session.state.status)) session.timers.push(setTimeout(() => void tick(), everyMs));
+    };
+    session.timers.push(setTimeout(() => void tick(), everyMs));
   }
 
   /**

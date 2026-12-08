@@ -57,6 +57,8 @@ export const PlatformSettingsFile = z.object({
     .object({
       "claude-code": z.string().min(1).nullable().default(null),
       "cursor-agent": z.string().min(1).nullable().default(null),
+      /** No default: older files load unchanged. */
+      antigravity: z.string().min(1).nullable().optional(),
     })
     .default({ "claude-code": null, "cursor-agent": null }),
 });
