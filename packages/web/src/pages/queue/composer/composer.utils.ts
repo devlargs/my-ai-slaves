@@ -6,6 +6,7 @@ import {
   type RepoView,
   TASK_EFFORTS,
   type TaskEffort,
+  type TaskMode,
 } from "@my-ai-slaves/shared";
 import { CHAIN, DEFAULT_PICK } from "../drafts";
 import { EFFORT_LABELS, type PickOption } from "./composer.types";
@@ -80,6 +81,23 @@ export function extraPromptIds(extras: string[], tickedFor: (repo: string) => st
       return ids ? [[r, ids]] : [];
     }),
   );
+}
+
+type ComposerContent = {
+  setMessage: (text: string) => void;
+  files: { clear: () => void };
+  bound: { setIds: (ids: string[]) => void };
+  repoSets: { resetToDefaults: () => void };
+  setMode: (mode: TaskMode) => void;
+};
+
+/** Back to a new task, after queueing or closing a draft. The repo, account, model and effort picks stay. */
+export function emptyComposer({ setMessage, files, bound, repoSets, setMode }: ComposerContent): void {
+  setMessage("");
+  files.clear();
+  bound.setIds([]);
+  repoSets.resetToDefaults();
+  setMode("auto");
 }
 
 /** The preview's layer badges: the optional layers only when they're included. */

@@ -1,9 +1,10 @@
 import type { AccountView, RepoView } from "@my-ai-slaves/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   accountOptions,
   capitalize,
   effortOptions,
+  emptyComposer,
   extraPromptIds,
   modelOptions,
   modelTitle,
@@ -24,6 +25,22 @@ describe("composer utils", () => {
     expect(parseEffort("high")).toBe("high");
     expect(parseEffort("bogus")).toBe(DEFAULT_PICK);
     expect(parseEffort(null)).toBe(DEFAULT_PICK);
+  });
+
+  it("empties the composer: message, files, prompts and mode", () => {
+    const parts = {
+      setMessage: vi.fn(),
+      files: { clear: vi.fn() },
+      bound: { setIds: vi.fn() },
+      repoSets: { resetToDefaults: vi.fn() },
+      setMode: vi.fn(),
+    };
+    emptyComposer(parts);
+    expect(parts.setMessage).toHaveBeenCalledWith("");
+    expect(parts.files.clear).toHaveBeenCalled();
+    expect(parts.bound.setIds).toHaveBeenCalledWith([]);
+    expect(parts.repoSets.resetToDefaults).toHaveBeenCalled();
+    expect(parts.setMode).toHaveBeenCalledWith("auto");
   });
 
   it("drops repos without a folder on this machine", () => {

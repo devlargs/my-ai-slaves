@@ -34,7 +34,7 @@ export function Composer({ editingDraft, onEditingDraftChange }: ComposerProps) 
       <DropZone attachments={files}>
         <div className="rounded-lg border border-rule-strong bg-surface transition-[border-color,box-shadow] duration-150 focus-within:border-signal/60 focus-within:ring-3 focus-within:ring-signal/10">
           <ComposerPickers picks={c} repos={repos} />
-          {editingDraft && <EditingDraftBar title={editingDraft.title} onStop={() => onEditingDraftChange(null)} />}
+          {editingDraft && <EditingDraftBar title={editingDraft.title} onClose={c.closeDraft} />}
           {bound.ids.length + repoSets.count > 0 && (
             <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">
               <BoundPromptChips sections={c.sections} />

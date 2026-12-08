@@ -17,7 +17,7 @@ import { useApi } from "@/lib/hooks";
 import { clearPastes } from "@/lib/pasted-text";
 import { storageGet, storageRemove, storageSet } from "@/lib/utils";
 import { CHAIN, COMPOSER_DRAFT, DEFAULT_PICK, draftKey, readMessage, unsendableReason } from "../drafts";
-import { extraPromptIds, usableRepos } from "./composer.utils";
+import { emptyComposer, extraPromptIds, usableRepos } from "./composer.utils";
 import { type ComposerPicks, useComposerPicks } from "./use-composer-picks";
 import { useLoadDraft } from "./use-load-draft";
 
@@ -46,6 +46,7 @@ export interface ComposerState extends ComposerPicks {
   chainEmpty: boolean | undefined;
   canSend: boolean;
   submit: (asDraft?: boolean) => Promise<void>;
+  closeDraft: () => void;
 }
 
 /** The composer: what is being written, with what, and queueing it (or saving it as a draft). */
@@ -94,6 +95,13 @@ export function useComposer(editingDraft: TaskView | null, onEditingDraftChange:
 
   useLoadDraft({ editingDraft, picks, setMessage, files, bound, repoSets, input });
 
+  const empty = () => emptyComposer({ setMessage, files, bound, repoSets, setMode: picks.setMode });
+  /** Stop editing the loaded draft: it stays in the queue as saved, and unsaved edits go with the composer's content. */
+  const closeDraft = () => {
+    onEditingDraftChange(null);
+    empty();
+  };
+
   const submit = async (asDraft = false) => {
     const message = readMessage(input, COMPOSER_DRAFT);
     if (!repo || !canSend || (!message.trim() && files.ids.length === 0 && !boundContent)) return;
@@ -122,11 +130,7 @@ export function useComposer(editingDraft: TaskView | null, onEditingDraftChange:
     setBusy(false);
     if (task) {
       onEditingDraftChange(null);
-      setMessage("");
-      files.clear();
-      bound.setIds([]);
-      repoSets.resetToDefaults();
-      picks.setMode("auto");
+      empty();
     }
   };
 
@@ -155,5 +159,6 @@ export function useComposer(editingDraft: TaskView | null, onEditingDraftChange:
     chainEmpty,
     canSend,
     submit,
+    closeDraft,
   };
 }
