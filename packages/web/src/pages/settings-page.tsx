@@ -4,6 +4,7 @@ import {
   type Committer,
   type DataFileRecovery,
   type ProviderId,
+  type RepoView,
   type Settings,
   type SshHosts,
   type UpdateSettingsRequest,
@@ -34,6 +35,7 @@ import { SortableList } from "@/components/sortable-list";
 import { AccountStatusBadge, ProviderLabel } from "@/components/status";
 import { LoginDialog } from "@/components/login-dialog";
 import { PageHeader } from "@/components/page-header";
+import { mergeShownOrder, usedAccountIds } from "@/lib/account-usage";
 import { pageColumn } from "@/lib/page-column";
 import { UsageLimitBars } from "@/components/usage-limits";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
@@ -347,6 +349,17 @@ function AccountsCard() {
   const [runsOn, setRunsOn] = useState<string>(THIS_MAC);
   const [hosts, setHosts] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  // Accounts no usable repo chains are folded; ones added here stay shown.
+  const { data: repos } = useApi<RepoView[]>(() => api.getRepos(), [], "repos");
+  const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
+  const [showUnused, setShowUnused] = useState(false);
+  const used = usedAccountIds(
+    accounts.map((a) => a.id),
+    repos,
+    added,
+  );
+  const unusedCount = accounts.length - used.size;
+  const shown = showUnused ? accounts : accounts.filter((a) => used.has(a.id));
   const remoteHost = runsOn === THIS_MAC ? null : runsOn;
   // This Mac: one Cursor and one Gemini account (each keeps one login in the keychain). A host: one account per CLI
   // (it uses the server's login).
@@ -373,15 +386,20 @@ function AccountsCard() {
     setBusy(false);
     if (account) {
       setLabel("");
+      setAdded((prev) => new Set([...prev, account.id]));
       await refreshAccounts();
       // Remote accounts use the server's existing login; local ones log in now.
       if (!account.host) setLoginFor(account.id);
     }
   };
 
-  const reorder = async (ids: string[]) => {
+  const reorder = async (shownIds: string[]) => {
     const previous = getState().accounts;
     const byId = new Map(previous.map((a) => [a.id, a]));
+    const ids = mergeShownOrder(
+      previous.map((a) => a.id),
+      shownIds,
+    );
     setAccounts(ids.map((id) => byId.get(id)).filter((a): a is AccountView => Boolean(a)));
     if ((await attempt(api.orderAccounts(ids))) === undefined) setAccounts(previous);
   };
@@ -397,13 +415,18 @@ function AccountsCard() {
           <p className="text-[13px] text-muted-foreground">No accounts yet. Add one below and log in.</p>
         ) : (
           <SortableList
-            items={accounts}
+            items={shown}
             getId={(a) => a.id}
             onReorder={(ids) => void reorder(ids)}
             renderItem={(account, handle) => (
               <AccountRow account={account} handle={handle} onLogin={() => setLoginFor(account.id)} />
             )}
           />
+        )}
+        {unusedCount > 0 && (
+          <Button variant="ghost" size="sm" className="self-start" onClick={() => setShowUnused((v) => !v)}>
+            {showUnused ? "Hide unused" : `Show ${unusedCount} not used by any repo`}
+          </Button>
         )}
 
         <form
