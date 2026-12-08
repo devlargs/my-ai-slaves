@@ -383,3 +383,11 @@ many marks show it. A "no picture" answer or a failed request SHALL be asked aga
 #### Scenario: Author without a picture redrawn
 - **WHEN** the server answered "no picture" for an author and their commits are drawn again a minute later
 - **THEN** the marks keep the initials and no avatar request is made
+
+### Requirement: Commit body as markdown
+The details panel SHALL render a commit's body as markdown the same way the task view renders replies (tables, lists,
+links, code; no raw HTML, no remote images; text too complex to parse is shown plain).
+
+#### Scenario: Markdown body
+- **WHEN** a commit's body holds a markdown table of package updates with links
+- **THEN** the panel shows a table with clickable links, not the raw pipes and brackets

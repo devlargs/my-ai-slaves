@@ -27,6 +27,7 @@ import { api } from "@/lib/api";
 import { normalizePatchPaths } from "@/lib/patch-paths";
 import { cn } from "@/lib/utils";
 import { type FileAction, type FileView, ViewToggle, FileList, CommitFiles } from "./files";
+import { CommitBody } from "./commit-body";
 import { AvatarImg, initial } from "./rows";
 import { Linkified } from "@/components/linkified";
 import { canComposeCommits } from "./compose-commits";
@@ -402,11 +403,7 @@ export function CommitPanel({
       </div>
       <div className="rounded-md border border-rule bg-paper-2/50 p-2.5">
         <p className="font-medium leading-snug whitespace-pre-wrap text-ink">{commit.subject}</p>
-        {detail?.body && (
-          <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap text-ink-2">
-            <Linkified text={detail.body} />
-          </p>
-        )}
+        {detail?.body && <CommitBody body={detail.body} />}
       </div>
       <div className="flex items-start gap-2.5">
         <span className="relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-signal-soft text-sm font-medium text-signal-ink">
