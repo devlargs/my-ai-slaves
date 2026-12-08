@@ -322,16 +322,23 @@ A draft's queue row SHALL offer a Queue button that queues the draft as it was s
 - **THEN** it answers 409 "… is not a draft." and nothing changes
 
 ### Requirement: Pin a review task
-A needs-review task's queue row and task view SHALL offer Pin, which pins the task (`POST /api/tasks/:id/pin` with `pinned: true`); a pinned task's row and view SHALL offer Unpin in its place. Pinning a task that is not needs-review SHALL be refused with 409 "Only a task waiting for review can be pinned."; unpinning SHALL be allowed in any state. A pinned row SHALL show the pin once: its Pin button stays in place, filled in coral, and pressing it unpins (no second pin mark beside the status). The pin SHALL be kept on the task in the queue file, so it survives restarts.
+A needs-review task's queue row and task view SHALL offer Pin, which pins the task (`POST /api/tasks/:id/pin` with `pinned: true`); a pinned task's row and view SHALL offer Unpin in its place. Pinning a task that is not needs-review SHALL be refused with 409 "Only a task waiting for review can be pinned."; unpinning SHALL be allowed in any state. The pin SHALL be kept on the task in the queue file, so it survives restarts.
 
 #### Scenario: Pinning a review task
 - **GIVEN** a needs-review task
 - **WHEN** you press Pin on its row
-- **THEN** it is pinned, and its row shows a single filled pin that unpins it when pressed
+- **THEN** it is pinned, and stays pinned after the app restarts
 
 #### Scenario: Pinning a pending task
 - **WHEN** `POST /api/tasks/:id/pin` with `pinned: true` names a pending task
 - **THEN** it answers 409 "Only a task waiting for review can be pinned." and nothing changes
+
+### Requirement: A pinned row shows its pin once
+A pinned task's row SHALL show the pin once: its Pin button stays in place, filled in coral, and pressing it unpins. There SHALL be no second pin mark beside the status.
+
+#### Scenario: A pinned row
+- **GIVEN** a pinned needs-review task
+- **THEN** its row shows a single filled pin, and pressing it unpins the task
 
 ### Requirement: A pinned task is locked
 While a task is pinned the system SHALL refuse to edit it as a draft, discard it, mark it finished, retry it or reply to it, each with 409 "This task is pinned. Unpin it first.", and the page SHALL NOT offer those actions (no Edit, Discard, Mark as finished, Retry or reply box). Its output, diff and history SHALL stay readable. After Unpin every action its status allows SHALL be offered again.
