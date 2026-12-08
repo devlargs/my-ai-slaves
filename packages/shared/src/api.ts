@@ -6,6 +6,7 @@
 import type { Account, AccountStatus, UsageLimits } from "./schemas/accounts";
 import type { ActivityEntry, TokenUsage } from "./schemas/activity";
 import type { ProviderId } from "./schemas/common";
+import type { PlatformKey } from "./schemas/platform";
 import type { Task, TaskStatus } from "./schemas/queue";
 import type { SavedPrompt as SavedPromptT } from "./schemas/prompts";
 import type { KnowledgeFile, LabelColor, Repo, RepoPrompt } from "./schemas/repos";
@@ -102,7 +103,8 @@ export interface LoginState {
  * The only response that lists hidden repos and subscriptions: every other one leaves them out.
  */
 export interface Visibility {
-  repos: { id: string; name: string; host: string | null; hidden: boolean }[];
+  /** `hiddenOn`: the kinds of computer it is hidden on only; `hiddenHere`: hidden on this computer (either way). */
+  repos: { id: string; name: string; host: string | null; hidden: boolean; hiddenOn: PlatformKey[]; hiddenHere: boolean }[];
   accounts: { id: string; provider: ProviderId; host: string | null; hidden: boolean }[];
 }
 

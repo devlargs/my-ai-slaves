@@ -120,6 +120,7 @@ export function localDocs(local: LocalData, machineId: string): Map<string, DocD
       committerId: r.committerId,
       labels: r.labels,
       hidden: r.hidden,
+      hiddenOn: r.hiddenOn ?? [],
       // Not `since`, nor github-issues.json's imported issues / ETag: those stay here, so nothing is queued twice.
       githubIssues: {
         mode: r.githubIssues.mode,
@@ -189,6 +190,7 @@ const REPO: Shape = {
   committerId: true,
   labels: true,
   hidden: true,
+  hiddenOn: true,
   githubIssues: GITHUB_ISSUES,
   createdAt: true,
 };

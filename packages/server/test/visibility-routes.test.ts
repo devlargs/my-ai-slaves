@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ActivityEntry, TaskView } from "@my-ai-slaves/shared";
+import { type ActivityEntry, platformKey, type TaskView } from "@my-ai-slaves/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { EventEmitter } from "node:events";
 import type { ServerMessage } from "@my-ai-slaves/shared";
@@ -24,6 +24,7 @@ import { RepoActions } from "../src/services/repo-actions";
 import { RepoGit } from "../src/services/repo-git";
 import { RepoService } from "../src/services/repo-service";
 import { ScriptService } from "../src/services/script-service";
+import { hiddenHere } from "../src/services/visibility";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
 import { WsHub } from "../src/ws/hub";
@@ -118,7 +119,10 @@ async function app() {
     replay: (taskId) => queue.replayForView(taskId),
     scriptRuns: (repoId) => scripts.replay(repoId),
     taskShown: (taskId) => queue.isShown(taskId),
-    repoShown: async (repoId) => !(await repos.list()).find((r) => r.id === repoId)?.hidden,
+    repoShown: async (repoId) => {
+      const repo = (await repos.list()).find((r) => r.id === repoId);
+      return !repo || !hiddenHere(repo);
+    },
   });
   registerRoutes(server, {
     stores,
@@ -364,6 +368,43 @@ describe("hidden repos and subscriptions through the routes", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(socket.sent.filter((m) => m.type === "task.replay" || m.type === "scripts.replay")).toEqual([]);
   });
+  it("a repo hidden on this kind of computer only is hidden here; hidden on the other kind, it is shown", async () => {
+    const t = await app();
+    const here = platformKey(process.platform);
+    const other = here === "mac" ? "windows" : "mac";
+    const local = await t.repos.register(await makeGitRepo(t.dir, "here-hidden"));
+    const elsewhere = await t.repos.register(await makeGitRepo(t.dir, "other-hidden"));
+
+    // Hidden on the other kind of computer: still shown on this one.
+    const set = await t.api("PUT", "/api/visibility", { kind: "repo", id: elsewhere.id, hidden: true, platform: other });
+    expect(set.status).toBe(200);
+    expect(set.body.repos.find((r: { id: string }) => r.id === elsewhere.id)).toMatchObject({ hidden: false, hiddenOn: [other], hiddenHere: false });
+    // Hidden on this one (written as another computer's "Hide on …" would leave it; CI runs on Linux too).
+    await t.stores.repos.update((f) => {
+      const r = f.repos.find((x) => x.id === local.id);
+      if (r) r.hiddenOn = [here];
+    });
+
+    const listed = (await t.api("GET", "/api/repos")).body.map((r: { id: string }) => r.id);
+    expect(listed).toEqual([elsewhere.id]);
+    expect((await t.api("GET", `/api/repos/${local.id}/graph`)).status).toBe(404);
+    expect((await t.api("POST", "/api/tasks", { repo: local.id, message: "x" })).status).toBe(404);
+    expect((await t.api("GET", "/api/visibility")).body.repos.find((r: { id: string }) => r.id === local.id)).toMatchObject({
+      hidden: false,
+      hiddenOn: [here],
+      hiddenHere: true,
+    });
+
+    // Shown on the other kind again: the list leaves `hiddenOn` out of the file once it's empty.
+    expect((await t.api("PUT", "/api/visibility", { kind: "repo", id: elsewhere.id, hidden: false, platform: other })).status).toBe(200);
+    expect((await t.stores.repos.read()).repos.find((r) => r.id === elsewhere.id)?.hiddenOn).toBeUndefined();
+
+    // Only repos can be hidden per platform.
+    await t.accounts.create("work", "claude-code");
+    expect((await t.api("PUT", "/api/visibility", { kind: "account", id: "work", hidden: true, platform: "mac" })).status).toBe(400);
+    expect((await t.accounts.get("work")).hidden).toBe(false);
+  });
+
   it("setting a repo's path to a hidden repo's folder is refused without naming it", async () => {
     const t = await app();
     const secret = await t.repos.register(await makeGitRepo(t.dir, "secret-repo"));

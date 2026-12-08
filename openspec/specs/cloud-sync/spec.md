@@ -104,11 +104,15 @@ The system SHALL sync General settings (base prompt, parallel tasks, limit coold
 - **THEN** the PC uses the new base prompt after the next sync
 
 ### Requirement: Repos and prompts that sync
-The system SHALL sync each repo's name, SSH host, path(s), base branch, account chain, committer, labels, hidden flag and GitHub issue settings (mode, label, template, close on finish), the Prompts library (text and screenshot references) and each repo's prompts.
+The system SHALL sync each repo's name, SSH host, path(s), base branch, account chain, committer, labels, hidden flag, the platforms it is hidden on and GitHub issue settings (mode, label, template, close on finish), the Prompts library (text and screenshot references) and each repo's prompts. A pulled repo that does not say which platforms it is hidden on (sent by an older build) SHALL keep the local ones.
 
 #### Scenario: Prompt library edit
 - **WHEN** the user edits a saved prompt on the Mac while both machines are signed in
 - **THEN** the PC's Prompts page shows the edit after the next sync
+
+#### Scenario: Hidden on Windows from the Mac
+- **WHEN** the Mac hides repo `app` on `windows` while both machines are signed in
+- **THEN** after the next sync the PC leaves `app` out and the Mac still shows it
 
 ### Requirement: What never syncs
 The system SHALL NOT upload: Desktop app settings, the queue, history, activity, attachment files (prompts keep only their references), `cli-config/`, Data recoveries, `github-issues.json`, a repo's issue-import `since`, subscriptions' status, limits and config folders, usage limits, SSH host mappings, or any token.

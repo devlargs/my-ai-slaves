@@ -54,7 +54,7 @@ import { listRepoSkills } from "../services/repo-skills";
 import { readSshHosts, setSshAlias } from "../services/ssh-hosts";
 import type { ScriptService } from "../services/script-service";
 import { saveSettings } from "../services/settings";
-import { readHidden, readVisibility, shownUsage, tasksOnHiddenExtraRepos } from "../services/visibility";
+import { hiddenHere, readHidden, readVisibility, shownUsage, tasksOnHiddenExtraRepos } from "../services/visibility";
 import { AttachmentError, type AttachmentStore } from "../storage/attachment-store";
 import type { DataStores } from "../storage/data-stores";
 import type { LoginService } from "../login/login-service";
@@ -174,7 +174,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get("/api/visibility", () => readVisibility(stores));
   app.put("/api/visibility", async (req) => {
     const body = parseBody(SetVisibilityRequest, req.body);
-    if (body.kind === "repo") await repos.setHidden(body.id, body.hidden);
+    if (body.kind === "repo") await repos.setHidden(body.id, body.hidden, body.platform);
+    else if (body.platform) throw badRequest("Only a repo can be hidden on one kind of computer.");
     else await accounts.setHidden(body.id, body.hidden);
     await Promise.all([accounts.publish(), queue.publish(), deps.visibilityChanged?.()]);
     void queue.tick(); // a repo shown again runs its waiting tasks; a hidden account is skipped from now on
@@ -324,7 +325,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   // Every script running right now (Running Scripts page), with the ports each listens on unless `?ports=0`.
   app.get("/api/scripts", async (req) => {
     const withPorts = (req.query as { ports?: string }).ports !== "0";
-    const shown = (await repos.list()).filter((r) => !r.hidden);
+    const shown = (await repos.list()).filter((r) => !hiddenHere(r));
     return { scripts: await scripts.running(shown, withPorts) };
   });
   // The repo's own Claude Code skills / custom commands (.claude/skills, .claude/commands), read-only.

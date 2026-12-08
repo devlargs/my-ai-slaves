@@ -164,10 +164,10 @@ function SecurityCard() {
     };
   }, [open]);
 
-  const set = async (kind: "repo" | "account", id: string, shown: boolean) => {
+  const set = async (kind: "repo" | "account", id: string, shown: boolean, platform?: "mac" | "windows") => {
     setError(null);
     try {
-      setData(await api.setVisibility({ kind, id, hidden: !shown }));
+      setData(await api.setVisibility({ kind, id, hidden: !shown, ...(platform ? { platform } : {}) }));
       // Pages remember what they last showed: forget it, so a hidden repo doesn't flash on the next visit.
       clearApiCache();
       void refreshRepoNames();
@@ -191,7 +191,8 @@ function SecurityCard() {
         <CardContent className="flex flex-col gap-4">
           <p className="text-xs text-muted-foreground">
             Untick a repo or a subscription to hide it everywhere in the app. A hidden subscription stays logged in and is
-            skipped by every account chain. A hidden repo's queued tasks wait until it is shown again.
+            skipped by every account chain. A hidden repo's queued tasks wait until it is shown again. A repo that only
+            belongs on one computer can be hidden on Mac or on Windows only.
           </p>
           {error && <p className="text-xs text-danger-ink">{error}</p>}
           {!data ? (
@@ -200,9 +201,29 @@ function SecurityCard() {
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <VisibilityColumn title="Repos" empty="No repos yet.">
                 {data.repos.map((r) => (
-                  <VisibilityRow key={r.id} shown={!r.hidden} onChange={(shown) => void set("repo", r.id, shown)} name={r.name}>
-                    {r.host && <span className="font-mono text-[11px] text-muted-foreground">{r.host}</span>}
-                  </VisibilityRow>
+                  <div key={r.id} className="flex min-w-0 flex-col">
+                    <VisibilityRow
+                      shown={!r.hidden}
+                      struck={r.hiddenHere}
+                      onChange={(shown) => void set("repo", r.id, shown)}
+                      name={r.name}
+                    >
+                      {r.host && <span className="font-mono text-[11px] text-muted-foreground">{r.host}</span>}
+                    </VisibilityRow>
+                    <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pr-3 pb-2 pl-8 text-[11px] text-muted-foreground">
+                      {PLATFORM_TOGGLES.map(([platform, label]) => (
+                        <label key={platform} className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            className="accent-signal"
+                            checked={r.hiddenOn.includes(platform)}
+                            onChange={(e) => void set("repo", r.id, !e.target.checked, platform)}
+                          />
+                          Hide on {label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </VisibilityColumn>
               <VisibilityColumn title="Subscriptions" empty="No subscriptions yet.">
@@ -234,13 +255,22 @@ function VisibilityColumn({ title, empty, children }: { title: string; empty: st
   );
 }
 
+/** "Hide on Mac / Windows" under each repo (Linux isn't supported yet). */
+const PLATFORM_TOGGLES = [
+  ["mac", "Mac"],
+  ["windows", "Windows"],
+] as const;
+
 function VisibilityRow({
   shown,
+  struck = !shown,
   onChange,
   name,
   children,
 }: {
   shown: boolean;
+  /** Drawn struck through: hidden here (also when hidden on this kind of computer only). */
+  struck?: boolean;
   onChange: (shown: boolean) => void;
   name: string;
   children?: ReactNode;
@@ -248,7 +278,7 @@ function VisibilityRow({
   return (
     <label className="flex min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 text-[13px]">
       <input type="checkbox" className="accent-signal" checked={shown} onChange={(e) => onChange(e.target.checked)} />
-      <span className={cn("min-w-0 truncate", !shown && "text-muted-foreground line-through")}>{name}</span>
+      <span className={cn("min-w-0 truncate", struck && "text-muted-foreground line-through")}>{name}</span>
       <span className="ml-auto flex shrink-0 items-center gap-2">{children}</span>
     </label>
   );

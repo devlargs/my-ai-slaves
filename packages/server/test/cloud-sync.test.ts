@@ -442,6 +442,26 @@ describe("cloud sync", () => {
     expect(JSON.stringify(status)).not.toContain("secret");
   });
 
+  it("syncs the kinds of computer a repo is hidden on, and showing it again there", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac");
+    const repo = await mac.repos.register(await makeGitRepo(mac.dir, "mac-only"));
+    await mac.repos.setHidden(repo.id, true, "windows");
+    await mac.signIn(true);
+    await settle();
+    expect(cloud.all()[`repos/${repo.id}`]).toMatchObject({ hidden: false, hiddenOn: ["windows"] });
+
+    const pc = await machine(cloud, "pc");
+    await pc.signIn();
+    expect(await pc.repos.get(repo.id)).toMatchObject({ hidden: false, hiddenOn: ["windows"] });
+
+    await mac.repos.setHidden(repo.id, false, "windows");
+    await settle();
+    await settle();
+    expect(cloud.all()[`repos/${repo.id}`]).toMatchObject({ hiddenOn: [] });
+    expect((await pc.repos.get(repo.id)).hiddenOn).toBeUndefined();
+  });
+
   it("never uploads the queue, history, activity, Desktop app settings or local-only state", async () => {
     const cloud = new MemoryCloud();
     const mac = await machine(cloud, "mac");

@@ -32,6 +32,7 @@ import {
   RepoPrompt,
   SavedPrompt,
   type SettingsFile,
+  PLATFORM_KEYS,
 } from "@my-ai-slaves/shared";
 import { z } from "zod";
 import type { DataStores } from "../../storage/data-stores";
@@ -40,6 +41,7 @@ import { badRequest, conflict } from "../common";
 import type { PromptLibrary } from "../prompt-library";
 import type { RepoService, SyncedRepoFields } from "../repo-service";
 import { saveSettings } from "../settings";
+import { hiddenHere } from "../visibility";
 import {
   type CloudCredentials,
   CloudError,
@@ -1185,7 +1187,7 @@ export class CloudSync {
   /** Shown repos that need their path on this machine (hidden ones are never counted or named). */
   private async pathMissing(): Promise<CloudStatus["pathMissing"]> {
     const missing = (await this.deps.repos.list())
-      .filter((r) => !r.hidden && (r.needsPath || this.deps.repos.availabilityOf(r.id)?.state === "path-missing"))
+      .filter((r) => !hiddenHere(r) && (r.needsPath || this.deps.repos.availabilityOf(r.id)?.state === "path-missing"))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
     return { count: missing.length, firstRepoId: missing[0]?.id ?? null };
   }
@@ -1248,6 +1250,8 @@ const SyncedRepo = z.object({
   committerId: z.string().min(1).nullable().default(null),
   labels: z.array(z.string().min(1).max(40)).default([]),
   hidden: z.boolean().default(false),
+  // No default: an older build's document doesn't have it, and then ours are kept.
+  hiddenOn: z.array(z.string()).transform((keys) => PLATFORM_KEYS.filter((k) => keys.includes(k))).optional(),
   githubIssues: z
     .object({
       mode: z.enum(["off", "mine", "assigned", "label", "any"]).default("off"),

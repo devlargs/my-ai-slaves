@@ -1,4 +1,4 @@
-import type { ActivityEntry, HistoryItem, Task, UsageRecord, Visibility } from "@my-ai-slaves/shared";
+import { type ActivityEntry, type HistoryItem, type PlatformKey, platformKey, type Repo, type Task, type UsageRecord, type Visibility } from "@my-ai-slaves/shared";
 import type { TaskSummary } from "../storage/activity-log";
 import type { DataStores } from "../storage/data-stores";
 
@@ -13,10 +13,18 @@ export interface Hidden {
   accounts: ReadonlySet<string>;
 }
 
+/** This computer's kind of platform (what "Hide on Mac / Windows" is matched against). */
+export const PLATFORM_HERE: PlatformKey = platformKey(process.platform);
+
+/** Whether a repo is hidden on this computer: hidden everywhere, or on this kind of computer ("Hide on Mac / Windows"). */
+export function hiddenHere(repo: Pick<Repo, "hidden" | "hiddenOn">, here: PlatformKey = PLATFORM_HERE): boolean {
+  return repo.hidden || (repo.hiddenOn?.includes(here) ?? false);
+}
+
 export async function readHidden(stores: DataStores): Promise<Hidden> {
   const [{ repos }, { accounts }] = await Promise.all([stores.repos.read(), stores.accounts.read()]);
   return {
-    repos: new Set(repos.filter((r) => r.hidden).map((r) => r.id)),
+    repos: new Set(repos.filter((r) => hiddenHere(r)).map((r) => r.id)),
     accounts: new Set(accounts.filter((a) => a.hidden).map((a) => a.id)),
   };
 }
@@ -24,7 +32,14 @@ export async function readHidden(stores: DataStores): Promise<Hidden> {
 export async function readVisibility(stores: DataStores): Promise<Visibility> {
   const [{ repos }, { accounts }] = await Promise.all([stores.repos.read(), stores.accounts.read()]);
   return {
-    repos: repos.map((r) => ({ id: r.id, name: r.name, host: r.host ?? null, hidden: r.hidden })),
+    repos: repos.map((r) => ({
+      id: r.id,
+      name: r.name,
+      host: r.host ?? null,
+      hidden: r.hidden,
+      hiddenOn: r.hiddenOn ?? [],
+      hiddenHere: hiddenHere(r),
+    })),
     accounts: accounts.map((a) => ({ id: a.id, provider: a.provider, host: a.host ?? null, hidden: a.hidden })),
   };
 }

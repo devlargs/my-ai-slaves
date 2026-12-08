@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Timestamp, timestampNow } from "./common";
+import { PlatformKey } from "./platform";
 import { SavedPrompt } from "./prompts";
 
 export const RepoSlug = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
@@ -102,6 +103,12 @@ export const Repo = z.object({
    * neither), and its queued tasks wait until it is shown again.
    */
   hidden: z.boolean().default(false),
+  /**
+   * Hidden only on these kinds of computer (Settings → Security "Hide on Mac / Windows"): there it counts
+   * as hidden, elsewhere it is shown unless `hidden`. Shared by every computer of the data folder. No
+   * default, so nothing adds it to a file.
+   */
+  hiddenOn: z.array(PlatformKey).optional(),
   githubIssues: RepoGithubIssues.prefault({}),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),

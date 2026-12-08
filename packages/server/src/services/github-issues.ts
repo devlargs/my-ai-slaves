@@ -12,6 +12,7 @@ import type { DataStores } from "../storage/data-stores";
 import { conflict } from "./common";
 import type { QueueService } from "./queue-service";
 import type { RepoService } from "./repo-service";
+import { hiddenHere } from "./visibility";
 
 /** How often the open app asks the watcher whether a poll is due (index.ts); the interval itself is a setting. */
 export const GITHUB_POLL_CHECK_MS = 30_000;
@@ -131,7 +132,7 @@ export class GithubIssueWatcher {
     if (this.paused()) return;
     if (!(await this.deps.stores.settings.read()).githubIssuePolling) return;
     this.lastPollAllAt = this.now().getTime();
-    const repos = (await this.deps.repos.list()).filter((r) => !r.hidden && r.githubIssues.mode !== "off" && !this.inFlight.has(r.id));
+    const repos = (await this.deps.repos.list()).filter((r) => !hiddenHere(r) && r.githubIssues.mode !== "off" && !this.inFlight.has(r.id));
     await Promise.all(repos.map((r) => this.poll(r)));
   }
 

@@ -2,6 +2,7 @@ import type { SshHosts } from "@my-ai-slaves/shared";
 import { listRemoteHosts } from "../remote/hosts";
 import { assertHost, setSshAliases } from "../remote/machine";
 import type { DataStores } from "../storage/data-stores";
+import { hiddenHere } from "./visibility";
 
 /**
  * A repo's or subscription's `host` is the ~/.ssh/config alias of the computer that added it. A data
@@ -34,7 +35,7 @@ export async function readSshHosts(
     names.push(name);
     used.set(host, names);
   };
-  for (const r of repos) if (!r.hidden) use(r.host, r.name);
+  for (const r of repos) if (!hiddenHere(r)) use(r.host, r.name);
   for (const a of accounts) if (!a.hidden) use(a.host, a.label);
   return {
     hosts: [...used].map(([host, usedBy]) => ({ host, alias: aliases[host] ?? null, inConfig: known.has(host), usedBy })),

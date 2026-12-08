@@ -19,6 +19,7 @@ import { RepoActions } from "./services/repo-actions";
 import { RepoGit } from "./services/repo-git";
 import { ScriptService } from "./services/script-service";
 import { applySshAliases } from "./services/ssh-hosts";
+import { hiddenHere } from "./services/visibility";
 import { AttachmentStore } from "./storage/attachment-store";
 import { openDataStores } from "./storage/data-stores";
 import { NewerDataFileError } from "./storage/json-store";
@@ -132,7 +133,10 @@ hub.setSources({
   replay: (taskId) => queue.replayForView(taskId),
   scriptRuns: (repoId) => scripts.replay(repoId),
   taskShown: (taskId) => queue.isShown(taskId),
-  repoShown: async (repoId) => !(await repos.list()).find((r) => r.id === repoId)?.hidden,
+  repoShown: async (repoId) => {
+    const repo = (await repos.list()).find((r) => r.id === repoId);
+    return !repo || !hiddenHere(repo);
+  },
 });
 
 // ── http ────────────────────────────────────────────────────────────────────

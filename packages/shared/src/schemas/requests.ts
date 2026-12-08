@@ -30,6 +30,8 @@ export const SetVisibilityRequest = z.object({
   kind: z.enum(["repo", "account"]),
   id: z.string().min(1),
   hidden: z.boolean(),
+  /** Repos only: hide or show it on this kind of computer only ("Hide on Mac / Windows"). */
+  platform: z.enum(["mac", "windows"]).optional(),
 });
 export type SetVisibilityRequest = z.infer<typeof SetVisibilityRequest>;
 

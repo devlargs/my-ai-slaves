@@ -7,6 +7,8 @@ import {
   type FsBrowseResponse,
   formatLocalIso,
   type LabelColor,
+  PLATFORM_KEYS,
+  type PlatformKey,
   type Repo,
   type RepoAvailability,
   RepoGithubIssues,
@@ -17,7 +19,7 @@ import { assertHost, failureReason, runOn, scriptOn, shq, THIS_MACHINE } from ".
 import type { DataStores } from "../storage/data-stores";
 import { badRequest, conflict, notFound, slugify } from "./common";
 import { RepoPromptList } from "./prompt-library";
-import { mergeChain } from "./visibility";
+import { hiddenHere, mergeChain } from "./visibility";
 
 const exists = (p: string) => access(p).then(() => true, () => false);
 
@@ -94,7 +96,7 @@ export class RepoService {
   /** A repo the app may show: a hidden one (Settings → Security) answers like one that doesn't exist. */
   async getShown(id: string): Promise<Repo> {
     const repo = await this.get(id);
-    if (repo.hidden) throw notFound(`No repo "${id}".`);
+    if (hiddenHere(repo)) throw notFound(`No repo "${id}".`);
     return repo;
   }
 
@@ -120,7 +122,7 @@ export class RepoService {
   /** Repos with their last known reachability; stale ones are re-checked in the background. */
   async listViews(): Promise<RepoView[]> {
     // Hidden repos (Settings → Security) are left out, and so are hidden accounts in a chain.
-    const repos = (await this.list()).filter((r) => !r.hidden);
+    const repos = (await this.list()).filter((r) => !hiddenHere(r));
     const hiddenAccounts = await this.hiddenAccounts();
     for (const repo of repos) {
       const known = this.availability.get(repo.id);
@@ -139,12 +141,22 @@ export class RepoService {
     return this.toView(repo, await this.hiddenAccounts());
   }
 
-  /** Hide or show a repo. While hidden, its queued tasks wait. */
-  async setHidden(id: string, hidden: boolean): Promise<void> {
+  /**
+   * Hide or show a repo, everywhere or (`platform`) on that kind of computer only. While hidden here,
+   * its queued tasks wait.
+   */
+  async setHidden(id: string, hidden: boolean, platform?: PlatformKey): Promise<void> {
     await this.stores.repos.update((file) => {
       const repo = file.repos.find((r) => r.id === id);
       if (!repo) throw notFound(`No repo "${id}".`);
-      repo.hidden = hidden;
+      if (!platform) repo.hidden = hidden;
+      else {
+        const on = new Set(repo.hiddenOn ?? []);
+        if (hidden) on.add(platform);
+        else on.delete(platform);
+        if (on.size > 0) repo.hiddenOn = PLATFORM_KEYS.filter((k) => on.has(k));
+        else delete repo.hiddenOn;
+      }
       repo.updatedAt = formatLocalIso(this.now());
     });
   }
@@ -215,7 +227,7 @@ export class RepoService {
     const repos = await this.list();
     const existing = repos.find((r) => r.path === top && (r.host ?? null) === host);
     // A hidden repo (Settings → Security) is never named: the conflict doesn't say which one it is.
-    if (existing) throw conflict(existing.hidden ? "That folder is already registered." : `Already registered as "${existing.id}".`);
+    if (existing) throw conflict(hiddenHere(existing) ? "That folder is already registered." : `Already registered as "${existing.id}".`);
 
     const base = slugify(name, 60) || "repo";
     let id = base;
@@ -390,7 +402,7 @@ export class RepoService {
     const { top, name: folderName } = await this.resolveLocal(inputPath);
     const taken = (await this.list()).find((r) => r.id !== id && !r.host && r.path === top && !r.needsPath);
     // A hidden repo (Settings → Security) is never named: the conflict doesn't say which one it is.
-    if (taken) throw conflict(taken.hidden ? "That folder is already registered." : `${top} is already registered as "${taken.name}".`);
+    if (taken) throw conflict(hiddenHere(taken) ? "That folder is already registered." : `${top} is already registered as "${taken.name}".`);
     // Moving a repo that had a folder here (one registered from the wrong folder): a name that was just
     // the old folder's follows the new one, and a base branch the new folder lacks is detected again.
     // A path set for the first time (cloud sync) keeps the synced name and branch.
@@ -473,6 +485,11 @@ export class RepoService {
       repo.committerId = incoming.committerId;
       repo.labels = normalizeLabels(incoming.labels);
       repo.hidden = incoming.hidden;
+      // An older build's document doesn't say: keep ours.
+      if (incoming.hiddenOn !== undefined) {
+        if (incoming.hiddenOn.length > 0) repo.hiddenOn = PLATFORM_KEYS.filter((k) => incoming.hiddenOn?.includes(k));
+        else delete repo.hiddenOn;
+      }
       const before = repo.githubIssues;
       const next = { ...before, ...incoming.githubIssues, label: incoming.githubIssues.label?.trim() || null };
       if (next.mode === "off") next.since = null;
@@ -644,6 +661,8 @@ export interface SyncedRepoFields {
   committerId: string | null;
   labels: string[];
   hidden: boolean;
+  /** Absent = an older build that doesn't sync it (ours are kept). */
+  hiddenOn?: PlatformKey[];
   githubIssues: Pick<Repo["githubIssues"], "mode" | "label" | "template" | "closeOnFinish">;
   createdAt?: string;
 }

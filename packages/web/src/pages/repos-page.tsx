@@ -13,6 +13,7 @@ import {
   ArrowLeftIcon,
   ChevronRightIcon,
   CircleHelpIcon,
+  EyeOffIcon,
   FolderGit2Icon,
   FolderOpenIcon,
   GitGraphIcon,
@@ -47,8 +48,8 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api, attempt } from "@/lib/api";
-import { setRepoNames, useApi, useLabelColor } from "@/lib/hooks";
-import { MACHINE, THIS_MACHINE, thisMachine } from "@/lib/machine";
+import { clearApiCache, refreshRepoNames, setRepoNames, useApi, useLabelColor } from "@/lib/hooks";
+import { MACHINE, PLATFORM_HERE, THIS_MACHINE, thisMachine } from "@/lib/machine";
 import { parseReposView, REPOS_VIEW_KEY, type ReposView } from "@/lib/repos-view";
 import { useStore } from "@/lib/store";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
@@ -966,7 +967,7 @@ function RepoCard({
         </div>
         </fieldset>
         {pathMissing && (
-          <RepoPathOverlay repo={repo} editing={settingPath} onEditing={setSettingPath} onFixed={onChange} />
+          <RepoPathOverlay repo={repo} editing={settingPath} onEditing={setSettingPath} onFixed={onChange} onHidden={onDeleted} />
         )}
         </div>
       </CardContent>
@@ -1047,23 +1048,42 @@ function RepoFolderEditor({ repo, onChange }: { repo: RepoView; onChange: (repo:
 
 /**
  * Over a path-missing repo's settings (dimmed, not clickable underneath): one action, "Set the path
- * on this Mac/PC". The overlay stays while you edit the path and goes only once the new one checks out.
+ * on this Mac/PC", or "Hide on this Mac/PC" for a repo that only belongs on the other computer. The
+ * overlay stays while you edit the path and goes only once the new one checks out.
  */
 function RepoPathOverlay({
   repo,
   editing,
   onEditing,
   onFixed,
+  onHidden,
 }: {
   repo: RepoView;
   editing: boolean;
   onEditing: (editing: boolean) => void;
   onFixed: (repo: RepoView) => void;
+  onHidden: () => void;
 }) {
   const [path, setPath] = useState(repo.needsPath ? "" : repo.path);
   const [browsing, setBrowsing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hideHere = async () => {
+    if (!PLATFORM_HERE) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setVisibility({ kind: "repo", id: repo.id, hidden: true, platform: PLATFORM_HERE });
+      // Pages remember what they last showed: forget it, so the hidden repo doesn't flash on the next visit.
+      clearApiCache();
+      void refreshRepoNames();
+      onHidden();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const save = async (value: string) => {
     if (!value.trim()) return;
     setBusy(true);
@@ -1132,9 +1152,25 @@ function RepoPathOverlay({
             </div>
           </form>
         ) : (
-          <Button className="self-start" onClick={() => onEditing(true)}>
-            <FolderOpenIcon /> Set the path on {thisMachine}
-          </Button>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap gap-2">
+              <Button className="whitespace-nowrap" onClick={() => onEditing(true)}>
+                <FolderOpenIcon /> Set the path on {thisMachine}
+              </Button>
+              {PLATFORM_HERE && (
+                <Button
+                  variant="ghost"
+                  className="whitespace-nowrap"
+                  disabled={busy}
+                  title={`Hides ${repo.name} on every ${MACHINE}, not on your other computer. Settings → Security shows it again.`}
+                  onClick={() => void hideHere()}
+                >
+                  <EyeOffIcon /> Hide on {thisMachine}
+                </Button>
+              )}
+            </div>
+            {error && <p className="text-xs break-words text-danger-ink">{error}</p>}
+          </div>
         )}
       </div>
       <FolderBrowserDialog
