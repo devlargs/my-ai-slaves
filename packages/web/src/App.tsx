@@ -152,7 +152,7 @@ function Sidebar({ route }: { route: Route }) {
 
   return (
     <>
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-rule bg-paper-2 pr-3 pl-1.5 lg:hidden">
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-rule bg-paper-2 pr-3 pl-1.5 select-none lg:hidden">
       <Button
         size="icon"
         variant="ghost"
@@ -187,7 +187,7 @@ function Sidebar({ route }: { route: Route }) {
       id="main-nav"
       aria-label="Main"
       className={cn(
-        "relative flex shrink-0 flex-col border-r border-rule bg-paper-2",
+        "relative flex shrink-0 flex-col border-r border-rule bg-paper-2 select-none",
         "max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-64! max-lg:max-w-[85%] max-lg:overflow-y-auto max-lg:shadow-float",
         open ? "max-lg:animate-in max-lg:slide-in-from-left max-lg:duration-150" : "max-lg:hidden",
       )}
