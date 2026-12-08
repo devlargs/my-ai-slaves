@@ -602,6 +602,11 @@ export interface CloudLock {
   takeOverPending: boolean;
   /** Locked and Firebase can't be reached right now (a pending take over waits for it). */
   offline?: boolean;
+  /**
+   * Active here, but this data folder's queue is missing changes another machine made (its cloud drive hasn't
+   * delivered them yet): nothing starts and changes are refused until it catches up or "Use this copy anyway".
+   */
+  catchingUp?: { machineId: string; name: string; kind: string } | null;
 }
 
 export interface CloudStatus {

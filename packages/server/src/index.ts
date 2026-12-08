@@ -102,6 +102,11 @@ const cloud = new CloudSync({
   },
   // The desktop app shows it as a system notification, only while its window isn't the one in use.
   onNotify: (title, body) => process.send?.({ type: "notify", title, body }),
+  // Held (lease being read, catching up) or free again: the queue looks again; issues are polled once free.
+  onHoldChanged: (reason) => {
+    void queue.tick();
+    if (!reason) void issues.pollIfDue();
+  },
   onApplied: () => {
     void hub.recheckVisibility(); // a pulled change may hide a repo whose task or scripts are open here
     void accounts.publish();
@@ -111,12 +116,17 @@ const cloud = new CloudSync({
 });
 queue.onRunEnded(() => cloud.runEnded());
 queue.onRunsChanged(() => cloud.runsChanged());
-queue.useMachineLock(() => cloud.lockedReason());
-issues.pauseWhile(() => cloud.isLocked());
+// Nothing new starts while another machine is active, while this folder's queue waits for its changes, or
+// before the lease was read since starting or waking up (holdReason); only the first two refuse edits (423).
+queue.useMachineLock(() => cloud.holdReason());
+issues.pauseWhile(() => cloud.holdReason() !== null);
 hub.onWindowActive((active) => cloud.setWindowActive(active));
 // The other computer of a shared data folder changed the queue (marked a task finished, queued one…,
 // paused it): show it here. Nothing is started from this, so two computers don't race for one pending task.
-stores.onQueueChangedElsewhere(() => void queue.queueChangedElsewhere());
+stores.onQueueChangedElsewhere(() => {
+  void queue.queueChangedElsewhere();
+  cloud.queueChanged(); // the other computer's queue changes arrived: done waiting for them?
+});
 const stopWatchingQueue = stores.watchQueue();
 // A cloud drive may not tell the folder watcher: look again whenever a window comes to the front.
 hub.onWindowFocus(() => {
@@ -257,6 +267,8 @@ if (process.send) {
     const m = message as { type?: string; resumeRunning?: boolean } | null;
     // `resumeRunning`: quitting for "Update and restart", so running tasks run again on the next start.
     if (m?.type === "shutdown") void shutdown(m.resumeRunning ? "update" : "quit", { resume: m.resumeRunning === true });
+    // The computer woke from sleep: another machine may have taken over meanwhile. Read the lease again first.
+    if (m?.type === "resume") cloud.resumed();
   });
   process.on("disconnect", () => void shutdown("desktop app closed"));
 }

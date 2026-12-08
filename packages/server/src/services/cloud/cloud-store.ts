@@ -1,5 +1,5 @@
 import type { FirebaseConfig } from "@my-ai-slaves/shared";
-import type { CloudDoc } from "./docs";
+import type { CloudDoc, DocData } from "./docs";
 
 export interface CloudUser {
   uid: string;
@@ -54,6 +54,11 @@ export interface CloudStore {
    * whoever holds it (signing in). Resolves to whether this machine got it.
    */
   claimLease(lease: LeaseClaim, expectHolder?: string | null): Promise<boolean>;
+  /**
+   * Reads the lease from the server now (never from a cache): null when nobody holds it. Throws a
+   * CloudError (code `unavailable`) while Firebase can't be reached.
+   */
+  readLease(): Promise<DocData | null>;
   /** Updates the lease's `runningTasks` (and `updatedAt`), only while `machineId` still holds it. */
   setLeaseRunning(machineId: string, runningTasks: number): Promise<void>;
   /**

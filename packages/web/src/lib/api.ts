@@ -113,6 +113,7 @@ export const api = {
   cloudChoose: (choice: CloudChoice) => request<CloudStatus>("POST", "/cloud/choice", { choice }),
   cloudSync: () => request<CloudStatus>("POST", "/cloud/sync"),
   cloudTakeOver: () => request<CloudStatus>("POST", "/cloud/take-over"),
+  cloudUseLocalQueue: () => request<CloudStatus>("POST", "/cloud/use-local-queue"),
 
   getVisibility: () => request<Visibility>("GET", "/visibility"),
   setVisibility: (body: SetVisibilityRequest) => request<Visibility>("PUT", "/visibility", body),

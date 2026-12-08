@@ -166,6 +166,17 @@ export class MemoryCloudStore implements CloudStore {
     return won;
   }
 
+  /** Times readLease() reached the "server". */
+  leaseReads = 0;
+
+  async readLease(): Promise<DocData | null> {
+    if (!this.uid) throw new CloudError("Not signed in.");
+    if (this.offline) throw new CloudError("Offline.", "unavailable");
+    this.leaseReads++;
+    const lease = this.cloud.userDocs(this.uid).get(LEASE_PATH);
+    return lease ? structuredClone(lease) : null;
+  }
+
   async setLeaseRunning(machineId: string, runningTasks: number): Promise<void> {
     await this.transaction(LEASE_PATH, (current) =>
       current?.machineId === machineId ? { runningTasks, updatedAt: this.cloud.serverTime() } : null,

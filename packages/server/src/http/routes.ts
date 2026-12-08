@@ -168,6 +168,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/cloud/choice", async (req) => cloud.choose(parseBody(CloudChoiceRequest, req.body).choice));
   app.post("/api/cloud/sync", () => cloud.syncNow());
   app.post("/api/cloud/take-over", () => cloud.takeOver());
+  // "Use this copy anyway": stop waiting for the other computer's queue changes to reach this data folder.
+  app.post("/api/cloud/use-local-queue", () => cloud.useLocalQueue());
 
   // ── visibility (Settings → Security) ──────────────────────────────────────
   // The one place hidden repos and subscriptions are listed. Hiding changes nothing on disk but the

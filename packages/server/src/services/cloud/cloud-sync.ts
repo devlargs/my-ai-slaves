@@ -20,6 +20,7 @@ import {
   AntigravitySettings,
   ClaudeCodeSettings,
   type CloudChoice,
+  type CloudLock,
   type CloudMachine,
   type CloudStatus,
   type CloudSyncState,
@@ -34,6 +35,7 @@ import {
   SavedPrompt,
   type SettingsFile,
   PLATFORM_KEYS,
+  type QueueFile,
 } from "@my-ai-slaves/shared";
 import { z } from "zod";
 import type { DataStores } from "../../storage/data-stores";
@@ -89,6 +91,17 @@ export const SHUTDOWN_WAIT_MS = 3_000;
 export const RETRY_MAX_MS = 15 * 60_000;
 /** Coming back to the window reconnects an offline Firebase at most this often. */
 export const RECONNECT_GAP_MS = 5_000;
+/** How long after a queue write this machine's write count is reported (several writes report once). */
+export const QUEUE_REPORT_MS = 3_000;
+/**
+ * How long the queue waits for the lease to be read after starting or waking up before the last known state
+ * counts after all (Firebase unreachable, e.g. blocked, must not stop the queue for good).
+ */
+export const CONFIRM_WAIT_MS = 60_000;
+/** Why the queue waits while the lease hasn't been read since starting or waking up. */
+export const CONFIRMING_NOTE = "Checking which computer is active…";
+/** Lease reads that fail with these are "can't reach Firebase": tried again once it is back. */
+const UNREACHABLE = new Set(["unavailable", "deadline-exceeded", "cancelled"]);
 
 export interface CloudSyncDeps {
   stores: DataStores;
@@ -106,6 +119,8 @@ export interface CloudSyncDeps {
   runningTasks?: () => Promise<{ id: string; title: string }[]>;
   /** Another machine became the active one (true), or this one is again (false). */
   onLockChanged?: (locked: boolean) => void;
+  /** What holds the queue and issue polling here changed (see `holdReason()`; null = nothing holds them). */
+  onHoldChanged?: (reason: string | null) => void;
   /** A system notification, for when this machine gets locked (the desktop app shows it only in the background). */
   onNotify?: (title: string, body: string) => void;
   /** This machine's own name (default: the OS hostname). */
@@ -114,6 +129,10 @@ export interface CloudSyncDeps {
   platform?: NodeJS.Platform;
   now?: () => Date;
   debounceMs?: number;
+  /** How long the queue waits for the lease after starting or waking (default CONFIRM_WAIT_MS). */
+  confirmWaitMs?: number;
+  /** How long after a queue write its count is reported (default QUEUE_REPORT_MS). */
+  queueReportMs?: number;
   retryBaseMs?: number;
   /** How long an upload may take before it counts as failed (default WRITE_TIMEOUT_MS). */
   writeTimeoutMs?: number;
@@ -186,12 +205,30 @@ export class CloudSync {
   /** The `runningTasks` last written to this machine's document (null = not written since connecting). */
   private runningWritten: number | null = null;
   private runningChain: Promise<void> = Promise.resolve();
+  /**
+   * The lease was read from the server since this process started and since the computer last woke up.
+   * Until then nothing new starts here, even on a machine last known as the active one: after a sleep,
+   * another computer may have taken over (and the data folder may be about to get its queue).
+   */
+  private leaseConfirmed = false;
+  private confirming: Promise<void> | null = null;
+  private confirmTimer: ReturnType<typeof setTimeout> | null = null;
+  /** This machine's queue write count: the highest it has seen for itself (in the file, reported or written). */
+  private queueCount = 0;
+  private queueReported: number | null = null;
+  private queueReportTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Active here, but this folder's queue is missing writes another machine sharing it reported. */
+  private catchingUp: NonNullable<CloudLock["catchingUp"]> | null = null;
+  /** Active with a confirmed lease as of the last publish (the catch-up check runs when this becomes true). */
+  private wasActiveConfirmed = false;
+  private lastHold: string | null = null;
 
   constructor(private readonly deps: CloudSyncDeps) {
     this.now = deps.now ?? (() => new Date());
     this.env = deps.env ?? process.env;
     this.platform = deps.platform ?? process.platform;
     deps.stores.onSyncedChange(() => this.localChanged());
+    deps.stores.stampQueueWrites((queue) => this.stampQueue(queue));
     deps.repos.onChange(() => void this.publish());
     // Signed out, no repo is path-missing: the app is the one you had before sync.
     deps.repos.setCloudActive(() => this.user !== null);
@@ -226,6 +263,7 @@ export class CloudSync {
     this.machineId = this.otherKindOfMachine(cloud) ? null : cloud.machineId;
     this.lastActive = cloud.activeMachine ?? null;
     this.wanted = true;
+    this.startConfirmWait();
     // Locked from the start, quietly (no notification for how the app was left).
     this.wasLocked = this.isLocked();
     this.lockedAt = this.wasLocked ? formatLocalIso(this.now()) : null;
@@ -259,6 +297,8 @@ export class CloudSync {
     if (active && this.retryPending) this.scheduleRetry();
     // Back at the window (the Mac woke up, say): connect now instead of waiting out Firestore's backoff.
     if (active) this.reconnectNow(false);
+    // A lease read that failed (offline after a wake) is tried again when you come back to the window.
+    if (active && !this.leaseConfirmed) void this.confirmLease();
   }
 
   /**
@@ -342,6 +382,8 @@ export class CloudSync {
   async shutdown(): Promise<void> {
     this.wanted = false;
     this.stopRetrying();
+    this.stopQueueReport();
+    this.stopConfirmWait();
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = null;
     await this.waitForRunning();
@@ -362,15 +404,17 @@ export class CloudSync {
 
   /** `store.write`, failing (instead of waiting for ever) when it doesn't settle in time. */
   private async boundedWrite(store: CloudStore, docs: CloudDoc[]): Promise<void> {
+    await this.bounded(store.write(docs), "Can't reach Firebase: the upload didn't finish. It is tried again later.");
+  }
+
+  /** A Firebase call, failing with `deadline-exceeded` (instead of waiting for ever) when it doesn't settle in time. */
+  private async bounded<T>(call: Promise<T>, message = "Can't reach Firebase."): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new CloudError("Can't reach Firebase: the upload didn't finish. It is tried again later.", "deadline-exceeded")),
-        this.deps.writeTimeoutMs ?? WRITE_TIMEOUT_MS,
-      );
+      timer = setTimeout(() => reject(new CloudError(message, "deadline-exceeded")), this.deps.writeTimeoutMs ?? WRITE_TIMEOUT_MS);
     });
     try {
-      await Promise.race([store.write(docs), timeout]);
+      return await Promise.race([call, timeout]);
     } finally {
       clearTimeout(timer);
     }
@@ -440,8 +484,176 @@ export class CloudSync {
 
   /** Why nothing may start or change here (the queue's note and the 423 message), or null. */
   lockedReason(): string | null {
-    if (!this.isLocked()) return null;
-    return `My AI Slaves is active on ${this.activeMachine()?.name ?? "another computer"}. Take over here to use this one.`;
+    if (this.isLocked()) return `My AI Slaves is active on ${this.activeMachine()?.name ?? "another computer"}. Take over here to use this one.`;
+    if (this.catchingUp) return `Waiting for ${this.catchingUp.name}'s latest queue changes to reach this data folder.`;
+    return null;
+  }
+
+  /**
+   * Why nothing new may start here (queued tasks, replies, fallbacks, issue polling), or null: locked,
+   * waiting for the queue to catch up, or the lease not read since starting or waking up. Only the first
+   * two refuse changes (`lockedReason`); a machine checking the lease stays usable for edits.
+   */
+  holdReason(): string | null {
+    const locked = this.lockedReason();
+    if (locked) return locked;
+    // A connection that failed with an error (not offline) leaves the last known state in charge.
+    if (this.signedIn() && !this.leaseConfirmed && this.state !== "error") return CONFIRMING_NOTE;
+    return null;
+  }
+
+  /** The computer woke from sleep (told by the desktop app): read the lease again before starting anything. */
+  resumed(): void {
+    if (!this.signedIn()) return;
+    this.leaseConfirmed = false;
+    this.startConfirmWait();
+    void this.publish();
+    void this.confirmLease(true);
+  }
+
+  /** Until the lease is read, or this long has passed (then the last known state counts after all). */
+  private startConfirmWait(): void {
+    this.stopConfirmWait();
+    this.confirmTimer = setTimeout(() => {
+      this.confirmTimer = null;
+      if (this.leaseConfirmed || !this.signedIn()) return;
+      console.warn("[cloud] couldn't read which computer is active; going on as the last known state says");
+      this.leaseConfirmed = true;
+      void this.publish();
+    }, this.deps.confirmWaitMs ?? CONFIRM_WAIT_MS);
+    this.confirmTimer.unref?.();
+  }
+
+  private stopConfirmWait(): void {
+    if (this.confirmTimer) clearTimeout(this.confirmTimer);
+    this.confirmTimer = null;
+  }
+
+  /**
+   * Reads the lease from the server (after reconnecting, when the computer just woke: its connection may
+   * have died while it slept without anything noticing yet). Unreachable: tried again once Firebase is back.
+   */
+  private confirmLease(reconnect = false): Promise<void> {
+    if (this.confirming) return this.confirming;
+    const run = (async () => {
+      const store = this.store;
+      // Not connected yet: the first read when it connects confirms it.
+      if (!store || !this.user || !this.leaseKnown || this.leaseConfirmed) return;
+      if (reconnect) await store.reconnect().catch(() => undefined);
+      let lease: DocData | null;
+      try {
+        lease = await this.bounded(store.readLease());
+      } catch (error) {
+        if (this.store !== store) return;
+        const code = error instanceof CloudError ? error.code : "";
+        if (UNREACHABLE.has(code)) return;
+        console.warn(`[cloud] reading the active machine: ${(error as Error).message}`);
+        this.leaseConfirmed = true; // a broken setup never holds the queue: the last known state counts
+        this.stopConfirmWait();
+        await this.publish();
+        return;
+      }
+      if (this.store !== store) return;
+      if (lease) this.remote.set(LEASE_PATH, lease);
+      this.leaseConfirmed = true;
+      this.stopConfirmWait();
+      await this.leaseUpdated();
+    })().finally(() => {
+      this.confirming = null;
+    });
+    this.confirming = run;
+    return run;
+  }
+
+  /** "Use this copy anyway": stop waiting for the other machine's queue changes. */
+  async useLocalQueue(): Promise<CloudStatus> {
+    if (!this.signedIn()) throw conflict("Sign in first.");
+    if (this.catchingUp) {
+      console.warn(`[cloud] using this folder's queue without ${this.catchingUp.name}'s latest changes`);
+      this.catchingUp = null;
+      await this.publish();
+    }
+    return this.status();
+  }
+
+  /** `queue.json` was changed by someone else (the other computer's write arrived): caught up yet? */
+  queueChanged(): void {
+    if (this.catchingUp) void this.checkCatchUp(false);
+  }
+
+  /**
+   * Whether this folder's queue holds every write the other machines sharing it reported. `start`: this
+   * machine just became the active one (the only time a wait starts); otherwise it can only end one.
+   */
+  private async checkCatchUp(start: boolean): Promise<void> {
+    if (!start && !this.catchingUp) return;
+    let writes: Record<string, number>;
+    try {
+      writes = (await this.deps.stores.queue.read()).writes ?? {};
+    } catch {
+      return;
+    }
+    let behind: NonNullable<CloudLock["catchingUp"]> | null = null;
+    for (const [path, doc] of this.remote) {
+      if (collectionOf(path) !== "machines" || isTombstone(doc)) continue;
+      const id = idOf(path);
+      const here = writes[id];
+      // A machine that never wrote this folder's queue doesn't share it (its own data folder): never waited for.
+      if (id === this.machineId || here === undefined || typeof doc.queueWrites !== "number" || doc.queueWrites <= here) continue;
+      const kind = localMachineName(typeof doc.platform === "string" ? doc.platform : "");
+      behind = { machineId: id, name: typeof doc.name === "string" && doc.name ? doc.name : kind, kind };
+      break;
+    }
+    if (start ? !this.activeConfirmed() : !this.catchingUp) return;
+    if (!start && behind) return; // still waiting (for this one or another)
+    if (JSON.stringify(behind) === JSON.stringify(this.catchingUp)) return;
+    if (behind) console.warn(`[cloud] waiting for ${behind.name}'s latest queue changes to reach this data folder`);
+    this.catchingUp = behind;
+    await this.publish();
+  }
+
+  /** Signed in, the lease read since starting or waking, and this machine holds it. */
+  private activeConfirmed(): boolean {
+    return this.user !== null && this.leaseKnown && this.leaseConfirmed && this.machineId !== null && !this.isLocked();
+  }
+
+  /** Counts this machine's write of the queue (signed in only), and reports it a moment later. */
+  private stampQueue(queue: QueueFile): void {
+    const id = this.signedIn() ? this.machineId : null;
+    if (!id) return;
+    const count = Math.max(queue.writes?.[id] ?? 0, this.queueCount) + 1;
+    queue.writes = { ...queue.writes, [id]: count };
+    this.queueCount = count;
+    if (this.queueReportTimer || !this.store) return;
+    this.queueReportTimer = setTimeout(() => {
+      this.queueReportTimer = null;
+      void this.reportQueueWrites();
+    }, this.deps.queueReportMs ?? QUEUE_REPORT_MS);
+    this.queueReportTimer.unref?.();
+  }
+
+  private stopQueueReport(): void {
+    if (this.queueReportTimer) clearTimeout(this.queueReportTimer);
+    this.queueReportTimer = null;
+  }
+
+  /** Writes this machine's queue write count to its machine document, when it changed. */
+  private async reportQueueWrites(): Promise<void> {
+    this.stopQueueReport();
+    const store = this.store;
+    const machineId = this.machineId;
+    const count = this.queueCount;
+    // Offline: reported once Firebase is back (onState).
+    if (!store || !this.user || !machineId || !this.online || count === this.queueReported) return;
+    const path = `machines/${machineId}`;
+    const data = { queueWrites: count, updatedAt: formatLocalIso(this.now()), updatedBy: machineId };
+    this.remote.set(path, mergeDeep(this.remote.get(path) ?? {}, data));
+    try {
+      await this.boundedWrite(store, [{ path, data }]);
+      this.queueReported = Math.max(this.queueReported ?? 0, count);
+    } catch {
+      // Reported again with the next write, or when Firebase is back.
+    }
   }
 
   private activeMachine(): CloudActiveMachine | null {
@@ -469,6 +681,7 @@ export class CloudSync {
       running: locked ? ((await this.deps.runningTasks?.().catch(() => [])) ?? []) : [],
       takeOverPending: locked && this.pendingTakeOver !== null,
       offline: locked && !this.online,
+      ...(this.catchingUp && !locked ? { catchingUp: this.catchingUp } : {}),
     };
   }
 
@@ -568,6 +781,9 @@ export class CloudSync {
     this.wasLocked = locked;
     this.lockedAt = locked ? formatLocalIso(this.now()) : null;
     if (locked) {
+      // The machine taking over compares its folder's queue with this count: report it now, not in a few seconds.
+      this.catchingUp = null;
+      void this.reportQueueWrites();
       // Running tasks finish; one notification if the window isn't the one in use (no sound, no repeat).
       if (!this.windowActive) this.deps.onNotify?.(`My AI Slaves is now active on ${this.otherName()}`, "Changes made there sync here.");
     } else if (this.isLinked()) {
@@ -635,6 +851,7 @@ export class CloudSync {
       this.wanted = true;
       // The machine you sign in on becomes the active one (the others lock).
       this.forceClaim = true;
+      this.startConfirmWait();
       await this.connect(user);
     } catch (error) {
       this.wanted = false;
@@ -677,6 +894,11 @@ export class CloudSync {
     this.pendingTakeOver = null;
     this.runningWritten = null;
     this.lastActive = null;
+    this.stopQueueReport();
+    this.queueReported = null;
+    this.catchingUp = null;
+    this.leaseConfirmed = false;
+    this.stopConfirmWait();
     this.error = null;
     this.setState("signed-out");
     return this.status();
@@ -767,8 +989,11 @@ export class CloudSync {
         this.online = s.online;
         if (this.state === "offline" && s.online) this.setState("synced");
         else if (!s.online && (this.state === "synced" || this.state === "syncing")) this.setState("offline");
-        // Back online: a Take over here clicked meanwhile is sent now.
+        // Back online: a Take over here clicked meanwhile is sent now, a lease read that failed is done again,
+        // and a queue write count that couldn't be reported goes up.
         if (s.online) void this.flushClaim();
+        if (s.online && !this.leaseConfirmed) void this.confirmLease();
+        if (cameBack && this.queueCount !== this.queueReported) void this.reportQueueWrites();
         // Back online: edits made offline (kept in cloud.json, never sent) go up now, newest-wins.
         if (cameBack && this.isLinked()) this.schedule(0);
       },
@@ -781,6 +1006,13 @@ export class CloudSync {
     this.online = true;
     this.remote = new Map(docs.map((d) => [d.path, d.data]));
     this.leaseKnown = true;
+    this.leaseConfirmed = true; // the server's copy, read just now
+    this.stopConfirmWait();
+    const own = this.machineId ? this.remote.get(`machines/${this.machineId}`)?.queueWrites : undefined;
+    if (typeof own === "number") {
+      this.queueCount = Math.max(this.queueCount, own);
+      this.queueReported = own;
+    }
     // Nobody holds the lease yet (the first machine, or ones from before it existed): take it if still free.
     if (!this.remote.has(LEASE_PATH) && !this.forceClaim && !this.pendingTakeOver) this.pendingTakeOver = { expect: null };
     await this.leaseUpdated();
@@ -857,6 +1089,8 @@ export class CloudSync {
     for (const d of docs) this.remote.set(d.path, d.data);
     // Another machine signed in or took over (or this one's claim came back): lock or unlock now.
     if (docs.some((d) => d.path === LEASE_PATH)) void this.leaseUpdated();
+    // The machine we wait for reported again (fewer writes outstanding, say): maybe caught up now.
+    if (this.catchingUp && docs.some((d) => collectionOf(d.path) === "machines")) void this.checkCatchUp(false);
     if (this.isLinked()) this.schedule(0);
     else void this.publish(); // e.g. a machine signing in shows up in the list
   }
@@ -1222,6 +1456,17 @@ export class CloudSync {
   /** Sends the status to the page when anything in it changed. Never throws. */
   async publish(): Promise<void> {
     this.checkLock();
+    // Just became the active machine (claim won, signed in, connected or woke up as the holder): is this
+    // folder's queue missing writes another machine sharing it made? Checked now only, never on later reports.
+    const active = this.activeConfirmed();
+    if (active && !this.wasActiveConfirmed) void this.checkCatchUp(true);
+    if (!active) this.catchingUp = this.isLocked() || !this.user ? null : this.catchingUp;
+    this.wasActiveConfirmed = active;
+    const hold = this.holdReason();
+    if (hold !== this.lastHold) {
+      this.lastHold = hold;
+      this.deps.onHoldChanged?.(hold);
+    }
     let status: CloudStatus;
     try {
       status = await this.status();
@@ -1236,7 +1481,7 @@ export class CloudSync {
 
   /** For tests: the machine id and what is known about the cloud. */
   get debug(): { remote: Map<string, DocData>; state: CloudSyncState; timers: number } {
-    return { remote: this.remote, state: this.state, timers: Number(this.pushTimer !== null) + Number(this.retryTimer !== null) };
+    return { remote: this.remote, state: this.state, timers: Number(this.pushTimer !== null) + Number(this.retryTimer !== null) + Number(this.queueReportTimer !== null) + Number(this.confirmTimer !== null) };
   }
 }
 

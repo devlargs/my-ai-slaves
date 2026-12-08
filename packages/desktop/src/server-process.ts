@@ -39,6 +39,8 @@ export interface ServerHandle {
   onExit(callback: (code: number | null, signal: NodeJS.Signals | null) => void): void;
   /** A system notification the server asks for (e.g. another machine became the active one). */
   onNotify(callback: (title: string, body: string) => void): void;
+  /** The computer woke from sleep: the server reads which machine is active before it starts anything. */
+  resumed(): void;
 }
 
 export const DEFAULT_MAX_LOG_BYTES = 5 * 1024 * 1024;
@@ -129,6 +131,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         const m = message as { type?: string; title?: unknown; body?: unknown } | null;
         if (m?.type === "notify" && typeof m.title === "string") cb(m.title.slice(0, 200), typeof m.body === "string" ? m.body.slice(0, 500) : "");
       });
+    },
+    resumed() {
+      if (!exited && child.connected) child.send({ type: "resume" });
     },
     // Longer than a run's stop (SIGINT → SIGTERM 5 s → SIGKILL 10 s, 15 s fallback in providers/spawn.ts):
     // killing the server first would leave that CLI running with nothing watching it.

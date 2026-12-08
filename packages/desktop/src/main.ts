@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DesktopInfo, DesktopUpdateState } from "@my-ai-slaves/shared";
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, Notification, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Menu, Notification, powerMonitor, shell } from "electron";
 import { changeDataFolder, ensureDataFolder } from "./data-folder";
 import { createTokenSource } from "./github-token";
 import { type ServerHandle, startServer } from "./server-process";
@@ -43,6 +43,9 @@ async function main() {
   const envReady = serverBaseEnv();
   await app.whenReady();
   setMenu();
+  // Woke from sleep (macOS and Windows): another computer may have become the active one meanwhile, and the
+  // server's connection to Firebase may have died without noticing. It reads the lease again before starting anything.
+  powerMonitor.on("resume", () => server?.resumed());
 
   const chosen = process.env.SLAVES_DATA_DIR ? path.resolve(process.env.SLAVES_DATA_DIR) : await ensureDataFolder();
   if (!chosen) {

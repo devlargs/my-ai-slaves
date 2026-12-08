@@ -484,6 +484,7 @@ describe("broken config or Firebase down", () => {
       write: () => new Promise(() => {}),
       listen: () => ({ ready: new Promise(() => {}), stop: () => {} }),
       claimLease: () => new Promise(() => {}),
+      readLease: () => new Promise(() => {}),
       setLeaseRunning: () => new Promise(() => {}),
       reconnect: async () => {},
       close: async () => {},

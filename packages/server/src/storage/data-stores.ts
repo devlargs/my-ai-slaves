@@ -62,6 +62,11 @@ export interface DataStores {
    */
   onQueueChangedElsewhere(listener: () => void): void;
   /**
+   * Called with every new `queue.json` before it is written (cloud sync counts this machine's writes in it).
+   * One stamper at a time; it runs inside the file's queue, so it must not await the queue store.
+   */
+  stampQueueWrites(stamp: (queue: QueueFile) => void): void;
+  /**
    * Looks at `queue.json` again when the folder says it changed (one `fs.watch` on the data folder: no
    * timer, nothing while idle). Returns a function that stops watching. A folder that can't be watched
    * is fine: the queue is still re-read on every use and when a window becomes the active one.
@@ -144,10 +149,12 @@ export async function openDataStores(
     repos = reposView(sharedRepos, ownFile("repos.json", PlatformReposFile, synced));
   }
   const queueListeners: (() => void)[] = [];
+  let queueStamp: (queue: QueueFile) => void = () => {};
   const queue = new JsonStore({
     file: paths.queue,
     schema: QueueFile,
     ...common,
+    beforeWrite: (next) => queueStamp(next),
     // Outside the file's queue, so listeners can read the queue again.
     onExternalChange: () => void setImmediate(() => {
       for (const listener of queueListeners) listener();
@@ -295,6 +302,9 @@ export async function openDataStores(
       recoveries,
       onSyncedChange: (listener) => void syncListeners.push(listener),
       onQueueChangedElsewhere: (listener) => void queueListeners.push(listener),
+      stampQueueWrites: (stamp) => {
+        queueStamp = stamp;
+      },
       watchQueue,
       recheckQueue,
       backupForSync,

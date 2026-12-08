@@ -51,6 +51,11 @@ export interface JsonStoreOptions<T> {
   now?: () => Date;
   /** Told about every file that had to be backed up and repaired. */
   onRecovery?: (recovery: DataFileRecovery) => void;
+  /**
+   * Called with the new value of every `update()`, before it is validated and written (the queue counts
+   * this machine's writes here). Runs inside the file's queue: don't await this store from it.
+   */
+  beforeWrite?: (next: T) => void;
   /** Called after every `update()` saved the file (cloud sync uploads changes from here). */
   onUpdate?: () => void;
   /**
@@ -94,6 +99,7 @@ export class JsonStore<T> {
   private readonly now: () => Date;
   private readonly onRecovery: (recovery: DataFileRecovery) => void;
   private readonly onUpdate: () => void;
+  private readonly beforeWrite: (next: T) => void;
   private readonly onExternalChange: () => void;
   private readonly optional: boolean;
   private readonly retiredKeys: readonly string[];
@@ -111,6 +117,7 @@ export class JsonStore<T> {
     this.now = options.now ?? (() => new Date());
     this.onRecovery = options.onRecovery ?? (() => {});
     this.onUpdate = options.onUpdate ?? (() => {});
+    this.beforeWrite = options.beforeWrite ?? (() => {});
     this.onExternalChange = options.onExternalChange ?? (() => {});
     this.optional = options.optional ?? false;
     this.retiredKeys = options.retiredKeys ?? [];
@@ -146,7 +153,9 @@ export class JsonStore<T> {
       const carryAfter = watchShadows(draft, this.carry);
       const result = mutator(draft);
       const carry = carryAfter();
-      const next = this.schema.parse(result === undefined ? draft : result);
+      const changed = result === undefined ? draft : result;
+      this.beforeWrite(changed);
+      const next = this.schema.parse(changed);
       await this.writeNow(next, carry);
       this.onUpdate();
       return structuredClone(next);

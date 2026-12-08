@@ -1,5 +1,5 @@
 import type { CloudActiveMachine, CloudStatus } from "@my-ai-slaves/shared";
-import { EyeIcon, Loader2Icon, LockIcon, LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
+import { CloudDownloadIcon, EyeIcon, Loader2Icon, LockIcon, LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { formatTime } from "@/lib/utils";
 // so an unsaved edit in an open form is still there after Take over here. Signed out: never shown.
 
 /** "your PC", or the full name ("Largs-MacBook-Pro (Mac)") when it's the same kind as this machine. */
-function otherName(active: CloudActiveMachine | null, cloud: CloudStatus): string {
+function otherName(active: Pick<CloudActiveMachine, "kind" | "name"> | null, cloud: CloudStatus): string {
   if (!active) return "another computer";
   return active.kind !== cloud.machineName && active.kind !== "computer" ? `your ${active.kind}` : active.name || "another computer";
 }
@@ -24,6 +24,7 @@ export function ActiveMachineLock() {
   const cloud = useStore((s) => s.cloud);
   const lock = cloud?.lock;
   const locked = lock?.locked === true;
+  const catchingUp = !locked ? (lock?.catchingUp ?? null) : null;
   const [watching, setWatching] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<"take-over" | "sign-out" | null>(null);
@@ -41,6 +42,7 @@ export function ActiveMachineLock() {
     setError(null);
   }, [locked]);
 
+  if (cloud && catchingUp) return <CatchUpOverlay name={otherName(catchingUp, cloud)} fullName={catchingUp.name} />;
   if (!cloud || !lock || !locked) return null;
   const active = lock.active;
   const name = otherName(active, cloud);
@@ -167,6 +169,69 @@ export function ActiveMachineLock() {
                   Sign out
                 </Button>
               )}
+            </div>
+          </div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  );
+}
+
+/**
+ * Active here, but this data folder's queue is missing changes the other computer made: its cloud drive hasn't
+ * delivered them yet. Nothing starts and changes are refused until they arrive (this closes by itself) or
+ * "Use this copy anyway".
+ */
+function CatchUpOverlay({ name, fullName }: { name: string; fullName: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const keepThisCopy = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setCloudStatus(await api.cloudUseLocalQueue());
+    } catch (e) {
+      setError(e instanceof ApiRequestError || e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogPrimitive.Root open modal>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Content
+          className="fixed inset-0 z-[70] flex overflow-y-auto bg-paper focus:outline-none"
+          // It can't be dismissed: it closes once the queue arrives, or with "Use this copy anyway".
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+          aria-describedby="catch-up-detail"
+        >
+          <div className="m-auto flex w-full max-w-md flex-col gap-4 px-5 py-10">
+            <CloudDownloadIcon className="size-7 text-muted-foreground" aria-hidden />
+            <div className="flex flex-col gap-1.5">
+              <DialogPrimitive.Title className="title-display text-xl">Waiting for {name}'s queue</DialogPrimitive.Title>
+              <DialogPrimitive.Description id="catch-up-detail" className="text-sm text-muted-foreground">
+                The latest queue changes made on {name} haven't reached this data folder yet. Its cloud drive (Google
+                Drive, say) has to finish uploading them there. This closes by itself once they arrive.
+              </DialogPrimitive.Description>
+              {name !== fullName && <span className="label-mono text-[11px] text-muted-foreground">{fullName}</span>}
+            </div>
+            <p className="text-[13px] text-muted-foreground">
+              Using this copy now may lose the changes that haven't arrived: the next change here replaces them.
+            </p>
+            {error && (
+              <p className="text-[13px] text-danger-ink" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button variant="signal" disabled={busy} onClick={() => void keepThisCopy()}>
+                {busy && <Loader2Icon className="animate-spin" />}
+                Use this copy anyway
+              </Button>
             </div>
           </div>
         </DialogPrimitive.Content>

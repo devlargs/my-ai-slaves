@@ -18,6 +18,7 @@ import {
   disableNetwork,
   doc,
   enableNetwork,
+  getDocFromServer,
   type Firestore,
   initializeFirestore,
   memoryLocalCache,
@@ -256,6 +257,17 @@ export class FirebaseCloudStore implements CloudStore {
         tx.set(ref, { ...lease, since: serverTimestamp(), updatedAt: serverTimestamp() });
         return true;
       });
+    } catch (error) {
+      throw firestoreError(error);
+    }
+  }
+
+  async readLease(): Promise<DocData | null> {
+    const { uid } = this.user();
+    const ref = doc(this.firestore(), "users", uid, ...LEASE_PATH.split("/"));
+    try {
+      const snap = await getDocFromServer(ref);
+      return snap.exists() ? readData(snap) : null;
     } catch (error) {
       throw firestoreError(error);
     }

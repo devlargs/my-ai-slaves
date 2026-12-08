@@ -170,5 +170,11 @@ export const QueueFile = z.object({
   tasks: z.array(Task).default([]),
   /** Paused by you: nothing starts and runs are stopped until resumed. Absent = running. */
   paused: z.boolean().optional(),
+  /**
+   * Cloud sync: how many times each machine (by its cloud machine id) has written this file. Lets the machine
+   * that becomes the active one see whether a shared folder's cloud drive has delivered the other's last write.
+   * Absent until a signed-in machine writes the queue.
+   */
+  writes: z.record(z.string(), z.int().min(0)).optional(),
 });
 export type QueueFile = z.infer<typeof QueueFile>;

@@ -5,7 +5,7 @@
  * Signed out, nothing ever locks.
  */
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CloudStatus, FirebaseConfig, TaskView } from "@my-ai-slaves/shared";
@@ -16,7 +16,7 @@ import { registerRoutes } from "../src/http/routes";
 import { LoginService } from "../src/login/login-service";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
-import { CloudSync } from "../src/services/cloud/cloud-sync";
+import { CloudSync, CONFIRMING_NOTE } from "../src/services/cloud/cloud-sync";
 import { GithubIssueWatcher } from "../src/services/github-issues";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
@@ -119,15 +119,21 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, opt
       if (!locked) void issues.pollAll();
     },
     onNotify: (title) => notifications.push(title),
+    onHoldChanged: (reason) => {
+      void queue.tick();
+      if (!reason) void issues.pollIfDue();
+    },
     hostname: () => host,
     platform: kind === "mac" ? "darwin" : "win32",
     debounceMs: 5,
+    queueReportMs: 20,
     env: {},
   });
   queue.onRunEnded(() => sync.runEnded());
   queue.onRunsChanged(() => sync.runsChanged());
-  queue.useMachineLock(() => sync.lockedReason());
-  issues.pauseWhile(() => sync.isLocked());
+  queue.useMachineLock(() => sync.holdReason());
+  issues.pauseWhile(() => sync.holdReason() !== null);
+  stores.onQueueChangedElsewhere(() => sync.queueChanged());
   const app = Fastify({ logger: false });
   registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud: sync });
   await app.ready();
@@ -546,6 +552,245 @@ describe("one active machine", () => {
     // No heartbeat: nothing is read or written while nothing happens.
     expect(cloud.transactions).toBe(transactions);
     expect(cloud.writes.length).toBe(writes);
+  });
+});
+
+describe("stale shared queue", () => {
+  /** A runnable repo on this machine (the fake CLI answers at once). */
+  async function runnableRepo(m: Awaited<ReturnType<typeof machine>>) {
+    await m.accounts.create("work", "claude-code");
+    const repo = await m.repos.register(await makeGitRepo(m.dir, "app"));
+    await m.repos.update(repo.id, { accountChain: ["work"] });
+    return repo;
+  }
+
+  /** queue.json changed by hand / by the cloud drive (outside this server): `writes` set as given. */
+  async function deliverQueue(m: Awaited<ReturnType<typeof machine>>, writes: Record<string, number>) {
+    const file = m.stores.paths.queue;
+    const raw = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    raw.writes = { ...(raw.writes as Record<string, number> | undefined), ...writes };
+    await writeFile(file, `${JSON.stringify(raw, null, 2)}\n`);
+    await new Promise((r) => setTimeout(r, 20));
+    await m.stores.queue.read(); // what the folder watch / a re-check does
+  }
+
+  it("counts this machine's queue writes in queue.json and reports them once after a burst; signed out, nothing is counted", async () => {
+    const cloud = new MemoryCloud();
+    const out = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    await out.stores.queue.update((q) => {
+      q.nextTaskNumber += 1;
+    });
+    expect((await out.stores.queue.read()).writes).toBeUndefined();
+
+    const mac = await machine(cloud, "mac", "Other-Mac");
+    await mac.signIn(true);
+    await settle();
+    const id = await mac.machineId();
+    const before = (await mac.stores.queue.read()).writes?.[id] ?? 0;
+    const reportsBefore = cloud.writes.filter((w) => w.path === `machines/${id}` && "queueWrites" in w.data).length;
+    for (let i = 0; i < 3; i++) {
+      await mac.stores.queue.update((q) => {
+        q.nextTaskNumber += 1;
+      });
+    }
+    expect((await mac.stores.queue.read()).writes?.[id]).toBe(before + 3);
+    await waitFor(async () => cloud.all()[`machines/${id}`]?.queueWrites === before + 3);
+    await settle();
+    const reports = cloud.writes.filter((w) => w.path === `machines/${id}` && "queueWrites" in w.data).length;
+    expect(reports - reportsBefore).toBe(1);
+  });
+
+  it("taking over with a folder missing the other computer's queue writes waits until they arrive", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    const repo = await runnableRepo(mac);
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc", "LARGS-PC");
+    await pc.signIn();
+    await settle();
+    const pcId = await pc.machineId();
+    // The PC works: its writes are counted and reported…
+    for (let i = 0; i < 5; i++) {
+      await pc.stores.queue.update((q) => {
+        q.nextTaskNumber += 1;
+      });
+    }
+    const pcCount = (await pc.stores.queue.read()).writes?.[pcId] as number;
+    await waitFor(async () => cloud.all()[`machines/${pcId}`]?.queueWrites === pcCount);
+    // …but the Mac's copy of the shared folder only has an older one of them (the cloud drive is behind).
+    await deliverQueue(mac, { [pcId]: pcCount - 3 });
+
+    const taken = await mac.api("POST", "/api/cloud/take-over");
+    expect(taken.status).toBe(200);
+    const lock = await waitFor(async () => {
+      const l = await mac.lock();
+      return l?.catchingUp ? l : null;
+    });
+    expect(lock).toMatchObject({ locked: false, catchingUp: { machineId: pcId, name: "LARGS-PC (PC)", kind: "PC" } });
+    const refused = await mac.api("POST", "/api/tasks", { repo: repo.id, message: "do it" });
+    expect(refused.status).toBe(423);
+    expect(refused.body.error).toBe("Waiting for LARGS-PC (PC)'s latest queue changes to reach this data folder.");
+    // A task queued through the service (not the page) waits too.
+    const task = await mac.queue.create({ repo: repo.id, message: "do it" });
+    await settle();
+    expect((await mac.task(task.id)).status).toBe("pending");
+
+    // The PC's last write reaches the folder: the wait ends by itself and the queue runs.
+    await deliverQueue(mac, { [pcId]: pcCount });
+    await waitFor(async () => !(await mac.lock())?.catchingUp);
+    await waitFor(async () => (await mac.task(task.id))?.status === "needs-review");
+  });
+
+  it("Use this copy anyway ends the wait; a normal hand-over never waits; the other computer writing after the take over starts no wait", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc", "LARGS-PC");
+    await pc.signIn();
+    await settle();
+    const pcId = await pc.machineId();
+    const bump = () =>
+      pc.stores.queue.update((q) => {
+        q.nextTaskNumber += 1;
+      });
+    await bump();
+    await bump();
+    let pcCount = (await pc.stores.queue.read()).writes?.[pcId] as number;
+    await waitFor(async () => cloud.all()[`machines/${pcId}`]?.queueWrites === pcCount);
+    await deliverQueue(mac, { [pcId]: pcCount - 1 });
+    await mac.api("POST", "/api/cloud/take-over");
+    await waitFor(async () => (await mac.lock())?.catchingUp);
+    const used = await mac.api("POST", "/api/cloud/use-local-queue");
+    expect(used.status).toBe(200);
+    expect((used.body as CloudStatus).lock?.catchingUp).toBeUndefined();
+    expect((await mac.api("PUT", "/api/tasks/order", { ids: [] })).status).toBe(200);
+
+    // Normal hand-over: the PC takes over and its folder already has every Mac write.
+    const macId = await mac.machineId();
+    await mac.stores.queue.update((q) => {
+      q.nextTaskNumber += 1;
+    });
+    const macCount = (await mac.stores.queue.read()).writes?.[macId] as number;
+    await waitFor(async () => cloud.all()[`machines/${macId}`]?.queueWrites === macCount);
+    await deliverQueue(pc, { [macId]: macCount });
+    await pc.api("POST", "/api/cloud/take-over");
+    await settle();
+    expect((await pc.lock())?.catchingUp).toBeUndefined();
+
+    // The Mac takes over again (its folder has the PC's writes); later the PC writes again (a run ending there).
+    pcCount = (await pc.stores.queue.read()).writes?.[pcId] as number;
+    await waitFor(async () => cloud.all()[`machines/${pcId}`]?.queueWrites === pcCount);
+    await deliverQueue(mac, { [pcId]: pcCount });
+    await mac.api("POST", "/api/cloud/take-over");
+    await settle();
+    expect((await mac.lock())?.catchingUp).toBeUndefined();
+    await bump();
+    await waitFor(async () => (cloud.all()[`machines/${pcId}`]?.queueWrites as number) > pcCount);
+    await settle();
+    expect((await mac.lock())?.catchingUp).toBeUndefined();
+  });
+
+  it("a computer with its own data folder (it never wrote this folder's queue) is never waited for", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc", "LARGS-PC");
+    await pc.signIn();
+    await settle();
+    const pcId = await pc.machineId();
+    await pc.stores.queue.update((q) => {
+      q.nextTaskNumber += 1;
+    });
+    await waitFor(async () => typeof cloud.all()[`machines/${pcId}`]?.queueWrites === "number");
+    await mac.api("POST", "/api/cloud/take-over");
+    await settle();
+    expect((await mac.lock())?.catchingUp).toBeUndefined();
+  });
+
+  it("waking after the PC took over: nothing starts and no issue is polled before the lease is read, then it is locked", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    const repo = await runnableRepo(mac);
+    await mac.stores.settings.update((st) => {
+      st.githubIssuePolling = true;
+    });
+    await mac.repos.update(repo.id, { githubIssues: { mode: "any" } });
+    const poll = vi.spyOn(GithubIssueWatcher.prototype as unknown as { poll: () => Promise<void> }, "poll").mockResolvedValue();
+    await mac.signIn(true);
+    const pc = await machine(cloud, "pc", "LARGS-PC");
+    await pc.signIn();
+    await settle();
+    await mac.api("POST", "/api/cloud/take-over");
+    await settle();
+    expect((await mac.lock())?.locked).toBe(false);
+
+    // The Mac sleeps: its connection dies without anyone noticing, and the PC takes over meanwhile.
+    mac.store().dropSilently();
+    await pc.api("POST", "/api/cloud/take-over");
+    await settle();
+    expect((await mac.lock())?.locked).toBe(false); // it can't know
+
+    // The Mac wakes. Firebase isn't reachable yet (the network is coming back).
+    poll.mockClear();
+    mac.sync.resumed();
+    expect(mac.sync.holdReason()).toBe(CONFIRMING_NOTE);
+    expect(mac.sync.lockedReason()).toBeNull(); // edits still work
+    expect(mac.store().reconnects).toBeGreaterThan(0);
+    const task = await mac.queue.create({ repo: repo.id, message: "do it" });
+    await mac.issues.pollIfDue();
+    await settle();
+    expect((await mac.task(task.id)).status).toBe("pending");
+    expect((await mac.task(task.id)).waitingNote).toBe(CONFIRMING_NOTE);
+    expect(poll).not.toHaveBeenCalled();
+
+    // Back online: the lease is read, the Mac is locked, and still nothing started.
+    mac.store().goOnline();
+    await waitFor(async () => (await mac.lock())?.locked);
+    await settle();
+    expect((await mac.task(task.id)).status).toBe("pending");
+    expect(poll).not.toHaveBeenCalled();
+  });
+
+  it("waking still the active machine: the lease is read again, then the queue and issue polling go on", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    const repo = await runnableRepo(mac);
+    await mac.signIn(true);
+    await settle();
+    const reads = mac.store().leaseReads;
+    mac.sync.resumed();
+    expect(mac.sync.holdReason()).toBe(CONFIRMING_NOTE);
+    await waitFor(async () => mac.sync.holdReason() === null);
+    expect(mac.store().leaseReads).toBe(reads + 1);
+    const task = await mac.queue.create({ repo: repo.id, message: "do it" });
+    await waitFor(async () => (await mac.task(task.id))?.status === "needs-review");
+  });
+
+  it("restarting offline as the active machine: edits are allowed, nothing starts until the lease is read or the wait runs out", async () => {
+    const cloud = new MemoryCloud();
+    const mac = await machine(cloud, "mac", "Largs-MacBook-Pro");
+    await mac.signIn(true);
+    await settle();
+    const again = new CloudSync({
+      stores: mac.stores,
+      accounts: mac.accounts,
+      repos: mac.repos,
+      prompts: new PromptLibrary(mac.stores),
+      storeFactory: () => new Promise(() => {}),
+      busyRepoIds: () => new Set(),
+      onStatus: () => {},
+      platform: "darwin",
+      confirmWaitMs: 200,
+      env: {},
+    });
+    syncs.push(again);
+    await again.prepare();
+    expect(again.isLocked()).toBe(false);
+    expect(again.lockedReason()).toBeNull();
+    expect(again.holdReason()).toBe(CONFIRMING_NOTE);
+    // Firebase never answers: after the wait the last known state (active here) counts.
+    await waitFor(async () => again.holdReason() === null);
+    expect(again.debug.timers).toBe(0);
   });
 });
 
