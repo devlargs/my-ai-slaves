@@ -9,7 +9,6 @@ import {
   HistoryIcon,
   MinusIcon,
   PinIcon,
-  PinOffIcon,
   SendIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -353,7 +352,7 @@ export function PinTaskButton({ task, withLabel = false }: { task: TaskView; wit
       aria-pressed={pinned}
       title={
         pinned
-          ? "Unpin: it can be replied to, marked finished or discarded again"
+          ? "Pinned. Click to unpin: it can be replied to, marked finished or discarded again"
           : "Pin: keep it at the top of the queue; it can't be replied to, marked finished or discarded until unpinned"
       }
       onClick={(e) => {
@@ -362,7 +361,7 @@ export function PinTaskButton({ task, withLabel = false }: { task: TaskView; wit
       }}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      {pinned ? <PinOffIcon /> : <PinIcon />}
+      <PinIcon className={pinned ? "fill-current" : undefined} />
       {withLabel && label}
     </Button>
   );

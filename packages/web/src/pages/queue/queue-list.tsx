@@ -1,5 +1,5 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, PinIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
+import { CheckCheckIcon, ClockIcon, CornerDownRightIcon, PencilIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
 import { useMemo } from "react";
 import { SortableList } from "@/components/sortable-list";
 import { SkillMark } from "@/components/skill-picker";
@@ -80,9 +80,6 @@ export function QueueList({
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={task.message}>
                 {task.title || task.message}
               </span>
-              {task.pinned && (
-                <PinIcon aria-label="Pinned" className="mt-0.5 size-3.5 shrink-0 fill-signal/25 text-signal" />
-              )}
               <TaskStatusBadge status={task.status} className="shrink-0" />
             </div>
             <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
