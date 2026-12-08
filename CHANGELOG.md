@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Message boxes in short windows**: on the Queue page the composer and a task's reply box always stay on screen,
+  however short the window (macOS and Windows). The task list gives up its height first and the composer scrolls
+  inside itself; on wide windows the task's title, tabs and message scroll above a reply box that never shrinks.
+  Under 640 px tall both boxes start smaller.
+
 - **Update signing keys**: the release's `sign` job kept failing because the `UPDATE_SIGNING_KEY` secret
   held a different key from the one pinned in the app. `packages/desktop/src/updater/signature.ts` now pins
   a list (`UPDATE_SIGNING_PUBLIC_KEYS`): the original key, which every installed copy trusts, and the key

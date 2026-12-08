@@ -263,7 +263,7 @@ export function Composer({
   }
 
   return (
-    <div className="flex flex-col gap-2 border-t border-rule bg-paper p-3">
+    <div className="scroll-quiet flex min-h-0 flex-col gap-2 overflow-y-auto border-t border-rule bg-paper p-3">
       <DropZone attachments={files}>
         <div className="rounded-lg border border-rule-strong bg-surface transition-[border-color,box-shadow] duration-150 focus-within:border-signal/60 focus-within:ring-3 focus-within:ring-signal/10">
           <div className="flex flex-wrap gap-1.5 border-b border-rule px-2 py-1.5">
@@ -362,7 +362,7 @@ export function Composer({
                 ? "Ask anything: no repository, read-only. Type / for skills. Paste or drop screenshots and files."
                 : "Describe the task. Type / for skills. Paste or drop screenshots and files."
             }
-            className="max-h-72 min-h-24 max-lg:max-h-40 max-lg:min-h-16"
+            className="max-h-72 min-h-24 max-lg:max-h-40 max-lg:min-h-16 [@media(max-height:640px)]:max-h-28 [@media(max-height:640px)]:min-h-10"
           />
           <SendBlockedNote reason={blocked} />
           {files.files.length > 0 && (

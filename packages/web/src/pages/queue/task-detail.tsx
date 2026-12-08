@@ -60,7 +60,10 @@ export function TaskDetail({ task }: { task: TaskView }) {
   return (
     // Narrow windows: the pane scrolls as one page (the queue page's wrapper), so the title block can
     // scroll away; the tab area keeps a fixed share of the window and the reply box stays at the bottom.
+    // Wide windows: everything above the reply box scrolls inside the pane (the tab area keeps a minimum height)
+    // and the reply box never shrinks, so a short window still shows the box to reply in.
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-0">
+      <div className="scroll-quiet flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
       <div className="border-b border-rule px-4 lg:px-6 pt-4 pb-0">
         <div className="flex flex-wrap items-start justify-end gap-x-3 gap-y-1.5">
           <h2 className="title-display min-w-0 flex-1 basis-48 truncate text-lg leading-snug" title={task.title}>
@@ -115,7 +118,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
           </TabsList>
         </Tabs>
       </div>
-      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col px-4 lg:px-6 py-4 max-lg:h-[70dvh] max-lg:flex-none">
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col px-4 lg:px-6 py-4 max-lg:h-[70dvh] max-lg:flex-none lg:min-h-56">
         <TabsList className="hidden">
           <TabsTrigger value="live">
             <ActivityIcon /> Live
@@ -166,6 +169,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
         </pre>
         <AttachmentList files={task.attachments} className="mx-3 mt-2" />
       </details>
+      </div>
       {task.pinned ? (
         <p className="mx-4 mb-3 text-xs text-muted-foreground lg:mx-6">Pinned. Unpin it to reply, mark it finished or discard it.</p>
       ) : (task.status === "needs-review" || (task.status === "interrupted" && task.session)) && <ReplyBox key={task.id} taskId={task.id} repo={task.repo} taskMode={task.mode} />}
@@ -233,7 +237,7 @@ export function ReplyBox({
     ? "The session already has the base and repo prompts from its first run."
     : "This task's session wasn't recorded, so the reply starts a new session and gets the base and repo prompts.";
   return (
-    <div className="border-t border-rule bg-paper px-4 lg:px-6 py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10">
+    <div className="shrink-0 border-t border-rule bg-paper px-4 lg:px-6 py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10">
       <DropZone attachments={files}>
         <div className="rounded-lg border border-rule-strong bg-surface transition-[border-color,box-shadow] duration-150 focus-within:border-signal/60 focus-within:ring-3 focus-within:ring-signal/10">
           {bound.ids.length > 0 && (
@@ -258,7 +262,7 @@ export function ReplyBox({
                 ? "Reply to continue this session, e.g. answer its plan or ask for changes."
                 : "Reply to queue this task again with a new message."
             }
-            className="max-h-56 min-h-16"
+            className="max-h-56 min-h-16 [@media(max-height:640px)]:max-h-28 [@media(max-height:640px)]:min-h-10"
           />
           <SendBlockedNote reason={blocked} />
           {files.files.length > 0 && (
