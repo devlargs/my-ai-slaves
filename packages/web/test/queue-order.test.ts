@@ -14,7 +14,7 @@ const tasks = [
 
 describe("queue status filter", () => {
   it("counts every status, zero included", () => {
-    expect(statusCounts(tasks)).toEqual({ running: 2, pending: 2, "needs-review": 2, interrupted: 1, draft: 1 });
+    expect(statusCounts(tasks)).toEqual({ pinned: 0, running: 2, pending: 2, "needs-review": 2, interrupted: 1, draft: 1 });
   });
 
   it("keeps only the picked status, in queue order", () => {
@@ -31,5 +31,12 @@ describe("queue status filter", () => {
   it("shows pinned tasks above everything else, in queue order", () => {
     const withPins = tasks.map((t) => (t.id === "g" || t.id === "b" ? { ...t, pinned: true } : t));
     expect(byStatusGroup(withPins).map((t) => t.id)).toEqual(["b", "g", "c", "h", "a", "d", "e", "f"]);
+  });
+
+  it("the Pinned filter keeps pinned tasks of any status, in queue order", () => {
+    const withPins = tasks.map((t) => (t.id === "g" || t.id === "b" || t.id === "f" ? { ...t, pinned: true } : t));
+    expect(statusCounts(withPins).pinned).toBe(3);
+    expect(statusCounts(withPins)["needs-review"]).toBe(2);
+    expect(filterByStatus(withPins, "pinned").map((t) => t.id)).toEqual(["b", "f", "g"]);
   });
 });

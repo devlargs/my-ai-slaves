@@ -173,6 +173,7 @@ export function QueuePage() {
 }
 
 const statusLabels: Record<QueueFilterStatus, string> = {
+  pinned: "Pinned",
   running: "Running",
   pending: "Pending",
   "needs-review": "Review",
@@ -180,7 +181,7 @@ const statusLabels: Record<QueueFilterStatus, string> = {
   draft: "Draft",
 };
 
-/** The queue's status chips: All, then each status with its count. */
+/** The queue's chips: All, Pinned, then each status, with their counts. */
 function StatusFilter({
   value,
   onChange,

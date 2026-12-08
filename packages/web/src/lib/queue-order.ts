@@ -16,18 +16,22 @@ export function byStatusGroup<T extends { status: string; pinned?: boolean }>(ta
   return [...tasks].sort((a, b) => rank(a) - rank(b));
 }
 
-/** The queue's status filters, in the order their chips are shown. */
-export const QUEUE_FILTER_STATUSES = ["running", "pending", "needs-review", "interrupted", "draft"] as const;
+/** The queue's filters, in the order their chips are shown: "pinned" = pinned tasks (any status), the rest = that status. */
+export const QUEUE_FILTER_STATUSES = ["pinned", "running", "pending", "needs-review", "interrupted", "draft"] as const;
 export type QueueFilterStatus = (typeof QUEUE_FILTER_STATUSES)[number];
 
-/** How many tasks have each status, for the filter chips (every status listed, zero included). */
-export function statusCounts(tasks: { status: string }[]): Record<QueueFilterStatus, number> {
+type Filterable = { status: string; pinned?: boolean };
+
+const matches = (t: Filterable, filter: QueueFilterStatus) => (filter === "pinned" ? t.pinned === true : t.status === filter);
+
+/** How many tasks each filter keeps, for the chips (every filter listed, zero included). */
+export function statusCounts(tasks: Filterable[]): Record<QueueFilterStatus, number> {
   const counts = Object.fromEntries(QUEUE_FILTER_STATUSES.map((s) => [s, 0])) as Record<QueueFilterStatus, number>;
-  for (const t of tasks) if (t.status in counts) counts[t.status as QueueFilterStatus] += 1;
+  for (const t of tasks) for (const f of QUEUE_FILTER_STATUSES) if (matches(t, f)) counts[f] += 1;
   return counts;
 }
 
-/** The tasks with the picked status; `null` = every task. */
-export function filterByStatus<T extends { status: string }>(tasks: T[], status: QueueFilterStatus | null): T[] {
-  return status === null ? tasks : tasks.filter((t) => t.status === status);
+/** The tasks the picked filter keeps; `null` = every task. */
+export function filterByStatus<T extends Filterable>(tasks: T[], filter: QueueFilterStatus | null): T[] {
+  return filter === null ? tasks : tasks.filter((t) => matches(t, filter));
 }
