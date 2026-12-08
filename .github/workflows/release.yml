@@ -147,8 +147,31 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Spotlight indexes the DMG volume while dmgbuild has it mounted, and then
+      # hdiutil can't eject it ("couldn't eject disk2 - Resource busy", #102).
+      - name: Turn off Spotlight indexing
+        if: matrix.platform == 'mac'
+        run: sudo mdutil -a -i off || true
+
+      # The DMG step still fails now and then on a busy volume: try the
+      # packaging again (it clears release/ first) before failing the release.
       - name: Build and package
-        run: npm run desktop:dist -- --${{ matrix.platform }}
+        shell: bash
+        run: |
+          npm run desktop:dist -- --${{ matrix.platform }} && exit 0
+          for attempt in 2 3; do
+            if [ "${{ matrix.platform }}" = mac ]; then
+              # Let go of any volume a failed attempt left mounted.
+              hdiutil info | awk '/\/Volumes\/My AI Slaves/ { print $1 }' | while read -r dev; do
+                hdiutil detach -force "$dev" || true
+              done
+            fi
+            echo "::warning::Packaging failed, retrying (attempt $attempt of 3) in 20s..."
+            sleep 20
+            npm run dist --workspace @my-ai-slaves/desktop -- --${{ matrix.platform }} && exit 0
+          done
+          echo "::error::Packaging failed 3 times."
+          exit 1
         env:
           # No Apple Developer ID: don't go looking for one in the keychain.
           # scripts/after-pack.cjs ad-hoc signs the macOS app instead.
