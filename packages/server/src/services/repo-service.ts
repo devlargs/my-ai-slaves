@@ -387,15 +387,30 @@ export class RepoService {
   async setPath(id: string, inputPath: string): Promise<RepoView> {
     const repo = await this.get(id);
     if (repo.host) throw badRequest(`${repo.name} is on ${repo.host}: its path is the same on every machine.`);
-    const { top } = await this.resolveLocal(inputPath);
+    const { top, name: folderName } = await this.resolveLocal(inputPath);
     const taken = (await this.list()).find((r) => r.id !== id && !r.host && r.path === top && !r.needsPath);
     // A hidden repo (Settings → Security) is never named: the conflict doesn't say which one it is.
     if (taken) throw conflict(taken.hidden ? "That folder is already registered." : `${top} is already registered as "${taken.name}".`);
+    // Moving a repo that had a folder here (one registered from the wrong folder): a name that was just
+    // the old folder's follows the new one, and a base branch the new folder lacks is detected again.
+    // A path set for the first time (cloud sync) keeps the synced name and branch.
+    const hadPath = !repo.needsPath && repo.path !== top;
+    const followName = hadPath && repo.name === basename(repo.path);
+    let branch: string | null = null;
+    if (hadPath) {
+      try {
+        await runOn(null, "git", ["rev-parse", "--verify", "--quiet", `${repo.defaultBranch}^{commit}`], top, { timeoutMs: 30_000 });
+      } catch {
+        branch = await this.detectDefaultBranch(null, top);
+      }
+    }
     let saved: Repo | undefined;
     await this.stores.repos.update((file) => {
       saved = file.repos.find((r) => r.id === id);
       if (!saved) throw notFound(`No repo "${id}".`);
       saved.path = top;
+      if (followName) saved.name = folderName;
+      if (branch) saved.defaultBranch = branch;
       saved.updatedAt = formatLocalIso(this.now());
     });
     await this.setNeedsPath({ remove: [id] });

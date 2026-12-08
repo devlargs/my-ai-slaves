@@ -898,6 +898,8 @@ function RepoCard({
             Unable to load the repo at this time. Its settings are locked until it&apos;s reachable again.
           </p>
         )}
+        {/* Outside the locked settings: a folder that moved (unreachable) is fixed right here. */}
+        {!repo.host && !pathMissing && <RepoFolderEditor repo={repo} onChange={onChange} />}
         <div className="relative">
         <fieldset
           disabled={locked}
@@ -970,6 +972,76 @@ function RepoCard({
       </CardContent>
       <GitGraphDialog repoId={repo.id} repoName={repo.name} open={graphOpen} onOpenChange={setGraphOpen} />
     </Card>
+  );
+}
+
+/**
+ * The repo's folder on this computer, changeable at any time (one registered from the wrong folder,
+ * or moved). Picking a folder in the browser only fills the field; Change checks and saves it.
+ */
+function RepoFolderEditor({ repo, onChange }: { repo: RepoView; onChange: (repo: RepoView) => void }) {
+  const [path, setPath] = useState(repo.path);
+  useEffect(() => setPath(repo.path), [repo.path]);
+  const [browsing, setBrowsing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const changed = path.trim() !== "" && path.trim() !== repo.path;
+  const save = async () => {
+    if (!changed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await api.setRepoPath(repo.id, path.trim()));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="mb-5 flex flex-col gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Label htmlFor={`folder-${repo.id}`}>Folder on {thisMachine}</Label>
+      <div className="flex gap-2">
+        <Input
+          id={`folder-${repo.id}`}
+          value={path}
+          onChange={(e) => {
+            setPath(e.target.value);
+            setError(null);
+          }}
+          className="font-mono text-xs"
+          placeholder={MACHINE === "PC" ? "C:\\Users\\you\\code\\my-repo" : "/Users/you/code/my-repo"}
+          spellCheck={false}
+        />
+        <Button variant="outline" onClick={() => setBrowsing(true)} aria-label="Browse folders" disabled={busy}>
+          <FolderOpenIcon />
+        </Button>
+        <Button type="submit" variant="outline" disabled={!changed || busy}>
+          {busy && <Loader2Icon className="animate-spin" />} Change
+        </Button>
+      </div>
+      {error ? (
+        <p className="text-xs break-words text-danger-ink">{error}</p>
+      ) : (
+        <span className="text-[11px] text-muted-foreground">
+          Pointed at the wrong repo, or moved it? Pick its folder here. Labels, accounts, prompts and scripts stay.
+        </span>
+      )}
+      <FolderBrowserDialog
+        open={browsing}
+        onOpenChange={setBrowsing}
+        onPick={(picked) => {
+          setPath(picked);
+          setError(null);
+        }}
+      />
+    </form>
   );
 }
 
