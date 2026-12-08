@@ -3,6 +3,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   ClockIcon,
+  CopyIcon,
   CpuIcon,
   FilePenIcon,
   LibraryBigIcon,
@@ -13,11 +14,14 @@ import {
   XIcon,
 } from "lucide-react";
 import { PREVIEWABLE_IMAGE_TYPES } from "@my-ai-slaves/shared";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AttachmentList } from "@/components/attachments";
 import { Linkified } from "@/components/linkified";
 import { Markdown } from "@/components/markdown";
 import { SkillMark } from "@/components/skill-picker";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { replyCopyText, selectionInside } from "@/lib/reply-copy";
 import type { LiveItem } from "@/lib/store";
 import { cn, formatDuration } from "@/lib/utils";
 import { isWindowActive, onWindowActive } from "@/lib/window-active";
@@ -76,7 +80,7 @@ export const LiveRow = memo(function LiveRow({
         </div>
       );
     case "message":
-      return <Markdown className="py-0.5">{item.text}</Markdown>;
+      return <ReplyRow text={item.text} />;
     case "tool":
       return <ToolRow item={item} full={full} running={running} />;
     case "file-edit":
@@ -102,6 +106,41 @@ export const LiveRow = memo(function LiveRow({
       );
   }
 });
+
+/** An agent reply. Right-click: a menu with Copy (the selection inside it, else the whole reply). */
+function ReplyRow({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; copy: string } | null>(null);
+  return (
+    <div
+      ref={ref}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const selected = ref.current ? selectionInside(ref.current, window.getSelection()) : null;
+        setMenu({ x: e.clientX, y: e.clientY, copy: replyCopyText(text, selected) });
+      }}
+    >
+      <Markdown className="py-0.5">{text}</Markdown>
+      {menu && (
+        <DropdownMenu key={`${menu.x},${menu.y}`} open modal={false} onOpenChange={(o) => !o && setMenu(null)}>
+          {/* In the body: the output rows are contained (`offscreen-skip`), which would pin a fixed anchor to the row. */}
+          {createPortal(
+            <DropdownMenuTrigger asChild>
+              <span aria-hidden className="pointer-events-none fixed size-0" style={{ left: menu.x, top: menu.y }} />
+            </DropdownMenuTrigger>,
+            document.body,
+          )}
+          <DropdownMenuContent align="start" side="bottom" className="min-w-36">
+            <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(menu.copy)}>
+              <CopyIcon />
+              Copy
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
 
 /**
  * The current time, moving once a second while `on` and the window is the active one (a background
