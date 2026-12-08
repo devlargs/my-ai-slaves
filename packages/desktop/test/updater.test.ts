@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { macUpdateTarget, MAC_UPDATE_SCRIPT } from "../src/updater/mac-update";
-import { installerFileName, staleUpdateEntries, UPDATE_DIR_PREFIX } from "../src/updater/paths";
+import { macUpdateTarget, MAC_UPDATE_SCRIPT } from "../src/main/services/updater/mac-update";
+import { installerFileName, staleUpdateEntries, UPDATE_DIR_PREFIX } from "../src/main/services/updater/paths";
 import {
   combineReleaseAnswers,
   isAllowedUpdateUrl,
@@ -13,17 +13,17 @@ import {
   resolveUpdate,
   resolveUpdateFromReleases,
   sendsToken,
-} from "../src/updater/release";
+} from "../src/main/services/updater/release";
 import {
   isFreshUpdateRestart,
   UPDATE_FORCE_EXIT_MS,
   UPDATE_PORT_WAIT_MS,
   UPDATE_RESTART_MAX_AGE_MS,
   updateRestartMarker,
-} from "../src/updater/restart";
-import { singleFlight } from "../src/updater/single-flight";
-import { downloadProblem, isRedirectStatus, parseContentLength } from "../src/updater/verify";
-import { isNewerVersion, isSameVersion, parseVersion } from "../src/updater/version";
+} from "../src/main/services/updater/restart";
+import { singleFlight } from "../src/main/services/updater/single-flight";
+import { downloadProblem, isRedirectStatus, parseContentLength } from "../src/main/services/updater/verify";
+import { isNewerVersion, isSameVersion, parseVersion } from "../src/main/services/updater/version";
 
 const SHA = "a".repeat(64);
 const API = "https://api.github.com/repos/devlargs/my-ai-slaves/releases/assets";

@@ -1,6 +1,6 @@
 import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
-import { extractPath, mergePaths } from "../src/shell-env";
+import { extractPath, mergePaths } from "../src/main/services/shell-env";
 
 describe("login shell PATH", () => {
   it("reads the PATH between the markers, ignoring whatever the rc files print", () => {

@@ -1,8 +1,8 @@
 // Stages the desktop app in packages/desktop/app/, which electron-builder packages as is:
 //
 //   app/package.json   name, version (from the root package.json), main
-//   app/main.cjs       Electron main process (src/main.ts)
-//   app/preload.cjs    window.desktop bridge (src/preload.ts)
+//   app/main.cjs       Electron main process (src/main/index.ts)
+//   app/preload.cjs    window.desktop bridge (src/preload/index.ts)
 //   app/server/server.mjs        the Fastify server (packages/server/src/index.ts), bundled
 //   app/server/node-pty/         node-pty's JS and this platform's prebuilt binaries (native, not bundled)
 //   app/web/dist/      the built web app (run `npm run build` first)
@@ -29,7 +29,7 @@ mkdirSync(join(out, "server"), { recursive: true });
 
 // ── Electron main + preload (CommonJS, Electron provides `electron`) ─────────
 await build({
-  entryPoints: { main: join(desktopDir, "src", "main.ts"), preload: join(desktopDir, "src", "preload.ts") },
+  entryPoints: { main: join(desktopDir, "src", "main", "index.ts"), preload: join(desktopDir, "src", "preload", "index.ts") },
   outdir: out,
   outExtension: { ".js": ".cjs" },
   bundle: true,

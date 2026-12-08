@@ -30,7 +30,7 @@ module.exports = {
   npmRebuild: false,
   icon: "build/icon.png",
   afterPack: "scripts/after-pack.cjs",
-  // The app has its own updater (src/updater) reading GitHub releases, and the release workflow
+  // The app has its own updater (src/main/services/updater) reading GitHub releases, and the release workflow
   // uploads the installers. Without this, electron-builder sees GH_TOKEN on CI, tries to write
   // electron-updater metadata for a repository it can't detect, and crashes.
   publish: null,

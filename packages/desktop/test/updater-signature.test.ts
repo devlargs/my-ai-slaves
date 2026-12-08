@@ -4,14 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveUpdate, signatureAssetUrl } from "../src/updater/release";
+import { resolveUpdate, signatureAssetUrl } from "../src/main/services/updater/release";
 import {
   signUpdate,
   signedUpdateMessage,
   UPDATE_SIGNING_PUBLIC_KEY,
   UPDATE_SIGNING_PUBLIC_KEYS,
   verifyUpdateSignature,
-} from "../src/updater/signature";
+} from "../src/main/services/updater/signature";
 
 const SIGN_SCRIPT = path.join(__dirname, "..", "scripts", "sign-update.mjs");
 const API = "https://api.github.com/repos/devlargs/my-ai-slaves/releases/assets";

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { startServer } from "../src/server-process";
+import { startServer } from "../src/main/services/server-process";
 
 // A stand-in for the bundled server: says it's ready, writes every message it gets to a file, stops on "shutdown".
 const FAKE_SERVER = `

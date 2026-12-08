@@ -72,7 +72,10 @@ packages/web      React 19 + Vite 8 + Tailwind 4, hand-written shadcn-style comp
                   pages/ (queue/ split into list, composer, task detail; history, repos, prompts, settings, account,
                   stats, scripts), components/ (git-graph/ with pure layout/view-state/columns/date-groups, cloud-sync,
                   active-machine-lock, skill-picker), lib/ (store, api, queue-order, working-reason, window-active)
-packages/desktop  Electron 45 shell (main.ts, preload.ts, shell-env.ts, updater/); scripts/build.mjs stages app/,
+packages/desktop  Electron 45 shell, split by process: src/main/ (index.ts = lifecycle only, app-context.ts,
+                  ipc/*.ipc.ts + ipc-guard.ts, services/ incl. updater/ and shell-env.ts, windows/ = window + menu),
+                  src/preload/ (window.desktop, one wrapped function per channel), src/shared/ (ipc-channels.ts
+                  = every channel name, types/ipc.ts = each channel's payload); scripts/build.mjs stages app/,
                   electron-builder.config.cjs packages it, scripts/after-pack.cjs ad-hoc signs macOS
 packages/landing  marketing site (static Vite + React, no Tailwind; not specced). scripts/shots.mjs runs a second
                   server on 3115 with scratch data in /tmp and scripts/demo-cli.mjs instead of real CLIs

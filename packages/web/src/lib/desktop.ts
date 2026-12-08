@@ -1,7 +1,7 @@
 import type { DesktopBridge, DesktopInfo, DesktopUpdateState } from "@my-ai-slaves/shared";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
-// The desktop app's bridge (packages/desktop/src/preload.ts). Undefined in a browser tab, where
+// The desktop app's bridge (packages/desktop/src/preload/index.ts). Undefined in a browser tab, where
 // everything below renders nothing.
 
 declare global {
@@ -19,31 +19,35 @@ interface DesktopState {
 
 let state: DesktopState = { info: null, update: null };
 const listeners = new Set<() => void>();
-let started = false;
+let unsubscribeBridge: (() => void) | null = null;
 
 function set(patch: Partial<DesktopState>) {
   state = { ...state, ...patch };
   for (const l of listeners) l();
 }
 
-/** One app-wide subscription: the main process pushes every update state change. */
-function start() {
-  if (started || !desktop) return;
-  started = true;
-  void desktop.info().then((info) => set({ info }));
-  void desktop.updateState().then((update) => set({ update }));
-  desktop.onUpdateState((update) => set({ update }));
+/**
+ * One app-wide subscription to the main process's update state pushes, held while any component
+ * uses it and released (the bridge's unsubscribe) when the last one unmounts.
+ */
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (desktop && !unsubscribeBridge) {
+    if (!state.info) void desktop.info().then((info) => set({ info }));
+    void desktop.updateState().then((update) => set({ update }));
+    unsubscribeBridge = desktop.onUpdateState((update) => set({ update }));
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && unsubscribeBridge) {
+      unsubscribeBridge();
+      unsubscribeBridge = null;
+    }
+  };
 }
 
 export function useDesktop(): DesktopState {
-  useEffect(start, []);
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => state,
-  );
+  return useSyncExternalStore(subscribe, () => state);
 }
 
 /** Electron wraps errors from the main process as "Error invoking remote method '…': Error: <message>". */

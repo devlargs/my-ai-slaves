@@ -3,7 +3,7 @@
 //   UPDATE_SIGNING_KEY="<Ed25519 private key, PKCS#8 PEM>" node packages/desktop/scripts/sign-update.mjs <version> <file>...
 //
 // Writes <file>.sig next to each file: the base64 Ed25519 signature of the message in
-// src/updater/signature.ts (asset name, version, sha256). Refuses to sign with a key whose public
+// src/main/services/updater/signature.ts (asset name, version, sha256). Refuses to sign with a key whose public
 // half isn't one of those pinned in signature.ts (and then prints that public half, never the key), so a wrong secret fails the release instead of
 // publishing installers every installed copy would refuse. Plain Node, no dependencies: the job
 // that holds the key runs no npm install.
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Must stay byte for byte the same as signedUpdateMessage in src/updater/signature.ts
+// Must stay byte for byte the same as signedUpdateMessage in src/main/services/updater/signature.ts
 // (test/updater-signature.test.ts checks the two agree).
 function signedUpdateMessage(assetName, version, sha256) {
   return `my-ai-slaves update v1\nasset: ${assetName}\nversion: ${version.replace(/^v/, "")}\nsha256: ${sha256.toLowerCase()}\n`;
@@ -23,9 +23,9 @@ function signedUpdateMessage(assetName, version, sha256) {
 /** The public keys pinned in the app. SIGN_UPDATE_PUBLIC_KEY replaces them, for the tests only. */
 function pinnedPublicKeys() {
   if (process.env.SIGN_UPDATE_PUBLIC_KEY) return [process.env.SIGN_UPDATE_PUBLIC_KEY];
-  const source = fs.readFileSync(path.join(here, "..", "src", "updater", "signature.ts"), "utf8");
+  const source = fs.readFileSync(path.join(here, "..", "src", "main", "services", "updater", "signature.ts"), "utf8");
   const keys = source.match(/-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----/g);
-  if (!keys) throw new Error("no pinned public key found in src/updater/signature.ts");
+  if (!keys) throw new Error("no pinned public key found in src/main/services/updater/signature.ts");
   return keys;
 }
 
@@ -52,7 +52,7 @@ const pinnedKey = pinnedPublicKeys().find((pem) =>
 if (!pinnedKey) {
   // The public half only: safe to log, and it says which key the secret really holds.
   fail(
-    `UPDATE_SIGNING_KEY doesn't match a public key pinned in src/updater/signature.ts; its public key is ${derived.toString("base64")}`,
+    `UPDATE_SIGNING_KEY doesn't match a public key pinned in src/main/services/updater/signature.ts; its public key is ${derived.toString("base64")}`,
   );
 }
 console.log(`signing with pinned public key ${derived.toString("base64")}`);
