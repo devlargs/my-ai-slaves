@@ -7,6 +7,7 @@ import {
   CreatePromptRequest,
   CreateRepoPromptRequest,
   CreateTaskRequest,
+  type DataFolderUsage,
   DiscardRequest,
   PauseQueueRequest,
   PinTaskRequest,
@@ -58,6 +59,7 @@ import { saveSettings } from "../services/settings";
 import { hiddenHere, readHidden, readVisibility, shownUsage, tasksOnHiddenExtraRepos } from "../services/visibility";
 import { AttachmentError, type AttachmentStore } from "../storage/attachment-store";
 import type { DataStores } from "../storage/data-stores";
+import { measureDataFolder } from "../storage/data-usage";
 import type { LoginService } from "../login/login-service";
 import { changesAnything } from "./lock-guard";
 
@@ -142,6 +144,15 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get("/api/session", async () => ({ ok: true, dataDir: stores.paths.root }));
 
   app.get("/api/data/recoveries", () => stores.recoveries);
+
+  // Settings → Desktop app: how much the data folder uses. Measured on request only; one walk at a time.
+  let measuring: Promise<DataFolderUsage> | null = null;
+  app.get("/api/data/usage", () => {
+    measuring ??= measureDataFolder(stores.paths.root).finally(() => {
+      measuring = null;
+    });
+    return measuring;
+  });
 
   // ── settings ──────────────────────────────────────────────────────────────
   app.get("/api/settings", () => stores.settings.read());

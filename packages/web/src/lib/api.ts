@@ -6,6 +6,7 @@ import type {
   RepoPromptView,
   TaskMode,
   DataFileRecovery,
+  DataFolderUsage,
   GithubIssueCheck,
   GithubIssueStatus,
   RepoGraph,
@@ -102,6 +103,7 @@ export const api = {
   session: () => request<SessionInfo>("GET", "/session"),
 
   getDataRecoveries: () => request<DataFileRecovery[]>("GET", "/data/recoveries"),
+  getDataUsage: () => request<DataFolderUsage>("GET", "/data/usage"),
 
   getSettings: () => request<Settings>("GET", "/settings"),
   putSettings: (body: UpdateSettingsRequest) => request<Settings>("PUT", "/settings", body),

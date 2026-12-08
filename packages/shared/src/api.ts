@@ -27,6 +27,19 @@ export interface SessionInfo {
 export type Settings = SettingsFile;
 export type UpdateSettingsRequest = Omit<SettingsFile, "updatedAt">;
 
+// ── Data folder size (Settings → Desktop app) ───────────────────────────────
+/** GET /api/data/usage → DataFolderUsage: measured from file sizes only, links not followed. */
+export interface DataFolderUsage {
+  bytes: number;
+  files: number;
+  /** Top-level files and folders, biggest first. */
+  items: { name: string; dir: boolean; bytes: number; files: number }[];
+  /** The cloud drive the folder is inside ("Google Drive", "OneDrive"…), or null. */
+  cloudDrive: string | null;
+  /** ISO time the walk finished. */
+  measuredAt: string;
+}
+
 // ── Data files ──────────────────────────────────────────────────────────────
 /**
  * GET /api/data/recoveries → DataFileRecovery[]: data files that failed validation since the server
