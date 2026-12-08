@@ -36,7 +36,8 @@ export type ClientMessage =
   | { type: "window"; active: boolean };
 
 export type ServerMessage =
-  | { type: "queue.updated"; tasks: TaskView[] }
+  /** `paused`: whether the whole queue is paused (absent from an older server = not paused). */
+  | { type: "queue.updated"; tasks: TaskView[]; paused?: boolean }
   | { type: "accounts.updated"; accounts: AccountView[] }
   | { type: "cloud.status"; status: CloudStatus }
   /** Progress of an in-app login (sent to `accounts` subscribers). */

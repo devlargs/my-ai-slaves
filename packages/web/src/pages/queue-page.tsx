@@ -1,11 +1,13 @@
 import { matchesSearch, type TaskView } from "@my-ai-slaves/shared";
-import { InboxIcon, MousePointerClickIcon } from "lucide-react";
+import { InboxIcon, MousePointerClickIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BackBar, PanelHeader } from "@/components/page-header";
 import { SearchField } from "@/components/search-field";
 import { ResizeHandle, useResizableWidth } from "@/components/resize-handle";
 import { useRepoName } from "@/lib/hooks";
-import { useStore } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { api, ApiRequestError } from "@/lib/api";
+import { setQueuePaused, useStore } from "@/lib/store";
 import { cn, storageGet, storageRemove, storageSet } from "@/lib/utils";
 import { Composer } from "./queue/composer";
 import { EDITING_DRAFT_KEY } from "./queue/drafts";
@@ -114,6 +116,7 @@ export function QueuePage() {
           <span className="num rounded-full bg-paper-2 px-1.5 text-[11px] font-medium text-muted-foreground">
             {tasks.length}
           </span>
+          <PauseQueueButton />
         </PanelHeader>
         {tasks.length > 0 && (
           <div className="border-b border-rule px-3 py-2">
@@ -218,6 +221,44 @@ function StatusFilter({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** Pauses the whole queue (runs stop and go back to pending, nothing starts) or resumes it. */
+function PauseQueueButton() {
+  const paused = useStore((s) => s.queuePaused);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setQueuePaused((await api.pauseQueue(!paused)).paused);
+    } catch (e) {
+      if (!(e instanceof ApiRequestError && e.status === 401)) setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="ml-auto flex min-w-0 items-center gap-2">
+      {error && (
+        <span className="truncate text-[11px] text-danger-ink" title={error}>
+          {paused ? "Couldn't resume" : "Couldn't pause"}
+        </span>
+      )}
+      {paused && !error && <span className="whitespace-nowrap text-[11px] font-medium text-warning-ink max-sm:hidden">Paused</span>}
+      <Button
+        size="sm"
+        variant="outline"
+        className="whitespace-nowrap"
+        disabled={busy}
+        onClick={() => void toggle()}
+        title={paused ? "Start the queue again: the paused tasks run first" : "Stop the running tasks (their output stays) and start nothing until you resume"}
+      >
+        {paused ? <PlayIcon /> : <PauseIcon />} {paused ? "Resume queue" : "Pause queue"}
+      </Button>
     </div>
   );
 }

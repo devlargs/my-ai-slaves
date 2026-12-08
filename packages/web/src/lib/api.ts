@@ -182,6 +182,8 @@ export const api = {
   getTasks: () => request<TaskView[]>("GET", "/tasks"),
   createTask: (body: CreateTaskRequest) => request<TaskView>("POST", "/tasks", body),
   orderTasks: (ids: string[]) => request<unknown>("PUT", "/tasks/order", { ids }),
+  /** Pause (true) or resume (false) the whole queue. */
+  pauseQueue: (paused: boolean) => request<{ paused: boolean }>("PUT", "/queue/pause", { paused }),
   cancelTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/cancel`),
   /** Back to the composer: the task becomes a draft in its place (stopped first if it runs). */
   editTask: (id: string) => request<TaskView>("POST", `/tasks/${enc(id)}/edit`),

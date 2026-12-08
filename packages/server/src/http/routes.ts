@@ -8,6 +8,7 @@ import {
   CreateRepoPromptRequest,
   CreateTaskRequest,
   DiscardRequest,
+  PauseQueueRequest,
   PinTaskRequest,
   GitBranchRequest,
   GitCommitRequest,
@@ -450,6 +451,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   // ── tasks ─────────────────────────────────────────────────────────────────
   app.get("/api/tasks", () => queue.list());
   app.post("/api/tasks", async (req) => queue.create(parseBody(CreateTaskRequest, req.body)));
+  app.get("/api/queue/pause", async () => ({ paused: await queue.isPaused() }));
+  app.put("/api/queue/pause", async (req) => {
+    const { paused } = parseBody(PauseQueueRequest, req.body);
+    await queue.setPaused(paused);
+    return { paused };
+  });
   app.put("/api/tasks/order", async (req) => {
     await queue.reorder(parseBody(ReorderRequest, req.body).ids);
     return { ok: true };

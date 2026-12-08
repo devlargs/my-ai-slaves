@@ -114,9 +114,9 @@ queue.onRunsChanged(() => cloud.runsChanged());
 queue.useMachineLock(() => cloud.lockedReason());
 issues.pauseWhile(() => cloud.isLocked());
 hub.onWindowActive((active) => cloud.setWindowActive(active));
-// The other computer of a shared data folder changed the queue (marked a task finished, queued one…):
-// show it here. Nothing is started from this, so two computers don't race for one pending task.
-stores.onQueueChangedElsewhere(() => void queue.publish());
+// The other computer of a shared data folder changed the queue (marked a task finished, queued one…,
+// paused it): show it here. Nothing is started from this, so two computers don't race for one pending task.
+stores.onQueueChangedElsewhere(() => void queue.queueChangedElsewhere());
 const stopWatchingQueue = stores.watchQueue();
 // A cloud drive may not tell the folder watcher: look again whenever a window comes to the front.
 hub.onWindowFocus(() => {
@@ -129,6 +129,7 @@ hub.setSources({
   watchRepo: (repoId) => repoWatcher.acquire(repoId),
   cloudStatus: () => cloud.status(),
   listQueue: () => queue.list(),
+  queuePaused: () => queue.isPaused(),
   listAccounts: () => accounts.list(),
   replay: (taskId) => queue.replayForView(taskId),
   scriptRuns: (repoId) => scripts.replay(repoId),

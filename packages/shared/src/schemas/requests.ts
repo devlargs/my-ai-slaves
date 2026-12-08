@@ -266,6 +266,10 @@ export type DiscardRequest = z.infer<typeof DiscardRequest>;
 export const PinTaskRequest = z.object({ pinned: z.boolean() });
 export type PinTaskRequest = z.infer<typeof PinTaskRequest>;
 
+/** PUT /api/queue/pause: pause (true) or resume (false) the whole queue. */
+export const PauseQueueRequest = z.object({ paused: z.boolean() });
+export type PauseQueueRequest = z.infer<typeof PauseQueueRequest>;
+
 // ── Cloud sync (Account → Cloud sync; the server does all the Firebase traffic) ─
 /** PUT /api/cloud/config: the Firebase web config (ignored while SLAVES_FIREBASE_* env vars set it). */
 export const CloudConfigRequest = FirebaseConfig;

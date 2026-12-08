@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO, type Task } from "@my-ai-slaves/shared";
@@ -10,7 +10,7 @@ import { RepoGit } from "../src/services/repo-git";
 import { type Broadcaster, nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
-import { eventsFromActivity, QueueService, statusBeforeEnd } from "../src/services/queue-service";
+import { eventsFromActivity, PAUSED_NOTE, QueueService, statusBeforeEnd } from "../src/services/queue-service";
 import { RepoService } from "../src/services/repo-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
@@ -1822,5 +1822,87 @@ describe("QueueService: run bookkeeping survives an I/O error", () => {
     // Nothing is attached and nothing is running: it can be retried.
     await queue.retry(task.id);
     await waitFor(taskWith(queue, task.id, "needs-review"));
+  });
+});
+
+describe("QueueService: pausing the whole queue", () => {
+  it("pausing stops the running task and keeps it pending with its output; resuming runs it again", async () => {
+    const { dir, queue, repo, received } = await setup();
+    const hold = join(dir, "hold-pause");
+    process.env.FAKE_HOLD_FILE = hold;
+    const first = await queue.create({ repo: repo.id, message: "HOLD first job" });
+    const second = await queue.create({ repo: repo.id, message: "second job" });
+    await waitFor(async () => queue.replay(first.id).events.some((e) => e.kind === "init"));
+
+    await queue.setPaused(true);
+    expect(await queue.isPaused()).toBe(true);
+    const paused = await waitFor(taskWith(queue, first.id, "pending"));
+    expect(paused.session).toBeNull();
+    await waitFor(async () => (await queue.list()).every((t) => t.waitingNote === PAUSED_NOTE));
+    // The output so far stays on screen.
+    expect(queue.replay(first.id).events.some((e) => e.kind === "user")).toBe(true);
+
+    // Queued while paused: it waits too, and nothing starts.
+    const third = await queue.create({ repo: repo.id, message: "third job" });
+    await waitFor(async () => (await queue.list()).find((t) => t.id === third.id)?.waitingNote === PAUSED_NOTE);
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await received()).length).toBe(1);
+    expect((await queue.list()).map((t) => t.status)).toEqual(["pending", "pending", "pending"]);
+
+    await writeFile(hold, "");
+    await queue.setPaused(false);
+    expect(await queue.isPaused()).toBe(false);
+    for (const t of [first, second, third]) await waitFor(taskWith(queue, t.id, "needs-review"));
+    // The paused task ran again first (starting over), then the others in queue order.
+    expect((await received()).map((c) => c.prompt)).toEqual([
+      FULL("HOLD first job"),
+      FULL("HOLD first job"),
+      FULL("second job"),
+      FULL("third job"),
+    ]);
+    // Its output kept what the paused run showed, then the new run's.
+    expect(queue.replay(first.id).events.filter((e) => e.kind === "user")).toHaveLength(2);
+  });
+
+  it("a reply stopped by the pause resumes its session with the same reply", async () => {
+    const { dir, queue, repo, received } = await setup();
+    const hold = join(dir, "hold-reply");
+    process.env.FAKE_HOLD_FILE = hold;
+    await writeFile(hold, "");
+    const task = await queue.create({ repo: repo.id, message: "first" });
+    const reviewed = await waitFor(taskWith(queue, task.id, "needs-review"));
+    await rm(hold);
+
+    await queue.reply(task.id, "HOLD keep going");
+    await waitFor(async () => queue.replay(task.id).events.filter((e) => e.kind === "init").length === 2);
+    await queue.setPaused(true);
+    const paused = await waitFor(taskWith(queue, task.id, "pending"));
+    expect(paused.pendingReply).not.toBeNull();
+    expect(paused.session?.sessionId).toBe(reviewed.session?.sessionId);
+
+    await writeFile(hold, "");
+    await queue.setPaused(false);
+    const done = await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === task.id);
+      return t?.status === "needs-review" && t.pendingReply === null ? t : null;
+    });
+    expect(done.session?.sessionId).toBe(reviewed.session?.sessionId);
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("first"), "HOLD keep going", "HOLD keep going"]);
+    expect((await received()).at(-1)?.args).toContain("--resume");
+  });
+
+  it("the pause holds after a restart", async () => {
+    const { queue, repo, received } = await setup();
+    await queue.setPaused(true);
+    await queue.shutdown();
+    const fresh = new QueueService({ ...(queue as any).deps });
+    await fresh.init();
+    expect(await fresh.isPaused()).toBe(true);
+    const task = await fresh.create({ repo: repo.id, message: "waits" });
+    await waitFor(async () => (await fresh.list()).find((t) => t.id === task.id)?.waitingNote === PAUSED_NOTE);
+    expect(await received()).toEqual([]);
+    await fresh.setPaused(false);
+    await waitFor(taskWith(fresh, task.id, "needs-review"));
+    await fresh.shutdown();
   });
 });

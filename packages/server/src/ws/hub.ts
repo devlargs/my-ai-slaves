@@ -43,6 +43,8 @@ interface TaskReplay {
 
 export interface HubSources {
   listQueue(): Promise<TaskView[]>;
+  /** Whether the whole queue is paused. */
+  queuePaused?(): Promise<boolean>;
   listAccounts(): Promise<AccountView[]>;
   /** A task's live output when its view opens (rebuilt from the activity log once the run's buffer is gone). */
   replay(taskId: string): TaskReplay | Promise<TaskReplay>;
@@ -169,7 +171,8 @@ export class WsHub implements Broadcaster, ScriptListener {
     }
     if (msg.topic === "queue") {
       client.queue = true;
-      this.send(client, { type: "queue.updated", tasks: await sources.listQueue() });
+      const paused = sources.queuePaused ? await sources.queuePaused() : undefined;
+      this.send(client, { type: "queue.updated", tasks: await sources.listQueue(), ...(paused !== undefined ? { paused } : {}) });
     } else if (msg.topic === "accounts") {
       client.accounts = true;
       this.send(client, { type: "accounts.updated", accounts: await sources.listAccounts() });
@@ -248,8 +251,8 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
 
   // ── Broadcaster ──────────────────────────────────────────────────────────
-  queueUpdated(tasks: TaskView[]): void {
-    this.broadcast((c) => c.queue, { type: "queue.updated", tasks });
+  queueUpdated(tasks: TaskView[], paused?: boolean): void {
+    this.broadcast((c) => c.queue, { type: "queue.updated", tasks, ...(paused !== undefined ? { paused } : {}) });
   }
   accountsUpdated(accounts: AccountView[]): void {
     this.broadcast((c) => c.accounts, { type: "accounts.updated", accounts });

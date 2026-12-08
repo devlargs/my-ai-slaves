@@ -16,7 +16,8 @@ export const conflict = (m: string) => new HttpError(409, m);
 
 /** Everything services push to connected browsers. */
 export interface Broadcaster {
-  queueUpdated(tasks: TaskView[]): void;
+  /** `paused`: whether the whole queue is paused. */
+  queueUpdated(tasks: TaskView[], paused?: boolean): void;
   accountsUpdated(accounts: AccountView[]): void;
   taskEvent(taskId: string, event: StreamEvent): void;
   taskRaw(taskId: string, raw: RawLine): void;

@@ -277,6 +277,8 @@ export interface AppState {
   unauthorized: boolean;
   tasks: TaskView[];
   tasksLoaded: boolean;
+  /** The whole queue is paused (nothing starts until it is resumed). */
+  queuePaused: boolean;
   accounts: AccountView[];
   live: Record<string, LiveState>;
   /** Cloud sync (sidebar state, Settings card, the path alert). null until the server sends it. */
@@ -288,6 +290,7 @@ let state: AppState = {
   unauthorized: false,
   tasks: [],
   tasksLoaded: false,
+  queuePaused: false,
   accounts: [],
   live: {},
   cloud: null,
@@ -354,6 +357,10 @@ export function setCloudStatus(cloud: CloudStatus) {
   const before = state.cloud?.revision;
   setState({ cloud });
   if (before !== undefined && before !== cloud.revision) for (const fn of cloudPullListeners) fn();
+}
+
+export function setQueuePaused(queuePaused: boolean) {
+  if (state.queuePaused !== queuePaused) setState({ queuePaused });
 }
 
 export function setTasks(tasks: TaskView[]) {
@@ -576,6 +583,7 @@ class WsClient {
     switch (msg.type) {
       case "queue.updated":
         setTasks(msg.tasks);
+        if (msg.paused !== undefined) setQueuePaused(msg.paused);
         break;
       case "accounts.updated":
         setAccounts(msg.accounts);

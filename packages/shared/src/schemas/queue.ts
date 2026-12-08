@@ -168,5 +168,7 @@ export type Task = z.infer<typeof Task>;
 export const QueueFile = z.object({
   nextTaskNumber: z.int().min(1).default(1),
   tasks: z.array(Task).default([]),
+  /** Paused by you: nothing starts and runs are stopped until resumed. Absent = running. */
+  paused: z.boolean().optional(),
 });
 export type QueueFile = z.infer<typeof QueueFile>;

@@ -44,6 +44,8 @@ import { planRun, type ResolvedRepoPrompts, type RunInputs, runFiles } from "./r
 import { activityOnHiddenRepo, hiddenRepoOf, readHidden, reorderWithin, shownActivity, shownHistory, shownTask, tasksOnHiddenExtraRepos } from "./visibility";
 
 const LIVE_BUFFER_LIMIT = 5000;
+/** The waiting note of every pending task while the queue is paused. */
+export const PAUSED_NOTE = "Queue paused. Resume it to start tasks.";
 // Raw lines can be huge (a tool result carrying a whole file), and every task in the queue keeps
 // its buffer: capped by size as well as by count, so the server's memory stays bounded.
 const RAW_BUFFER_MAX_CHARS = 4_000_000;
@@ -69,6 +71,8 @@ interface LiveRun {
   handle: RunHandle;
   isReply: boolean;
   cancelRequested: boolean;
+  /** Stopped because the queue was paused: it goes back to pending instead of interrupted. */
+  paused?: boolean;
 }
 
 export interface OutputBuffer {
@@ -236,6 +240,8 @@ export class QueueService {
   private readonly runEndedListeners: (() => void)[] = [];
   private readonly buffers = new Map<string, OutputBuffer>();
   private waitingNotes = new Map<string, string>();
+  /** Tasks whose run the paused queue stopped: their next run adds to the output shown so far. */
+  private readonly pausedRuns = new Set<string>();
   /**
    * Accounts whose CLI couldn't be started (`account:<id>`) and tasks that couldn't be set up to run
    * (`task:<id>`): skipped until `until`, then tried again, each strike waiting twice as long (up to 5 min).
@@ -561,7 +567,44 @@ export class QueueService {
   }
 
   async publish(): Promise<void> {
-    this.deps.broadcaster.queueUpdated(await this.list());
+    this.deps.broadcaster.queueUpdated(await this.list(), await this.isPaused());
+  }
+
+  // ── pause ────────────────────────────────────────────────────────────────
+
+  /** Whether the whole queue is paused (saved in the queue file, so it holds after a restart). */
+  async isPaused(): Promise<boolean> {
+    return (await this.stores.queue.read()).paused === true;
+  }
+
+  /** Pauses (nothing starts, runs here are stopped and go back to pending) or resumes the queue. */
+  async setPaused(paused: boolean): Promise<void> {
+    await this.stores.queue.update((q) => {
+      if (paused) q.paused = true;
+      else delete q.paused;
+    });
+    if (paused) this.stopRunsForPause();
+    await this.publish();
+    void this.tick();
+  }
+
+  /**
+   * The queue file changed on another computer sharing the data folder: show it, and if it paused the
+   * queue, stop the runs here. Nothing is started from this, so two computers don't race for one task.
+   */
+  async queueChangedElsewhere(): Promise<void> {
+    await this.publish();
+    if (await this.isPaused()) this.stopRunsForPause();
+  }
+
+  /** Stops every run here for a paused queue; each goes back to pending as it ends (recordRunEnd). */
+  private stopRunsForPause(): void {
+    for (const run of this.live.values()) {
+      if (run.cancelRequested) continue;
+      run.cancelRequested = true;
+      run.paused = true;
+      run.handle.cancel().catch((error: unknown) => console.error(`[queue] pausing ${run.taskId}: ${(error as Error).message}`));
+    }
   }
 
   private async updateTask(id: string, change: (t: Task) => void): Promise<Task> {
@@ -582,6 +625,7 @@ export class QueueService {
       q.tasks = q.tasks.filter((t) => t.id !== id);
     });
     this.buffers.delete(id);
+    this.pausedRuns.delete(id);
     this.waitingNotes.delete(id);
     if (removed) void this.releaseAttachments(removed);
   }
@@ -804,6 +848,7 @@ export class QueueService {
       t.currentAccount = null;
     });
     this.buffers.delete(id);
+    this.pausedRuns.delete(id);
     this.log({ taskId: id, repo: task.repo, account: null, event: "queued", detail: "Retry: running the task again in a new session." });
     await this.publish();
     void this.tick();
@@ -1048,6 +1093,7 @@ export class QueueService {
       q.tasks = q.tasks.filter((t) => t.id !== id);
     });
     this.buffers.delete(id);
+    this.pausedRuns.delete(id);
     this.waitingNotes.delete(id);
     if (!task) return;
     this.log({
@@ -1153,6 +1199,7 @@ export class QueueService {
       q.tasks.splice(at, 1, draft);
     });
     this.buffers.delete(id);
+    this.pausedRuns.delete(id);
     this.waitingNotes.delete(id);
     const late = this.live.get(id);
     if (late) {
@@ -1317,9 +1364,17 @@ export class QueueService {
     const notes = new Map<string, string>();
     let wakeAt: number | null = null;
 
+    // Paused by you: nothing starts, and a run still going here (paused elsewhere, or attached since) is stopped.
+    const paused = (await this.stores.queue.read()).paused === true;
+    if (paused) this.stopRunsForPause();
+
     const locked = this.machineLock();
     for (const task of tasks) {
       if (task.status !== "pending") continue;
+      if (paused) {
+        notes.set(task.id, PAUSED_NOTE);
+        continue;
+      }
       // Another machine is the active one: nothing new starts here (take over to start the queue again).
       if (locked) {
         notes.set(task.id, locked);
@@ -1412,6 +1467,7 @@ export class QueueService {
         continue;
       }
       // Quitting, or locked while this pass awaited something: stop here (nothing awaits between this and startRun).
+      // A pause meanwhile is caught by startRun before the CLI spawns.
       if (this.stopping) break;
       if (this.machineLock()) {
         this.tickAgain = true;
@@ -1527,7 +1583,9 @@ export class QueueService {
         return;
       }
       task = fresh;
-      const buffer: OutputBuffer = isReply ? (this.buffers.get(task.id) ?? newBuffer()) : newBuffer();
+      // A reply, or a run stopped by a paused queue, adds to the output shown so far.
+      const keepOutput = isReply || this.pausedRuns.delete(task.id);
+      const buffer: OutputBuffer = keepOutput ? (this.buffers.get(task.id) ?? newBuffer()) : newBuffer();
       this.buffers.set(task.id, buffer);
       // Where the checkout is (read only, never switched): the diff shows what changed since the first run.
       const bare = repo.id === NO_REPO;
@@ -1603,8 +1661,21 @@ export class QueueService {
       await this.deps.accounts.clearStaleLocks(account, task.id);
       await adapter.prepare?.(accountContext, settings);
       // Discarded (or otherwise taken off running) while it was starting: don't spawn a run nobody can see.
-      const still = (await this.stores.queue.read()).tasks.find((t) => t.id === task.id);
+      const queueNow = await this.stores.queue.read();
+      const still = queueNow.tasks.find((t) => t.id === task.id);
       if (still?.status !== "running") {
+        void this.tick(); // its repos are free again
+        return;
+      }
+      // The queue was paused while it was being set up: it never ran, so it waits in the queue.
+      if (queueNow.paused === true) {
+        await this.updateTask(task.id, (t) => {
+          t.status = "pending";
+          t.currentAccount = null;
+          delete t.runningOn;
+        });
+        this.log({ taskId: task.id, repo: repo.id, account: account.id, event: "warning", detail: "Not started: the queue was paused. It runs when you resume it." });
+        await this.publish();
         void this.tick(); // its repos are free again
         return;
       }
@@ -2017,6 +2088,26 @@ export class QueueService {
       }
 
       case "cancelled": {
+        if (run.paused) {
+          // Paused with the queue: back to pending in its place, run again on resume like a restart for an
+          // update (a reply resumes its session with the same reply; a first run starts over in a new one).
+          await this.updateTask(task.id, (t) => {
+            t.status = "pending";
+            t.currentAccount = null;
+            t.fallbacks = 0;
+            delete t.runningOn;
+            if (!run.isReply) t.session = null;
+          });
+          this.pausedRuns.add(task.id);
+          this.log({
+            ...base,
+            event: "cancelled",
+            detail: "Paused with the queue: it runs again when you resume it.",
+            data: { ...sessionData(account, result.sessionId), ...usage },
+          });
+          if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Paused");
+          break;
+        }
         await this.updateTask(task.id, (t) => {
           t.status = "interrupted";
           t.fallbacks = 0;
