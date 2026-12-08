@@ -1,4 +1,4 @@
-import { NO_REPO, skillRefs, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
+import { type ActivityEntry, type Attachment, NO_REPO, skillRefs, type TaskMode, type TaskView } from "@my-ai-slaves/shared";
 import {
   ActivityIcon,
   CheckIcon,
@@ -39,6 +39,7 @@ import { draftKey, forgetDraft, replyDraft, readMessage, unsendableReason } from
 import { MessageInput, SendBlockedNote } from "./message-input";
 import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE, replyModeDefault } from "./modes";
 import { Linkified } from "@/components/linkified";
+import { latestFirstRunStart } from "@/lib/first-run";
 
 export function TaskDetail({ task }: { task: TaskView }) {
   const repoName = useRepoName();
@@ -49,6 +50,9 @@ export function TaskDetail({ task }: { task: TaskView }) {
   const reviewable = Boolean(task.checkout || task.branch) && awaitingReview && !readOnly;
   // A finished run stays on Live; the Diff tab is there when you want it.
   const [tab, setTab] = useState("live");
+  const history = useApi(() => api.taskHistory(task.id), [task.id, task.updatedAt], `task-history:${task.id}`);
+  // Once the task has run, "View exact text" shows the message as sent, so it isn't repeated under the tabs.
+  const ranOnce = history.data ? latestFirstRunStart(history.data) !== undefined : false;
 
   useEffect(() => {
     if (task.status === "running") setTab("live");
@@ -101,7 +105,7 @@ export function TaskDetail({ task }: { task: TaskView }) {
             <ClockIcon className="mt-px size-3.5 shrink-0" /> {task.waitingNote}
           </div>
         )}
-        <PromptReceived taskId={task.id} version={task.updatedAt} />
+        <PromptReceived entries={history.data} attachments={task.attachments} />
         <Tabs value={tab} onValueChange={setTab} className="mt-3">
           <TabsList className="border-b-0">
             <TabsTrigger value="live">
@@ -153,22 +157,24 @@ export function TaskDetail({ task }: { task: TaskView }) {
           <TaskHistory taskId={task.id} version={task.updatedAt} />
         </TabsContent>
       </Tabs>
-      <details open className="group mx-4 mb-3 lg:mx-6 rounded-lg border border-rule bg-surface text-xs open:pb-3">
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted-foreground transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
-          <span className="label-mono">Task message</span>
-          {task.attachments.length > 0 && (
-            <span className="text-[11px]">
-              · {task.attachments.length} file{task.attachments.length === 1 ? "" : "s"}
-            </span>
-          )}
-          <span className="ml-auto text-[11px] group-open:hidden">Show</span>
-          <span className="ml-auto hidden text-[11px] group-open:inline">Hide</span>
-        </summary>
-        <pre className="scroll-quiet mx-3 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-          <Linkified text={task.message} />
-        </pre>
-        <AttachmentList files={task.attachments} className="mx-3 mt-2" />
-      </details>
+      {history.data && !ranOnce && (
+        <details open className="group mx-4 mb-3 lg:mx-6 rounded-lg border border-rule bg-surface text-xs open:pb-3">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted-foreground transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+            <span className="label-mono">Task message</span>
+            {task.attachments.length > 0 && (
+              <span className="text-[11px]">
+                · {task.attachments.length} file{task.attachments.length === 1 ? "" : "s"}
+              </span>
+            )}
+            <span className="ml-auto text-[11px] group-open:hidden">Show</span>
+            <span className="ml-auto hidden text-[11px] group-open:inline">Hide</span>
+          </summary>
+          <pre className="scroll-quiet mx-3 max-h-40 overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
+            <Linkified text={task.message} />
+          </pre>
+          <AttachmentList files={task.attachments} className="mx-3 mt-2" />
+        </details>
+      )}
       </div>
       {task.pinned ? (
         <p className="mx-4 mb-3 text-xs text-muted-foreground lg:mx-6">Pinned. Unpin it to reply, mark it finished or discard it.</p>
@@ -412,11 +418,10 @@ export function DiscardTaskButton({ task, withLabel = false }: { task: TaskView;
  * What the CLI actually received: read from the run's "started" activity entry, which records the
  * exact text piped to the CLI. Shows the run that carried the base prompts (the session's first run).
  */
-function PromptReceived({ taskId, version }: { taskId: string; version: string }) {
-  const { data } = useApi(() => api.taskHistory(taskId), [taskId, version], `task-history:${taskId}`);
+function PromptReceived({ entries: data, attachments }: { entries: ActivityEntry[] | undefined; attachments: Attachment[] }) {
   const [open, setOpen] = useState(false);
   const starts = (data ?? []).filter((e) => e.event === "started");
-  const fresh = [...starts].reverse().find((e) => e.data?.kind !== "reply");
+  const fresh = latestFirstRunStart(data ?? []);
   if (!data) return null;
   if (!fresh) {
     return (
@@ -486,6 +491,11 @@ function PromptReceived({ taskId, version }: { taskId: string; version: string }
         <pre className="scroll-quiet max-h-64 overflow-auto border-t border-rule bg-paper-2/50 px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
           <Linkified text={prompt} />
         </pre>
+      )}
+      {attachments.length > 0 && (
+        <div className="border-t border-rule px-2.5 py-2">
+          <AttachmentList files={attachments} />
+        </div>
       )}
       {replies > 0 && (
         <p className="border-t border-rule px-2.5 py-1.5 text-muted-foreground">
