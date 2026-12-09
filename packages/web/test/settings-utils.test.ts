@@ -3,16 +3,21 @@ import { describe, expect, it } from "vitest";
 import { SAME_HOST } from "../src/pages/settings/settings.types";
 import {
   addCommitter,
-  clampPollMinutes,
   committerDirty,
   committerFromFields,
   committerValid,
+  isValidEmail,
+  removeCommitter,
+  replaceCommitter,
+} from "../src/pages/settings/committers.utils";
+import { topDataItems, updateInProgress, updateLine, usageBarWidth } from "../src/pages/settings/desktop-app.utils";
+import {
+  clampPollMinutes,
   defaultLabelForHost,
   errorMessage,
   fileName,
   generalDirty,
   hasAccountOn,
-  isValidEmail,
   isValidLabel,
   modelOrNull,
   needsLogin,
@@ -20,16 +25,10 @@ import {
   numberOrOne,
   onlyBackups,
   recoveryDetail,
-  removeCommitter,
-  replaceCommitter,
   showsUsageBars,
   sshAliasFromValue,
   sshHostMissing,
   sshHostOptions,
-  topDataItems,
-  updateInProgress,
-  updateLine,
-  usageBarWidth,
 } from "../src/pages/settings/settings.utils";
 
 const settings = (patch: Partial<Settings> = {}): Settings =>

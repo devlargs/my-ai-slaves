@@ -1,5 +1,5 @@
 import type { RemoteBranch } from "@my-ai-slaves/shared";
-import type { TreeNode } from "@/components/git-graph/view-state";
+import type { TreeNode } from "@/components/git-graph/tree";
 
 export const REVIEW_LABEL: Record<string, string> = {
   APPROVED: "approved",

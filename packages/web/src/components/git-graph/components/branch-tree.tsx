@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { FolderRow } from "@/components/git-graph/components/folder-row";
-import type { TreeNode } from "@/components/git-graph/view-state";
+import type { TreeNode } from "@/components/git-graph/tree";
 
 export interface BranchTreeProps<T extends { commit: string }> {
   nodes: TreeNode<T>[];

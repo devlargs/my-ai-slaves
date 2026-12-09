@@ -10,7 +10,14 @@ import {
   type WipFileRef,
 } from "@/components/git-graph/git-graph.types";
 import { layout, OVERSCAN, ROW, wipCommit } from "@/components/git-graph/layout";
-import { type GraphView, type MenuTarget, type RefGroup, refCommits, visibleCommits, withStashes } from "@/components/git-graph/view-state";
+import { withStashes } from "@/components/git-graph/stashes";
+import {
+  type GraphView,
+  type MenuTarget,
+  type RefGroup,
+  refCommits,
+  visibleCommits,
+} from "@/components/git-graph/view-state";
 import { cn } from "@/lib/utils";
 
 /** Space under the last row for the "Load older commits" button. */

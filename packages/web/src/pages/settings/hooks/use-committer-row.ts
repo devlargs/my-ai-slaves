@@ -1,7 +1,7 @@
 import type { Committer } from "@my-ai-slaves/shared";
 import type { FormEvent } from "react";
 import { useState } from "react";
-import { committerDirty, committerFromFields, committerValid } from "../settings.utils";
+import { committerDirty, committerFromFields, committerValid } from "../committers.utils";
 
 export interface CommitterRowState {
   editing: boolean;

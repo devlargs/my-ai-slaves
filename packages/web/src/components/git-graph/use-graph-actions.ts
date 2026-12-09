@@ -6,7 +6,7 @@ import { WIP } from "@/components/git-graph/layout";
 import type { GitAction } from "@/components/git-graph/toolbar";
 import type { GraphData } from "@/components/git-graph/use-graph-data";
 import type { GraphSelection } from "@/components/git-graph/use-graph-selection";
-import { outcomeLabel, workingLabel } from "@/components/git-graph/view-state";
+import { outcomeLabel, workingLabel } from "@/components/git-graph/action-labels";
 import { api } from "@/lib/api";
 
 export interface GraphActionDeps {

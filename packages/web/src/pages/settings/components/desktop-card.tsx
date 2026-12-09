@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/input";
 import { checkedLabel, desktop, desktopAction, useDesktop, useUpdateCheck } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
-import { updateInProgress, updateLine } from "../settings.utils";
+import { updateInProgress, updateLine } from "../desktop-app.utils";
 import { DataFolderSize } from "./data-folder-size";
 
 /** The desktop app's version, updates and data folder (only in the desktop app). */

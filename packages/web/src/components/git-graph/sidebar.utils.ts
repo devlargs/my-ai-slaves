@@ -1,6 +1,7 @@
 import type { LocalBranch, PullRequestSummary, RemoteBranch, StashEntry } from "@my-ai-slaves/shared";
 import { type PullBranchRef, REVIEW_LABEL, type RemoteGroup } from "@/components/git-graph/sidebar.types";
-import { buildTree, type GraphView } from "@/components/git-graph/view-state";
+import { buildTree } from "@/components/git-graph/tree";
+import type { GraphView } from "@/components/git-graph/view-state";
 
 /** The ref is out of the graph: hidden, or another ref is soloed. */
 export function isHiddenRef(view: GraphView, key: string): boolean {

@@ -3,7 +3,7 @@ import { composeCommitsTask } from "@/components/git-graph/compose-commits";
 import { errorMessage, headCommit, indexPaths } from "@/components/git-graph/git-graph.utils";
 import type { GraphData } from "@/components/git-graph/use-graph-data";
 import type { GraphSelection } from "@/components/git-graph/use-graph-selection";
-import { outcomeLabel, workingLabel } from "@/components/git-graph/view-state";
+import { outcomeLabel, workingLabel } from "@/components/git-graph/action-labels";
 import { api } from "@/lib/api";
 import { openTaskInQueue } from "@/lib/open-task";
 

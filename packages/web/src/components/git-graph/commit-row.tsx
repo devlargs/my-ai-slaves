@@ -3,7 +3,8 @@ import type { GraphRow } from "@/components/git-graph/git-graph.types";
 import { groupCheckoutRef, groupMenuTarget, stashTitle } from "@/components/git-graph/git-graph.utils";
 import { DOT, edgePath, ROW, WIP, x } from "@/components/git-graph/layout";
 import { CommitAvatar, RefCell, StashMark, WipMessage } from "@/components/git-graph/rows";
-import { groupRefs, stashRowLabel } from "@/components/git-graph/view-state";
+import { stashRowLabel } from "@/components/git-graph/stashes";
+import { groupRefs } from "@/components/git-graph/view-state";
 import { cn, formatTime } from "@/lib/utils";
 
 export interface CommitRowProps {

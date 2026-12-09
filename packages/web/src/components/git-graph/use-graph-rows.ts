@@ -7,7 +7,8 @@ import { graphLayout, headRowIndex, scrollTopToShow, visibleRange } from "@/comp
 import { useColumnWidths } from "@/components/git-graph/header";
 import { WIP } from "@/components/git-graph/layout";
 import type { GraphSelection } from "@/components/git-graph/use-graph-selection";
-import { type GraphView, stashCommit } from "@/components/git-graph/view-state";
+import { stashCommit } from "@/components/git-graph/stashes";
+import type { GraphView } from "@/components/git-graph/view-state";
 
 export interface GraphRows {
   rows: GraphRow[];

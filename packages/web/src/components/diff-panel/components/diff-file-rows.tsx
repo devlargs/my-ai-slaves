@@ -5,7 +5,7 @@ import { fileKey, filePath, splitPath, toggleClosed } from "@/components/diff-pa
 import { DiffFileRow } from "@/components/diff-panel/components/diff-file-row";
 import type { FileView } from "@/components/git-graph/files";
 import { FolderRow } from "@/components/git-graph/sidebar";
-import { buildTree, compactTree, type TreeNode } from "@/components/git-graph/view-state";
+import { buildTree, compactTree, type TreeNode } from "@/components/git-graph/tree";
 
 export interface DiffFileRowsProps {
   files: FileData[];

@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCommitterRow } from "../hooks/use-committer-row";
-import { isValidEmail } from "../settings.utils";
+import { isValidEmail } from "../committers.utils";
 
 interface CommitterRowProps {
   committer: Committer;

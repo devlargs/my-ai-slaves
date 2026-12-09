@@ -1,21 +1,16 @@
 import type { GraphCommit, PullRequestSummary, RepoGraph, StashEntry } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
+import { workingLabel, outcomeLabel } from "@/components/git-graph/action-labels";
+import { stashCommit, stashLabel, stashRowLabel, withStashes } from "@/components/git-graph/stashes";
+import { buildTree, compactTree } from "@/components/git-graph/tree";
 import {
   pullBranch,
-  buildTree,
-  compactTree,
   groupRefs,
-  stashCommit,
-  stashLabel,
-  stashRowLabel,
   storedView,
   targetKeys,
   targetName,
   viewKey,
   visibleCommits,
-  withStashes,
-  workingLabel,
-  outcomeLabel,
 } from "@/components/git-graph/view-state";
 import { memoryStorage } from "./memory-storage";
 

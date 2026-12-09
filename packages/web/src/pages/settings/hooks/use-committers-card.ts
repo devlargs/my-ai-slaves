@@ -9,7 +9,7 @@ import {
   committerValid,
   removeCommitter,
   replaceCommitter,
-} from "../settings.utils";
+} from "../committers.utils";
 
 /** Saves only the committer fields, on top of the latest settings (the General card keeps its own draft). */
 async function saveCommitters(patch: CommittersPatch): Promise<Settings | undefined> {

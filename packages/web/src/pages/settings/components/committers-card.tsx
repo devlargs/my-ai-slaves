@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { useCommittersCard } from "../hooks/use-committers-card";
-import { isValidEmail } from "../settings.utils";
+import { isValidEmail } from "../committers.utils";
 import { CommitterRow } from "./committer-row";
 
 export function CommittersCard() {

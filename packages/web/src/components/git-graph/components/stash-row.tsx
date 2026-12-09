@@ -2,7 +2,7 @@ import type { StashEntry } from "@my-ai-slaves/shared";
 import { InboxIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 import { stashTitle } from "@/components/git-graph/git-graph.utils";
-import { stashLabel } from "@/components/git-graph/view-state";
+import { stashLabel } from "@/components/git-graph/stashes";
 import { cn } from "@/lib/utils";
 
 export interface StashRowProps {

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { topDataItems, usageBarWidth } from "../settings.utils";
+import { topDataItems, usageBarWidth } from "../desktop-app.utils";
 
 /** How much the data folder uses: measured when the card opens and on Refresh only. */
 export function DataFolderSize() {

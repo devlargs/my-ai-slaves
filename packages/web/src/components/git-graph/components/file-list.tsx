@@ -5,7 +5,7 @@ import { FolderRow } from "@/components/git-graph/components/folder-row";
 import type { FileAction, FileView } from "@/components/git-graph/files.types";
 import { splitPath } from "@/components/git-graph/files.utils";
 import { useToggleSet } from "@/components/git-graph/use-toggle-set";
-import { buildTree, type TreeNode } from "@/components/git-graph/view-state";
+import { buildTree, type TreeNode } from "@/components/git-graph/tree";
 
 export interface FileListProps {
   files: CommitFile[];

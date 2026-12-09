@@ -2,7 +2,7 @@ import type { StashEntry } from "@my-ai-slaves/shared";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { MenuAnchor } from "@/components/git-graph/components/menu-anchor";
 import type { ActionSpec, RunRefAction } from "@/components/git-graph/menu.types";
-import { stashLabel } from "@/components/git-graph/view-state";
+import { stashLabel } from "@/components/git-graph/stashes";
 
 export interface StashMenuProps {
   menu: { x: number; y: number; stash: StashEntry } | null;

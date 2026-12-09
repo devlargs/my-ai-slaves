@@ -11,7 +11,8 @@ import {
   hiddenStashCount,
 } from "@/components/git-graph/sidebar.utils";
 import { useToggleSet } from "@/components/git-graph/use-toggle-set";
-import { buildTree, type GraphView, type TreeNode } from "@/components/git-graph/view-state";
+import { buildTree, type TreeNode } from "@/components/git-graph/tree";
+import type { GraphView } from "@/components/git-graph/view-state";
 
 export interface BranchSidebarState {
   filter: string;
