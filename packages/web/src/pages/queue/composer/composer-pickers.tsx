@@ -3,7 +3,7 @@ import { RepoPicker } from "@/components/repo-picker";
 import { Select } from "@/components/ui/select";
 import { DEFAULT_PICK } from "../drafts";
 import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE } from "../modes";
-import { accountOptions, effortOptions, modelOptions, modelTitle } from "./composer.utils";
+import { accountOptions, effortOptions, listedAccounts, modelOptions, modelTitle } from "./composer.utils";
 import type { ComposerPicks } from "./use-composer-picks";
 
 type ComposerPickersProps = { picks: ComposerPicks; repos: RepoView[] | undefined };
@@ -20,7 +20,7 @@ export function ComposerPickers({ picks, repos }: ComposerPickersProps) {
         placeholder="Pick a subscription"
         onValueChange={picks.setAccount}
         className="h-7 min-w-0 border-transparent bg-transparent text-xs hover:bg-paper-2"
-        options={accountOptions(picks.accounts, bare)}
+        options={accountOptions(listedAccounts(picks.accounts, repos, picks.account), bare)}
       />
       {/* One group, so model and effort stay together when the row wraps. */}
       <span className="flex max-w-full min-w-0 gap-1.5" title={modelTitle(cursorOnly, picks.pickedProvider)}>

@@ -8,6 +8,7 @@ import {
   type TaskEffort,
   type TaskMode,
 } from "@my-ai-slaves/shared";
+import { usedAccountIds } from "@/lib/account-usage";
 import { CHAIN, DEFAULT_PICK } from "../drafts";
 import { EFFORT_LABELS, type PickOption } from "./composer.types";
 
@@ -56,6 +57,19 @@ export function effortOptions(): PickOption[] {
     { value: DEFAULT_PICK, label: "Default effort" },
     ...TASK_EFFORTS.map((e) => ({ value: e as string, label: EFFORT_LABELS[e] })),
   ];
+}
+
+/**
+ * The subscriptions the Account picker lists: the ones Settings lists (in a usable repo's chain) plus the one
+ * already picked; every one that can take the task when that leaves none.
+ */
+export function listedAccounts(accounts: AccountView[], repos: RepoView[] | undefined, picked: string): AccountView[] {
+  const used = usedAccountIds(
+    accounts.map((a) => a.id),
+    repos,
+  );
+  const listed = accounts.filter((a) => used.has(a.id) || a.id === picked);
+  return listed.length > 0 ? listed : accounts;
 }
 
 /** The Account picker: the repo's chain (not for a no-repo task), then each subscription. */

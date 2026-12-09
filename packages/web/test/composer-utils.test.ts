@@ -6,6 +6,7 @@ import {
   effortOptions,
   emptyComposer,
   extraPromptIds,
+  listedAccounts,
   modelOptions,
   modelTitle,
   notClaude,
@@ -67,6 +68,23 @@ describe("composer utils", () => {
       { value: "w", label: "Work · ok" },
     ]);
     expect(accountOptions(accounts, true)).toEqual([{ value: "w", label: "Work · ok" }]);
+  });
+
+  it("lists only the subscriptions a usable repo uses, plus the picked one", () => {
+    const acc = (id: string) => ({ id, label: id, status: "available" }) as unknown as AccountView;
+    const all = ["personal", "dev", "gemini"].map(acc);
+    const repos = [
+      repo("app", { accountChain: ["personal"] }),
+      repo("remote", { host: "dev", accountChain: ["dev"], availability: { state: "unreachable" } } as Partial<RepoView>),
+    ];
+    const ids = (list: AccountView[]) => list.map((a) => a.id);
+    expect(ids(listedAccounts(all, repos, CHAIN))).toEqual(["personal"]);
+    // A loaded draft's unused override stays listed.
+    expect(ids(listedAccounts(all, repos, "gemini"))).toEqual(["personal", "gemini"]);
+    // No repos known: every account.
+    expect(ids(listedAccounts(all, undefined, CHAIN))).toEqual(["personal", "dev", "gemini"]);
+    // None used among those that can take the task (a no-repo task's local accounts): all of them.
+    expect(ids(listedAccounts([acc("gemini")], repos, CHAIN))).toEqual(["gemini"]);
   });
 
   it("knows when model and effort don't apply", () => {
