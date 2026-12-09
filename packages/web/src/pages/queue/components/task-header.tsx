@@ -24,7 +24,7 @@ export function TaskHeader({ task, children }: TaskHeaderProps) {
         </h2>
         <TaskStatusBadge status={task.status} className="mt-1 shrink-0" />
         <RepoGraphButton repos={taskRepos(task)} />
-        {(task.status === "pending" || task.status === "running") && <DiscardTaskButton task={task} withLabel />}
+        {(task.status === "pending" || task.status === "running") && !task.pinned && <DiscardTaskButton task={task} withLabel />}
         <PinTaskButton task={task} withLabel />
       </div>
       <TaskMeta task={task} />

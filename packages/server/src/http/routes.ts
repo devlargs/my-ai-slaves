@@ -478,6 +478,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     await queue.cancel(params(req).id);
     return { ok: true };
   });
+  app.post("/api/tasks/:id/cancel-reply", async (req) => {
+    await queue.cancelReply(params(req).id);
+    return { ok: true };
+  });
   app.post("/api/tasks/:id/retry", async (req) => {
     await queue.retry(params(req).id);
     return { ok: true };

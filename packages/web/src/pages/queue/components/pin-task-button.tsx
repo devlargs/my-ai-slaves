@@ -23,8 +23,8 @@ export function PinTaskButton({ task, withLabel = false }: PinTaskButtonProps) {
       aria-pressed={pinned}
       title={
         pinned
-          ? "Pinned. Click to unpin: it can be replied to, marked finished or discarded again"
-          : "Pin: keep it at the top of the queue; it can't be replied to, marked finished or discarded until unpinned"
+          ? "Pinned. Click to unpin: it can be marked finished or discarded again"
+          : "Pin: keep it at the top of the queue; you can still reply, but it can't be marked finished or discarded until unpinned"
       }
       onClick={(e) => {
         e.stopPropagation();

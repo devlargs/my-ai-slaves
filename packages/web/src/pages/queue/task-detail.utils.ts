@@ -8,8 +8,10 @@ export interface TaskFlags {
   readOnly: boolean;
   /** Its changes can be reviewed in the Diff tab. */
   reviewable: boolean;
-  /** The reply box shows (not pinned, and there is a session to continue or a review to answer). */
+  /** The reply box shows: a session to continue, a review to answer, or a run to follow up (one reply at a time). */
   replyable: boolean;
+  /** A reply sent now waits for the current (or next) run to end. */
+  replyWaits: boolean;
 }
 
 export function taskFlags(task: TaskView): TaskFlags {
@@ -19,7 +21,13 @@ export function taskFlags(task: TaskView): TaskFlags {
     awaitingReview,
     readOnly,
     reviewable: Boolean(task.checkout || task.branch) && awaitingReview && !readOnly,
-    replyable: !task.pinned && (task.status === "needs-review" || (task.status === "interrupted" && Boolean(task.session))),
+    replyable:
+      !task.waitingReply &&
+      (task.status === "needs-review" ||
+        task.status === "running" ||
+        (task.status === "pending" && task.pendingReply === null) ||
+        (task.status === "interrupted" && Boolean(task.session))),
+    replyWaits: task.status === "pending" || task.status === "running",
   };
 }
 

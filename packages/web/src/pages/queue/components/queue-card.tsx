@@ -3,6 +3,7 @@ import { ClockIcon, CornerDownRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { TaskStatusBadge } from "@/components/status";
 import { cn } from "@/lib/utils";
+import { queuedReply } from "../queue-list.utils";
 import { QueueCardActions } from "./queue-card-actions";
 import { QueueCardMeta } from "./queue-card-meta";
 
@@ -19,6 +20,7 @@ type QueueCardProps = {
 /** One task in the queue: a click opens it (a draft opens in the composer). */
 export function QueueCard({ task, handle, current, onOpen, onOpenDraft }: QueueCardProps) {
   const draft = task.status === "draft";
+  const reply = queuedReply(task);
   return (
     <div
       role="button"
@@ -54,10 +56,10 @@ export function QueueCard({ task, handle, current, onOpen, onOpenDraft }: QueueC
             <ClockIcon className="mt-px size-3 shrink-0" /> {task.waitingNote}
           </div>
         )}
-        {task.pendingReply && (
-          <div className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground" title={task.pendingReply}>
+        {reply && (
+          <div className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground" title={reply}>
             <CornerDownRightIcon className="size-3 shrink-0" />
-            <span className="truncate">Reply queued: {task.pendingReply}</span>
+            <span className="truncate">Reply queued: {reply}</span>
           </div>
         )}
       </div>

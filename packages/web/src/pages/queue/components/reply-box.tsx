@@ -6,6 +6,7 @@ import { SkillsButton } from "@/components/skill-picker";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { replyDraft } from "../drafts";
+import { replyNote } from "../queue-list.utils";
 import { MessageInput, SendBlockedNote } from "../message-input";
 import { MODE_OPTIONS, MODE_TITLE, NO_REPO_MODE_TITLE } from "../modes";
 import { useReplyBox } from "../use-reply-box";
@@ -16,6 +17,8 @@ type ReplyBoxProps = {
   repo: string;
   taskMode: TaskMode;
   resumes?: boolean;
+  /** The task is pending or running: the reply waits for its run to end. */
+  waits?: boolean;
   onSent?: () => void;
 };
 
@@ -23,7 +26,7 @@ type ReplyBoxProps = {
  * The reply box under a task. `resumes` = false when the task's session wasn't recorded (an older task in
  * History): the reply then starts a new session as the task's message. `onSent` runs after it is queued.
  */
-export function ReplyBox({ taskId, repo, taskMode, resumes = true, onSent }: ReplyBoxProps) {
+export function ReplyBox({ taskId, repo, taskMode, resumes = true, waits = false, onSent }: ReplyBoxProps) {
   const reply = useReplyBox(taskId, repo, taskMode, onSent);
   const { input, files, library, bound, skillUse } = reply;
   const hint = resumes
@@ -51,7 +54,9 @@ export function ReplyBox({ taskId, repo, taskMode, resumes = true, onSent }: Rep
             onPaste={files.onPaste}
             onSubmit={() => void reply.send()}
             placeholder={
-              resumes
+              waits
+                ? "Reply now: it's sent to this session once the current run ends."
+                : resumes
                 ? "Reply to continue this session, e.g. answer its plan or ask for changes."
                 : "Reply to queue this task again with a new message."
             }
@@ -81,7 +86,7 @@ export function ReplyBox({ taskId, repo, taskMode, resumes = true, onSent }: Rep
               />
             </span>
             <span className="min-w-0 flex-1 basis-32 truncate text-[11px] text-muted-foreground" title={hint}>
-              {resumes ? "Continues the same session. Base and repo prompts aren't re-sent." : "Starts a new session in the queue."}
+              {replyNote(resumes, waits)}
             </span>
             <Button size="sm" variant="signal" className="ml-auto" disabled={!reply.canSend} onClick={() => void reply.send()}>
               <SendIcon /> {files.uploading ? "Uploading…" : "Reply"}

@@ -59,11 +59,7 @@ export function TaskDetail({ task }: TaskDetailProps) {
       </Tabs>
       {detail.history && !detail.ranOnce && <TaskMessage task={task} />}
       </div>
-      {task.pinned ? (
-        <p className="mx-4 mb-3 text-xs text-muted-foreground lg:mx-6">Pinned. Unpin it to reply, mark it finished or discard it.</p>
-      ) : (
-        detail.replyable && <ReplyBox key={task.id} taskId={task.id} repo={task.repo} taskMode={task.mode} />
-      )}
+      {detail.replyable && <ReplyBox key={task.id} taskId={task.id} repo={task.repo} taskMode={task.mode} waits={detail.replyWaits} />}
     </div>
   );
 }

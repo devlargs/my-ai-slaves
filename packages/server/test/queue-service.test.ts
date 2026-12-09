@@ -333,7 +333,6 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await expect(queue.discard(task.id)).rejects.toThrow(locked);
     await expect(queue.editAsDraft(task.id)).rejects.toThrow(locked);
     await expect(queue.retry(task.id)).rejects.toThrow(locked);
-    await expect(queue.reply(task.id, "more")).rejects.toThrow(locked);
     const still = (await stores.queue.read()).tasks.find((t) => t.id === task.id);
     expect(still?.status).toBe("needs-review");
     expect(still?.replies).toEqual([]);
@@ -902,6 +901,84 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(done.session?.sessionId).toBe(stopped.session?.sessionId);
     expect(done.replies.map((r) => r.message)).toEqual(["SLOW keep going", "follow-up"]);
     expect((await received()).map((c) => c.prompt)).toEqual([FULL("SLOW first"), "SLOW keep going", "follow-up"]);
+  });
+
+  it("a pinned task takes a reply and stays pinned", async () => {
+    const { queue, repo, received } = await setup();
+    const task = await queue.create({ repo: repo.id, message: "keep me" });
+    await waitFor(taskWith(queue, task.id, "needs-review"));
+    await queue.setPinned(task.id, true);
+    await queue.reply(task.id, "one more thing");
+    const done = await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === task.id);
+      return t?.status === "needs-review" && t.replies.length === 1 && t.pendingReply === null ? t : null;
+    });
+    expect(done.pinned).toBe(true);
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("keep me"), "one more thing"]);
+    expect((await received()).at(-1)?.args).toContain("--resume");
+  });
+
+  it("a reply to a running task waits for the run, then resumes its session; one at a time", async () => {
+    const { dir, queue, repo, received } = await setup();
+    const hold = join(dir, "hold-running-reply");
+    process.env.FAKE_HOLD_FILE = hold;
+    const task = await queue.create({ repo: repo.id, message: "HOLD first" });
+    await waitFor(taskWith(queue, task.id, "running"));
+    await queue.reply(task.id, "after that, the tests");
+    const running = (await queue.list()).find((t) => t.id === task.id);
+    expect(running?.status).toBe("running");
+    expect(running?.waitingReply?.message).toBe("after that, the tests");
+    expect(running?.replies).toEqual([]);
+    await expect(queue.reply(task.id, "and another")).rejects.toThrow("A reply is already queued for this task.");
+    await expect(queue.editAsDraft(task.id)).rejects.toThrow();
+
+    await writeFile(hold, "");
+    const done = await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === task.id);
+      return t?.status === "needs-review" && t.replies.length === 1 && t.pendingReply === null ? t : null;
+    });
+    expect(done.waitingReply).toBeUndefined();
+    expect(done.replies.map((r) => r.message)).toEqual(["after that, the tests"]);
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("HOLD first"), "after that, the tests"]);
+    expect((await received()).at(-1)?.args).toContain("--resume");
+    const events = (await queue.activityForView(task.id)).map((e) => e.event);
+    expect(events.filter((e) => e === "reply")).toHaveLength(1);
+    expect(events.indexOf("reply")).toBeGreaterThan(events.indexOf("finished"));
+  });
+
+  it("a reply to a task that hasn't run waits for its first run", async () => {
+    const { queue, repo, received } = await setup();
+    await queue.setPaused(true);
+    const task = await queue.create({ repo: repo.id, message: "first" });
+    await queue.reply(task.id, "then this");
+    expect((await queue.list()).find((t) => t.id === task.id)).toMatchObject({ status: "pending", pendingReply: null, waitingReply: { message: "then this" } });
+    await queue.setPaused(false);
+    await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === task.id);
+      return t?.status === "needs-review" && t.replies.length === 1 && t.pendingReply === null ? t : null;
+    });
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("first"), "then this"]);
+  });
+
+  it("stopping a run with a waiting reply sends the reply at once; a waiting reply can be cancelled", async () => {
+    const { queue, repo, received } = await setup();
+    const task = await queue.create({ repo: repo.id, message: "SLOW first" });
+    const inits = () => queue.replay(task.id).events.filter((e) => e.kind === "init").length;
+    await waitFor(async () => inits() === 1);
+    await queue.reply(task.id, "dropped");
+    await queue.cancelReply(task.id);
+    expect((await queue.list()).find((t) => t.id === task.id)).toMatchObject({ status: "running" });
+    expect((await queue.list()).find((t) => t.id === task.id)?.waitingReply).toBeUndefined();
+    await expect(queue.cancelReply(task.id)).rejects.toThrow("This task has no queued reply.");
+
+    await queue.reply(task.id, "do this instead");
+    await queue.cancel(task.id);
+    const done = await waitFor(async () => {
+      const t = (await queue.list()).find((x) => x.id === task.id);
+      return t?.status === "needs-review" && t.replies.length === 1 && t.pendingReply === null ? t : null;
+    });
+    expect(done.replies.map((r) => r.message)).toEqual(["do this instead"]);
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("SLOW first"), "do this instead"]);
   });
 
   it("two quick replies: only the first is queued, the second is refused", async () => {

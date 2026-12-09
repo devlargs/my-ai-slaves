@@ -304,7 +304,7 @@ When a task leaves the queue (marked finished, discarded, failed, cancelled), th
 - **THEN** it is kept
 
 ### Requirement: Row actions by status
-A queue row SHALL offer only the actions its status allows: Edit (see above), Stop for running, cancel the queued reply for pending with a queued reply (`task-review` › Cancel a queued reply), Retry for interrupted, Pin for needs-review, Mark as finished for needs-review and interrupted, and Discard (after a confirmation) for every status. A pinned task's row SHALL offer only Unpin (see A pinned task is locked).
+A queue row SHALL offer only the actions its status allows: Edit (see above), Stop for running, cancel the queued reply while a reply is queued or waiting (`task-review` › Cancel a queued reply), Retry for interrupted, Pin for needs-review, Mark as finished for needs-review and interrupted, and Discard (after a confirmation) for every status. A pinned task's row SHALL offer Unpin, and Stop and cancel the queued reply when its status allows them, and nothing else (see A pinned task is locked).
 
 #### Scenario: A pending task's row
 - **WHEN** a pending task with no queued reply is listed
@@ -313,6 +313,10 @@ A queue row SHALL offer only the actions its status allows: Edit (see above), St
 #### Scenario: A review task's row
 - **WHEN** a needs-review task that isn't pinned is listed
 - **THEN** its row offers Pin, Mark as finished and Discard
+
+#### Scenario: A pinned task running a reply
+- **GIVEN** a pinned task running a reply
+- **THEN** its row offers Unpin and Stop
 
 ### Requirement: Queueing a draft from its row
 A draft's queue row SHALL offer a Queue button that queues the draft as it was saved, the same as loading it into the composer and pressing Queue (same checks, same result, as `Saving or queueing a loaded draft replaces it` defines), without opening it. The draft loaded in the composer SHALL NOT offer it: the composer's own Queue sends it with any unsaved edits. Queueing a task that is not a draft SHALL be refused with 409.
@@ -350,7 +354,7 @@ A pinned task's row SHALL show the pin once: its Pin button stays in place, fill
 - **THEN** its row shows a single filled pin, and pressing it unpins the task
 
 ### Requirement: A pinned task is locked
-While a task is pinned the system SHALL refuse to edit it as a draft, discard it, mark it finished, retry it or reply to it, each with 409 "This task is pinned. Unpin it first.", and the page SHALL NOT offer those actions (no Edit, Discard, Mark as finished, Retry or reply box). Its output, diff and history SHALL stay readable. After Unpin every action its status allows SHALL be offered again.
+While a task is pinned the system SHALL refuse to edit it as a draft, discard it, mark it finished or retry it, each with 409 "This task is pinned. Unpin it first.", and the page SHALL NOT offer those actions (no Edit, Discard, Mark as finished or Retry). A pinned task SHALL still take replies (`task-review` › Reply to a task on the queue) and stay pinned while they run and after. Its output, diff and history SHALL stay readable. After Unpin every action its status allows SHALL be offered again.
 
 #### Scenario: Discarding a pinned task
 - **GIVEN** a pinned task
@@ -359,11 +363,16 @@ While a task is pinned the system SHALL refuse to edit it as a draft, discard it
 
 #### Scenario: A pinned task's actions
 - **GIVEN** a pinned needs-review task
-- **THEN** its row offers only Unpin, and its task view shows no reply box and no Mark as finished or Discard button
+- **THEN** its row offers only Unpin, and its task view shows the reply box but no Mark as finished or Discard button
+
+#### Scenario: Replying to a pinned task
+- **GIVEN** a pinned needs-review task
+- **WHEN** you send a reply
+- **THEN** the task is pending with the reply queued, still pinned and listed first, and stays pinned once the reply has run
 
 #### Scenario: Unpinning
 - **WHEN** you unpin the task
-- **THEN** its row offers Pin, Mark as finished and Discard again and its view shows the reply box
+- **THEN** its row offers Pin, Mark as finished and Discard again
 
 ### Requirement: Pause queue button
 The Queue panel header SHALL show a "Pause queue" button next to the task count that pauses the queue (`task-run` › Pause the queue). While the queue is paused the button SHALL read "Resume queue" and resume it, and the header SHALL mark the queue as paused. The button SHALL be disabled while its request is in flight, and a failed request SHALL leave the state as it was and show the error.

@@ -50,6 +50,7 @@ export function shownQueue(
           t.status,
           t.currentAccount,
           t.pendingReply,
+          t.waitingReply?.message,
           ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
         ]),
       )

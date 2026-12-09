@@ -4,7 +4,23 @@ import type { TaskView } from "@my-ai-slaves/shared";
 export const editable = (task: TaskView): boolean =>
   ["pending", "running", "interrupted"].includes(task.status) &&
   task.replies.length === 0 &&
-  task.pendingReply === null;
+  task.pendingReply === null &&
+  !task.waitingReply;
+
+/** The note under a reply box: a running or pending task's reply waits for its run to end. */
+export const replyNote = (resumes: boolean, waits: boolean): string =>
+  waits
+    ? "Sent when the current run ends."
+    : resumes
+      ? "Continues the same session. Base and repo prompts aren't re-sent."
+      : "Starts a new session in the queue.";
+
+/** The reply waiting to be sent, shown on the row: one sent while it ran, else the one queued to resume. */
+export const queuedReply = (task: TaskView): string | null => task.waitingReply?.message ?? task.pendingReply;
+
+/** A reply that can still be taken back: one waiting for the run, or one queued that hasn't started. */
+export const replyCancellable = (task: TaskView): boolean =>
+  Boolean(task.waitingReply) || (task.status === "pending" && task.pendingReply !== null);
 
 /** The ids of the tasks that can be dragged into a new order: pending ones, and none while the list is filtered. */
 export function sortableIds(tasks: TaskView[], reorderable: boolean): Set<string> {

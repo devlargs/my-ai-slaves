@@ -139,6 +139,11 @@ export const Task = z.object({
   /** A reply waiting to be sent to the existing CLI session (status is pending while set). */
   pendingReply: z.string().nullable().default(null),
   /**
+   * A reply sent while the task was pending or running: sent (moved to `replies` + `pendingReply`) once its run
+   * ends waiting for review or stopped with a session. Absent = none.
+   */
+  waitingReply: TaskReply.optional(),
+  /**
    * Usage-limit / logged-out fallbacks since the task last finished a run. Capped (see QueueService)
    * so a run whose failure only looks like a limit can't be re-run on every account forever.
    */

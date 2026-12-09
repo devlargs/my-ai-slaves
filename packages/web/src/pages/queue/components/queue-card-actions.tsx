@@ -3,7 +3,7 @@ import { CheckCheckIcon, PencilIcon, RotateCcwIcon, SendIcon, XIcon } from "luci
 import type { MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
-import { editable } from "../queue-list.utils";
+import { editable, replyCancellable } from "../queue-list.utils";
 import { DiscardTaskButton } from "./discard-task-button";
 import { PinTaskButton } from "./pin-task-button";
 
@@ -66,13 +66,13 @@ export function QueueCardActions({ task, current, onOpenDraft }: QueueCardAction
           <span aria-hidden className="block size-2.5 rounded-xs bg-ink" />
         </Button>
       )}
-      {task.status === "pending" && task.pendingReply !== null && (
+      {replyCancellable(task) && (
         <Button
           size="icon-sm"
           variant="ghost"
-          title="Cancel the queued reply (keeps the earlier work)"
+          title={task.waitingReply ? "Cancel the queued reply (the run goes on)" : "Cancel the queued reply (keeps the earlier work)"}
           aria-label="Cancel queued reply"
-          onClick={quiet(() => void attempt(api.cancelTask(task.id)))}
+          onClick={quiet(() => void attempt(api.cancelReply(task.id)))}
         >
           <XIcon />
         </Button>

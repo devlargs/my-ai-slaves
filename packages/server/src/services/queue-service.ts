@@ -863,8 +863,6 @@ export class QueueService {
     skillsIn: string[] = [],
   ): Promise<void> {
     if (!message.trim() && attachmentIds.length === 0) throw badRequest("The reply is empty. Type a message or attach a file.");
-    const canReply = (t: Task) => (t.status === "needs-review" || t.status === "interrupted") && !!t.session;
-    const refused = () => conflict("You can reply to a task once it's waiting for review or was stopped after its session started.");
     const attachments = await this.deps.attachments.resolve(attachmentIds);
     const promptIds = await this.deps.prompts.validate(promptIdsIn);
     const skills = skillRefs(message, skillsIn);
@@ -873,22 +871,45 @@ export class QueueService {
       await this.replyFromHistory(id, message, attachments, promptIds, mode, skills);
       return;
     }
-    refuseIfPinned(queued);
-    if (!canReply(queued)) throw refused();
-    // Checked again inside the update: a second quick reply finds the task pending and is refused
-    // instead of overwriting the first.
+    replyKind(queued);
+    // Checked again inside the update: a second quick reply finds the first one queued and is refused
+    // instead of overwriting it.
+    let kind: "now" | "waits" = "now";
+    let reply: TaskReply | undefined;
     const task = await this.updateTask(id, (t) => {
-      refuseIfPinned(t);
-      if (!canReply(t)) throw refused();
+      kind = replyKind(t);
       // A mode picked with the reply becomes the task's mode, so a planned task can go on in Auto.
-      if (mode) t.mode = t.repo === NO_REPO ? "ask" : mode;
-      t.replies.push({ at: this.stamp(), message, attachments, promptIds, ...(mode ? { mode: t.mode } : {}), ...(skills.length ? { skills } : {}) });
-      t.pendingReply = message;
-      t.status = "pending";
+      const replyMode = mode ? (t.repo === NO_REPO ? "ask" : mode) : undefined;
+      reply = { at: this.stamp(), message, attachments, promptIds, ...(replyMode ? { mode: replyMode } : {}), ...(skills.length ? { skills } : {}) };
+      if (kind === "waits") t.waitingReply = reply;
+      else sendReply(t, reply);
     });
-    this.log({ taskId: id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds, mode: task.mode, ...(skills.length ? { skills } : {}) } });
+    if (kind === "now" && reply) this.logReply(task, reply);
     await this.publish();
     void this.tick();
+  }
+
+  /** A reply's entry in the task's activity, written when it is queued to be sent. */
+  private logReply(task: Task, reply: TaskReply): void {
+    const { message, attachments, promptIds, skills } = reply;
+    this.log({ taskId: task.id, repo: task.repo, account: null, event: "reply", detail: preview(message, 200), data: { message, attachments, promptIds, mode: task.mode, ...(skills?.length ? { skills } : {}) } });
+  }
+
+  /** Drop the task's queued reply: a waiting one goes and nothing else changes; a queued one is cancelled. */
+  async cancelReply(id: string): Promise<void> {
+    const task = await this.getTask(id);
+    if (task.waitingReply) {
+      await this.updateTask(id, (t) => {
+        delete t.waitingReply;
+      });
+      await this.publish();
+      return;
+    }
+    if (task.status === "pending" && task.pendingReply !== null && task.session) {
+      await this.cancel(id);
+      return;
+    }
+    throw conflict("This task has no queued reply.");
   }
 
   /**
@@ -1153,7 +1174,7 @@ export class QueueService {
     let task = await this.getTask(id);
     refuseIfPinned(task);
     if (task.status === "draft") return { ...task, waitingNote: null };
-    if (task.replies.length > 0 || task.pendingReply !== null) {
+    if (task.replies.length > 0 || task.pendingReply !== null || task.waitingReply) {
       throw conflict("This task already has replies. Reply to it instead, or discard it.");
     }
     const wasRunning = task.status === "running";
@@ -1999,11 +2020,13 @@ export class QueueService {
       }
 
       case "success": {
-        await this.updateTask(task.id, (t) => {
+        let followUp: TaskReply | null = null;
+        const done = await this.updateTask(task.id, (t) => {
           t.status = "needs-review";
           t.pendingReply = null;
           t.fallbacks = 0;
           t.session = result.sessionId ? { provider: account.provider, account: account.id, sessionId: result.sessionId } : t.session;
+          followUp = sendWaitingReply(t);
         });
         this.log({
           ...base,
@@ -2012,7 +2035,11 @@ export class QueueService {
           // The session, so a reply from History can resume it once the task has left the queue.
           data: { result: result.resultText, costUsd: result.costUsd, ...sessionData(account, result.sessionId), ...usage },
         });
-        if (!quiet) {
+        if (followUp) {
+          // A reply sent while it ran goes on at once: no review stop, no notification.
+          this.logReply(done, followUp);
+          if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Reply queued");
+        } else if (!quiet) {
           this.deps.broadcaster.taskStatus(task.id, "needs-review", "Ready for review");
           this.deps.broadcaster.notify(task.id, "Task ready for review", task.title);
         }
@@ -2108,11 +2135,13 @@ export class QueueService {
           if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Paused");
           break;
         }
-        await this.updateTask(task.id, (t) => {
+        let followUp: TaskReply | null = null;
+        const stopped = await this.updateTask(task.id, (t) => {
           t.status = "interrupted";
           t.fallbacks = 0;
           // Keep the session (a stopped first run has one once the CLI started it) so you can reply.
           if (result.sessionId) t.session = { provider: account.provider, account: account.id, sessionId: result.sessionId };
+          followUp = sendWaitingReply(t);
         });
         this.log({
           ...base,
@@ -2120,7 +2149,10 @@ export class QueueService {
           detail: task.resumeOnStart ? "Stopped to restart for an update; it runs again when the app is back." : "Stopped by you. Retry or discard it.",
           data: { ...sessionData(account, result.sessionId), ...usage },
         });
-        if (!quiet) this.deps.broadcaster.taskStatus(task.id, "interrupted", "Stopped");
+        if (followUp) {
+          this.logReply(stopped, followUp);
+          if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Reply queued");
+        } else if (!quiet) this.deps.broadcaster.taskStatus(task.id, "interrupted", "Stopped");
         break;
       }
 
@@ -2139,12 +2171,15 @@ export class QueueService {
     const base = { taskId: task.id, repo: task.repo, account: run.account.id };
     const quiet = await this.quiet(task);
     if (run.isReply) {
-      await this.updateTask(task.id, (t) => {
+      let followUp: TaskReply | null = null;
+      const back = await this.updateTask(task.id, (t) => {
         t.status = "needs-review";
         t.pendingReply = null;
         t.fallbacks = 0;
+        followUp = sendWaitingReply(t);
       });
       this.log({ ...base, event: "warning", detail: `Reply run failed: ${message}`, data });
+      if (followUp) this.logReply(back, followUp);
       if (!quiet) this.deps.broadcaster.taskStatus(task.id, "needs-review", `Reply failed: ${message}`);
     } else {
       await this.removeTask(task.id);
@@ -2226,7 +2261,42 @@ function stillAsScheduled(now: Task, picked: Task): boolean {
   return a?.at === b?.at && a?.message === b?.message;
 }
 
-/** A pinned task can't be edited, discarded, marked finished, retried or replied to until it is unpinned. */
+type TaskReply = Task["replies"][number];
+
+/**
+ * How a reply to a task on the queue goes: "now" = queued to resume its session (waiting for review, or stopped
+ * after its session started); "waits" = kept until its pending or running run ends. One reply at a time.
+ */
+function replyKind(t: Task): "now" | "waits" {
+  const busy = t.waitingReply !== undefined || (t.status === "pending" && t.pendingReply !== null);
+  if (busy) throw conflict("A reply is already queued for this task. Cancel it to send another.");
+  if (t.status === "pending" || t.status === "running") return "waits";
+  if ((t.status === "needs-review" || t.status === "interrupted") && t.session) return "now";
+  throw conflict("You can reply to a task once it's waiting for review or was stopped after its session started.");
+}
+
+/** Queue `reply` to resume the task's session: pending with only the reply to send. */
+function sendReply(t: Task, reply: TaskReply): void {
+  if (reply.mode) t.mode = reply.mode;
+  t.replies.push(reply);
+  t.pendingReply = reply.message;
+  t.status = "pending";
+  delete t.waitingReply;
+}
+
+/**
+ * A run ended with the task waiting for review or stopped: a reply that waited for it is sent now when there
+ * is a session to resume. Returns the reply sent, if any.
+ */
+function sendWaitingReply(t: Task): TaskReply | null {
+  const reply = t.waitingReply;
+  if (!reply || !t.session || t.resumeOnStart) return null;
+  if (t.status !== "needs-review" && t.status !== "interrupted") return null;
+  sendReply(t, reply);
+  return reply;
+}
+
+/** A pinned task can't be edited, discarded, marked finished or retried until it is unpinned (replies are fine). */
 function refuseIfPinned(task: Task): void {
   if (task.pinned) throw conflict("This task is pinned. Unpin it first.");
 }

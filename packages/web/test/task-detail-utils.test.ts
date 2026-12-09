@@ -23,9 +23,15 @@ describe("task detail utils", () => {
     expect(taskFlags(task({ checkout, status: "running" })).reviewable).toBe(false);
   });
 
-  it("shows the reply box for a review, or an interrupted run with a session, unless pinned", () => {
+  it("shows the reply box for a review, a run to follow up, or an interrupted run with a session, pinned or not", () => {
     expect(taskFlags(task({})).replyable).toBe(true);
-    expect(taskFlags(task({ pinned: true })).replyable).toBe(false);
+    expect(taskFlags(task({})).replyWaits).toBe(false);
+    expect(taskFlags(task({ pinned: true })).replyable).toBe(true);
+    expect(taskFlags(task({ status: "running" }))).toMatchObject({ replyable: true, replyWaits: true });
+    expect(taskFlags(task({ status: "pending", pendingReply: null }))).toMatchObject({ replyable: true, replyWaits: true });
+    // One reply at a time: a queued or waiting reply hides the box until it is sent or cancelled.
+    expect(taskFlags(task({ status: "pending", pendingReply: "more" })).replyable).toBe(false);
+    expect(taskFlags(task({ status: "running", waitingReply: { at: "x", message: "m", attachments: [], promptIds: [] } })).replyable).toBe(false);
     expect(taskFlags(task({ status: "interrupted" })).replyable).toBe(false);
     expect(taskFlags(task({ status: "interrupted", session: { provider: "claude-code", account: "a", sessionId: "s" } })).replyable).toBe(true);
   });
