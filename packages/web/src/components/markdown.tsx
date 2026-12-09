@@ -1,8 +1,9 @@
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { type ComponentProps, memo, useEffect, useRef, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { type ComponentProps, createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { cellHeadings } from "@/components/markdown-table.utils";
 import { tooComplexForMarkdown } from "@/lib/markdown-limits";
 import { separateListsFromParagraphs } from "@/lib/markdown-lists";
 import { cn, copyToClipboard } from "@/lib/utils";
@@ -15,6 +16,9 @@ import { Linkified } from "@/components/linkified";
  * parse safely is shown plain, and a parse/render error falls back to the plain text too, so one bad
  * message never takes the task view down.
  */
+/** The column heading of each body cell of the table it sits in (see `cellHeadings`). */
+const TableHeadings = createContext<Map<object, string>>(new Map());
+
 const components: Components = {
   h1: ({ node: _, ...p }) => <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-ink first:mt-0" {...p} />,
   h2: ({ node: _, ...p }) => <h3 className="mt-4 mb-1.5 text-sm font-semibold text-ink first:mt-0" {...p} />,
@@ -45,15 +49,36 @@ const components: Components = {
     />
   ),
   pre: ({ node: _, ...p }) => <CodeBlock {...p} />,
-  table: ({ node: _, ...p }) => (
-    <div className="scroll-quiet my-2 overflow-x-auto rounded-md border border-rule">
-      <table className="w-full border-collapse text-left text-[12.5px]" {...p} />
-    </div>
+  // Below md a table stacks: each row is a block and each cell shows its column heading above its value.
+  table: ({ node, ...p }) => (
+    <TableHeadings.Provider value={node ? cellHeadings(node) : new Map()}>
+      <div className="scroll-quiet my-2 overflow-x-auto rounded-md border border-rule">
+        <table className="w-full border-collapse text-left text-[12.5px] max-md:block" {...p} />
+      </div>
+    </TableHeadings.Provider>
   ),
-  thead: ({ node: _, ...p }) => <thead className="bg-paper-2" {...p} />,
+  thead: ({ node: _, ...p }) => <thead className="bg-paper-2 max-md:hidden" {...p} />,
+  tbody: ({ node: _, ...p }) => <tbody className="max-md:block" {...p} />,
+  tr: ({ node: _, ...p }) => (
+    <tr className="max-md:block max-md:border-t max-md:border-rule max-md:px-2.5 max-md:py-1.5 max-md:first:border-t-0" {...p} />
+  ),
   th: ({ node: _, ...p }) => <th className="border-b border-rule px-2.5 py-1.5 font-semibold text-ink" {...p} />,
-  td: ({ node: _, ...p }) => <td className="border-t border-rule px-2.5 py-1.5 align-top text-ink-2" {...p} />,
+  td: TableCell,
 };
+
+function TableCell({ node, children, ...p }: ComponentProps<"td"> & ExtraProps) {
+  const headings = useContext(TableHeadings);
+  const heading = node ? headings.get(node) : undefined;
+  return (
+    <td
+      className="align-top text-ink-2 wrap-break-word max-md:block max-md:px-0 max-md:py-0.5 md:border-t md:border-rule md:px-2.5 md:py-1.5"
+      {...p}
+    >
+      {heading && <span className="label-mono block text-[10px] text-muted-foreground md:hidden">{heading}</span>}
+      {children}
+    </td>
+  );
+}
 
 // Memoized: parsing is the expensive part, and the same text is often rendered again unchanged.
 export const Markdown = memo(function Markdown({ children, className }: { children: string; className?: string }) {
