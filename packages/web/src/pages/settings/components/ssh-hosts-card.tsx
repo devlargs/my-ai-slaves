@@ -41,7 +41,6 @@ export function SshHostsCard() {
               </div>
               <Select
                 aria-label={`SSH host for ${h.host} on ${thisMachine}`}
-                className="w-full sm:w-72"
                 value={h.alias ?? SAME_HOST}
                 onValueChange={(v) => void setAlias(h.host, sshAliasFromValue(v))}
                 options={sshHostOptions(h, data.local)}
