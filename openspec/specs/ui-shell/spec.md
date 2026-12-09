@@ -117,8 +117,8 @@ The app SHALL NOT run a looping animation unless something is running (a task, o
 - **THEN** no element animates and the page makes no periodic request
 
 #### Scenario: Periodic refresh only while shown
-- **WHEN** the Repos page is open (it refreshes repo reachability every 30 s) and the window is hidden
-- **THEN** the refresh is skipped until the window is shown again
+- **WHEN** the Repos page is open (it refreshes repo reachability every 30 s) and the window is hidden or not focused
+- **THEN** the refresh is skipped until the window is active again
 
 ### Requirement: Reduced motion
 When the OS asks for reduced motion, every animation and transition SHALL run once and almost instantly, and the live dot's pulse SHALL be hidden (the dot itself stays).

@@ -217,8 +217,11 @@ export class RepoService {
     this.availability.set(repo.id, { state: "unreachable", message: failureReason(error), checkedAt: formatLocalIso(this.now()) });
   }
 
-  async checkAll(): Promise<void> {
-    await Promise.all((await this.list()).map((r) => this.checkAvailability(r)));
+  /** Check every repo shown on this computer (hidden ones aren't contacted); true when one is unreachable. */
+  async checkAll(): Promise<boolean> {
+    const shown = (await this.list()).filter((r) => !hiddenHere(r));
+    const results = await Promise.all(shown.map((r) => this.checkAvailability(r)));
+    return results.some((r) => r.state === "unreachable");
   }
 
   async register(inputPath: string, host: string | null = null): Promise<RepoView> {

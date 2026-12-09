@@ -6,7 +6,7 @@ import { type GraphView, storedView, viewKey } from "@/components/git-graph/view
 import { api } from "@/lib/api";
 import { ws } from "@/lib/store";
 import { storageSet } from "@/lib/utils";
-import { onWindowActive } from "@/lib/window-active";
+import { isWindowActive, onWindowActive } from "@/lib/window-active";
 
 export interface GraphData {
   view: GraphView;
@@ -78,8 +78,9 @@ export function useGraphData(repoId: string, open: boolean): GraphData {
       if (!busy) void read(n);
     };
     const stopWatching = ws.subscribeRepoGit(repoId);
+    // While the window isn't active the re-read waits: becoming active reads it once (below).
     const stopListening = ws.addListener((msg) => {
-      if (msg.type === "repo.changed" && msg.repoId === repoId) refresh();
+      if (msg.type === "repo.changed" && msg.repoId === repoId && isWindowActive()) refresh();
     });
     const stopFocus = onWindowActive((active) => active && refresh());
     return () => {

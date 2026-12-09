@@ -12,7 +12,7 @@ import {
   type ScriptRunInfo,
 } from "@my-ai-slaves/shared";
 import { childEnv } from "../security/child-env";
-import { localInvocation, REMOTE_PID_MARKER, runOn, scriptOn } from "../remote/machine";
+import { localInvocation, REMOTE_PID_MARKER, remoteTreeKillScript, runOn, scriptOn } from "../remote/machine";
 import { badRequest, conflict, notFound } from "./common";
 import { localPorts, localSnapshot, remotePorts } from "./script-ports";
 
@@ -20,6 +20,20 @@ import { localPorts, localSnapshot, remotePorts } from "./script-ports";
 const OUTPUT_CAP = 256 * 1024;
 /** New output is sent at most this often. */
 const FLUSH_MS = 100;
+/** How often a run whose package manager exited checks whether what it started is still running. */
+const GROUP_RECHECK_MS = 1000;
+
+/** Whether any process is left in the process group led by `pid` (macOS/Linux; false without a pid). */
+function groupAlive(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    // Gone (or not ours to signal, which Stop couldn't end either).
+    return false;
+  }
+}
 
 export interface ScriptListener {
   scriptUpdated(repoId: string, run: ScriptRunInfo): void;
@@ -160,13 +174,14 @@ export class ScriptService {
       spawnArgs = args;
     }
 
+    const ownGroup = !host && process.platform !== "win32";
     const child = spawn(command, spawnArgs, {
       cwd: host ? undefined : repo.path,
       env: scriptEnv(),
       shell: false,
       windowsHide: true,
       // Its own process group on macOS/Linux, so Stop reaches the dev server the script started too.
-      detached: !host && process.platform !== "win32",
+      detached: ownGroup,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -242,11 +257,28 @@ export class ScriptService {
       child.on("error", (error) =>
         finish(null, (error as NodeJS.ErrnoException).code === "ENOENT" ? `Command not found: ${command}` : error.message),
       );
-      child.on("close", (code) => finish(code));
+      // macOS/Linux: the run lasts while anything it started is still in its process group (a dev
+      // server the package manager left behind), so Stop still reaches it. Checked every second
+      // only while such a leftover exists.
+      let settling = false;
+      const settle = (code: number | null) => {
+        if (state.info.status !== "running") return;
+        if (!groupAlive(ownGroup ? child.pid : undefined)) return finish(code);
+        if (settling) return;
+        settling = true;
+        const recheck = () => {
+          if (state.info.status !== "running") return;
+          if (groupAlive(child.pid)) setTimeout(recheck, GROUP_RECHECK_MS).unref();
+          else finish(code);
+        };
+        setTimeout(recheck, GROUP_RECHECK_MS).unref();
+      };
+      child.on("close", (code) => settle(code));
       // A leftover grandchild can keep the output pipes (and so "close") open after the process exits.
       child.on("exit", (code) => {
         setTimeout(() => {
           if (state.info.status !== "running") return;
+          if (groupAlive(ownGroup ? child.pid : undefined)) return settle(code);
           child.stdout?.destroy();
           child.stderr?.destroy();
           finish(code);
@@ -267,10 +299,8 @@ export class ScriptService {
     const signal = (sig: "INT" | "TERM" | "KILL") => {
       if (host) {
         if (state.remotePid && /^\d+$/.test(state.remotePid)) {
-          // The package manager and everything under it (the script's shell, the dev server it started, …),
-          // collected before any of them is signalled so nothing gets reparented out of reach.
-          const tree = 't() { echo "$1"; for c in $(pgrep -P "$1"); do t "$c"; done; }';
-          void scriptOn(host, `${tree}; kill -${sig} $(t ${state.remotePid}) 2>/dev/null; true`, 15_000).catch(() => {});
+          // The package manager and everything under it (the script's shell, the dev server it started, …).
+          void scriptOn(host, remoteTreeKillScript(state.remotePid, sig), 15_000).catch(() => {});
         }
         if (sig === "KILL") child.kill("SIGKILL");
       } else if (process.platform === "win32") {

@@ -1,6 +1,7 @@
 import { type ChildProcess, fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { SERVER_STOP_MS } from "./updater/restart";
 
 // The same Fastify server `npm start` runs, bundled into server/server.mjs and started as a child
 // process on Electron's own Node (ELECTRON_RUN_AS_NODE), so a crash there can't take the window
@@ -135,9 +136,10 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     resumed() {
       if (!exited && child.connected) child.send({ type: "resume" });
     },
-    // Longer than a run's stop (SIGINT → SIGTERM 5 s → SIGKILL 10 s, 15 s fallback in providers/spawn.ts):
-    // killing the server first would leave that CLI running with nothing watching it.
-    async stop({ timeoutMs = 20_000, resumeRunning = false } = {}) {
+    // Longer than a run's stop (SIGINT → SIGTERM 5 s → SIGKILL 10 s, 15 s fallback in providers/spawn.ts)
+    // and the queue's 30 s limit: killing the server first would leave that CLI or a repo script
+    // running with nothing watching it.
+    async stop({ timeoutMs = SERVER_STOP_MS, resumeRunning = false } = {}) {
       if (exited) return;
       if (child.connected) child.send({ type: "shutdown", resumeRunning });
       else child.kill();

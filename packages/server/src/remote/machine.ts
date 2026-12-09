@@ -206,6 +206,16 @@ export function scriptOn(host: string | null, script: string, timeoutMs = 30_000
   return runOn(host, "sh", ["-c", script], null, { timeoutMs });
 }
 
+/**
+ * A shell script for `scriptOn` that signals a process on a host and everything under it, collected
+ * before any of them is signalled so nothing gets reparented out of reach. `pid` must be digits.
+ */
+export function remoteTreeKillScript(pid: string, signal: "INT" | "TERM" | "KILL"): string {
+  if (!/^\d+$/.test(pid)) throw new Error(`Not a process id: ${pid}`);
+  const tree = 't() { echo "$1"; for c in $(pgrep -P "$1"); do t "$c"; done; }';
+  return `${tree}; kill -${signal} $(t ${pid}) 2>/dev/null; true`;
+}
+
 /** Stream a local file to `<remoteDir>/<name>` on the host over ssh (no scp needed). */
 export function sendFile(
   host: string,

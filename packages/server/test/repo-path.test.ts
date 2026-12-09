@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { RepoService } from "../src/services/repo-service";
@@ -60,5 +60,23 @@ describe("RepoService.setPath: change a registered repo's folder (repo-managemen
     const b = await repos.register(await makeGitRepo(dir, "b"));
     await expect(repos.setPath(a.id, b.path)).rejects.toThrow(`already registered as "b"`);
     expect((await repos.get(a.id)).path).toBe(a.path);
+  });
+});
+
+describe("RepoService.checkAll (repo-management › Reachability check every minute)", () => {
+  it("leaves repos hidden on this computer out and tells whether a shown one is unreachable", async () => {
+    const { dir, repos } = await setup();
+    const shown = await repos.register(await makeGitRepo(dir, "shown"));
+    const hidden = await repos.register(await makeGitRepo(dir, "hidden"));
+    await repos.setHidden(hidden.id, true);
+    expect(await repos.checkAll()).toBe(false);
+
+    await rm(hidden.path, { recursive: true, force: true });
+    expect(await repos.checkAll()).toBe(false);
+    expect(repos.availabilityOf(hidden.id)?.state).not.toBe("unreachable");
+
+    await rm(shown.path, { recursive: true, force: true });
+    expect(await repos.checkAll()).toBe(true);
+    expect(repos.availabilityOf(shown.id)?.state).toBe("unreachable");
   });
 });

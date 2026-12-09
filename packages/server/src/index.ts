@@ -14,6 +14,7 @@ import { GITHUB_POLL_CHECK_MS, GithubIssueWatcher } from "./services/github-issu
 import { PromptAssembler } from "./services/prompt-assembler";
 import { PromptLibrary } from "./services/prompt-library";
 import { QueueService } from "./services/queue-service";
+import { checkOnActivation, REACHABILITY_TICK_MS, reachabilityDue } from "./services/reachability-cadence";
 import { RepoService } from "./services/repo-service";
 import { RepoActions } from "./services/repo-actions";
 import { RepoGit } from "./services/repo-git";
@@ -38,6 +39,19 @@ const HMR_PORT = PORT + 1;
 const isProduction = process.env.NODE_ENV === "production";
 // SLAVES_WEB_DIR: where the built web app sits when this runs bundled inside the desktop app.
 const webRoot = process.env.SLAVES_WEB_DIR ? resolve(process.env.SLAVES_WEB_DIR) : join(PROJECT_ROOT, "packages", "web");
+
+// Desktop app: listen for it from the very start, so a desktop app that goes away (or quits) while this
+// is still starting doesn't leave it holding the port. Until shutdown() exists nothing has started yet,
+// so exiting is all there is to do.
+let desktopGone: (reason: string) => void = () => process.exit(0);
+let desktopMessage: (message: { type?: string; resumeRunning?: boolean } | null) => void = (m) => {
+  if (m?.type === "shutdown") process.exit(0);
+};
+if (process.send) {
+  process.on("disconnect", () => desktopGone("desktop app closed"));
+  process.on("message", (message) => desktopMessage(message as { type?: string; resumeRunning?: boolean } | null));
+  if (!process.connected) process.exit(0);
+}
 
 // ── data + services ─────────────────────────────────────────────────────────
 // Activity is appended at most about once a second: a streaming run logs many entries, and each write
@@ -218,10 +232,29 @@ try {
 // Whether this machine starts locked (another one is active) is known before the queue starts anything.
 await cloud.prepare();
 await queue.init();
-// Reachability of every repo (SSH hosts can come and go): now, then every minute.
-void repos.checkAll();
-const availabilityTimer = setInterval(() => void repos.checkAll(), 60_000);
+// Reachability of every shown repo (SSH hosts can come and go): now, then every minute while the app is
+// in use or a repo is unreachable, every 5 minutes otherwise (so an idle app doesn't keep contacting hosts).
+let lastReachabilityCheck: number | null = null;
+let anyUnreachable = false;
+let windowActive = false;
+const checkReachability = () => {
+  lastReachabilityCheck = Date.now();
+  void repos.checkAll().then(
+    (unreachable) => {
+      anyUnreachable = unreachable;
+    },
+    () => {},
+  );
+};
+checkReachability();
+const availabilityTimer = setInterval(() => {
+  if (reachabilityDue({ now: Date.now(), lastCheck: lastReachabilityCheck, active: windowActive, anyUnreachable })) checkReachability();
+}, REACHABILITY_TICK_MS);
 availabilityTimer.unref();
+hub.onWindowActive((active) => {
+  windowActive = active;
+  if (active && checkOnActivation(Date.now(), lastReachabilityCheck)) checkReachability();
+});
 // New GitHub issues → queued tasks, only while the app is open and Settings allows it, every
 // githubIssuePollMinutes (checked twice a minute, so a changed interval applies without a restart).
 void issues.pollAll();
@@ -239,7 +272,7 @@ console.log(`
 `);
 
 let shuttingDown = false;
-async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
+async function shutdown(signal: string, opts: { resume?: boolean; exitCode?: number } = {}) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`\n${signal}: stopping. Running tasks will show as interrupted next time.`);
@@ -248,27 +281,38 @@ async function shutdown(signal: string, opts: { resume?: boolean } = {}) {
   clearInterval(availabilityTimer);
   stopWatchingQueue();
   repoWatcher.closeAll();
-  await queue.shutdown(opts).catch(() => {});
-  // Scripts first: nothing cloud sync waits on may keep them running after the app is gone.
-  await scripts.stopAll().catch(() => {});
+  // Runs and scripts together: a slow run must not hold the scripts up until the desktop app's force-kill.
+  // Both before cloud sync, so nothing it waits on may keep them running after the app is gone.
+  await Promise.all([queue.shutdown(opts).catch(() => {}), scripts.stopAll().catch(() => {})]);
   await cloud.shutdown().catch(() => {});
   await closeVite?.().catch(() => {});
   await app.close().catch(() => {});
-  process.exit(0);
+  process.exit(opts.exitCode ?? 0);
 }
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
+// The terminal running it closed (on Windows also its console window); Ctrl+Break on Windows.
+process.on("SIGHUP", () => void shutdown("SIGHUP"));
+if (process.platform === "win32") process.on("SIGBREAK", () => void shutdown("SIGBREAK"));
+// An error nothing handled: log it, then stop what this server started instead of orphaning it.
+const crashed = (error: unknown) => {
+  console.error("\nUnexpected error:", error);
+  if (shuttingDown) process.exit(1);
+  void shutdown("crash", { exitCode: 1 });
+};
+process.on("uncaughtException", crashed);
+process.on("unhandledRejection", crashed);
 
 // Desktop app: tell it where to load the UI from, stop cleanly when it quits (Windows has no
 // SIGTERM to catch), and never outlive it if it crashes.
 if (process.send) {
-  process.send({ type: "ready", port: PORT, dataDir: stores.paths.root });
-  process.on("message", (message) => {
-    const m = message as { type?: string; resumeRunning?: boolean } | null;
+  desktopMessage = (m) => {
     // `resumeRunning`: quitting for "Update and restart", so running tasks run again on the next start.
     if (m?.type === "shutdown") void shutdown(m.resumeRunning ? "update" : "quit", { resume: m.resumeRunning === true });
     // The computer woke from sleep: another machine may have taken over meanwhile. Read the lease again first.
     if (m?.type === "resume") cloud.resumed();
-  });
-  process.on("disconnect", () => void shutdown("desktop app closed"));
+  };
+  desktopGone = (reason) => void shutdown(reason);
+  if (!process.connected) void shutdown("desktop app closed");
+  else process.send({ type: "ready", port: PORT, dataDir: stores.paths.root });
 }

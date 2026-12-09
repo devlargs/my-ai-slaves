@@ -1,4 +1,4 @@
-import { chmod, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repo, ScriptRunInfo } from "@my-ai-slaves/shared";
@@ -103,6 +103,44 @@ describe("repo scripts", () => {
     await scripts.stop("demo", "serve");
     expect(await ended("serve")).toMatchObject({ status: "stopped" });
     expect(scripts.runningRepoIds()).toEqual([]);
+  }, 30_000);
+
+  it.skipIf(process.platform === "win32")("keeps a run going while a server it started outlives the script, and Stop ends it", async () => {
+    // The script starts a server that doesn't hold its output, then exits (what a daemonising dev server does).
+    const spawnServer = `
+const { spawn } = require("node:child_process");
+const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync("server.pid", String(server.pid));
+server.unref();
+`;
+    const dir = await repoWith({ up: "node start.js" }, { "start.js": spawnServer });
+    const { scripts, updates, ended } = service();
+    await scripts.run(repo(dir), "up");
+    const pidFile = join(dir, "server.pid");
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let pid = 0;
+    try {
+      while (!pid) {
+        await new Promise((r) => setTimeout(r, 50));
+        pid = Number(await readFile(pidFile, "utf8").catch(() => "0"));
+      }
+      await new Promise((r) => setTimeout(r, 3000)); // past the script's own exit and the 2 s fallback
+      expect(updates.filter((u) => u.script === "up").at(-1)?.status).toBe("running");
+      expect(alive(pid)).toBe(true);
+
+      await scripts.stop("demo", "up");
+      expect(await ended("up")).toMatchObject({ status: "stopped" });
+      expect(alive(pid)).toBe(false);
+    } finally {
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    }
   }, 30_000);
 
   it.skipIf(process.platform === "win32")("runs and stops scripts on an SSH host", async () => {

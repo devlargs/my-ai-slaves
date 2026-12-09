@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { setRepoNames, useApi } from "@/lib/hooks";
 import { parseReposView, REPOS_VIEW_KEY, type ReposView } from "@/lib/repos-view";
 import { storageGet, storageSet } from "@/lib/utils";
+import { isWindowActive } from "@/lib/window-active";
 import { FILTER_KEY, type LabelCount } from "./repos.types";
 import { collectLabels, filterReposByLabel, repoIdFromHash, resolveLabelFilter, sortRepos } from "./repos.utils";
 
@@ -113,7 +114,7 @@ export function useReposPage(): ReposPageState {
   // biome-ignore lint/correctness/useExhaustiveDependencies: interval
   useEffect(() => {
     const t = setInterval(() => {
-      if (document.hidden) return; // nothing to refresh while the window isn't shown
+      if (!isWindowActive()) return; // nothing to refresh while the window isn't the active one
       void api.getRepos().then(setData).catch(() => {});
       void loadRunning();
     }, 30_000);

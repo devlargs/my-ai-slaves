@@ -2,7 +2,8 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { RawLine, StreamEvent, TokenUsage } from "@my-ai-slaves/shared";
-import { localInvocation, REMOTE_PID_MARKER, runOn } from "../remote/machine";
+import type { ChildProcess } from "node:child_process";
+import { localInvocation, REMOTE_PID_MARKER, remoteTreeKillScript, scriptOn } from "../remote/machine";
 import type { RunHandle, RunResult, SpawnSpec } from "./types";
 import { childEnv } from "../security/child-env";
 import { killWindowsTree, resolveWindowsLaunch } from "./windows-command";
@@ -96,12 +97,16 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
   } catch (error) {
     return notStartedHandle((error as Error).message);
   }
+  // Its own process group on macOS/Linux, so Cancel reaches what the CLI started too (a dev server,
+  // a `&` job). Windows ends the whole tree instead (killWindowsTree).
+  const ownGroup = !remote && process.platform !== "win32";
   const child = spawn(launch.command, launch.args, {
     cwd: launch.cwd,
     env: launch.env,
     shell: false,
     windowsHide: true,
     windowsVerbatimArguments: launch.windowsVerbatimArguments,
+    detached: ownGroup,
     stdio: [stdinText === null ? "ignore" : "pipe", "pipe", "pipe"],
   });
 
@@ -194,13 +199,14 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
     // Remote: stop the process on the server itself; killing the local ssh alone can leave it running.
     const signal = (sig: "INT" | "TERM" | "KILL") => {
       if (remote && remotePid && spec.host) {
-        void runOn(spec.host, "kill", [`-${sig}`, remotePid], null, { timeoutMs: 15_000 }).catch(() => {});
+        // The CLI and everything under it on the server.
+        void scriptOn(spec.host, remoteTreeKillScript(remotePid, sig), 15_000).catch(() => {});
       } else if (process.platform === "win32" && child.pid) {
         // No signals there (child.kill ends only the top process, at once): ask the whole tree to
         // close first, then force it.
         killWindowsTree(child.pid, sig !== "INT");
       } else {
-        child.kill(`SIG${sig}`);
+        signalGroup(child, ownGroup, `SIG${sig}`);
       }
     };
     signal("INT");
@@ -208,7 +214,7 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
     const kill = setTimeout(() => signal("KILL"), 10000);
     const local = setTimeout(() => {
       if (process.platform === "win32" && child.pid && !remote) killWindowsTree(child.pid, true);
-      else child.kill("SIGKILL");
+      else signalGroup(child, ownGroup, "SIGKILL");
     }, 15000);
     await exited;
     clearTimeout(term);
@@ -245,6 +251,19 @@ export function runProcess(spec: SpawnSpec, stdinText: string | null, parser: St
       await terminate();
     },
   };
+}
+
+/** Signal the child's whole process group when it has one (macOS/Linux), else (or once the group is gone) just the child. */
+export function signalGroup(child: ChildProcess, ownGroup: boolean, signal: NodeJS.Signals): void {
+  if (ownGroup && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // The group is gone already: fall through to the child itself.
+    }
+  }
+  child.kill(signal);
 }
 
 /** A run that never started (the CLI can't be launched as set up: nothing to stream, cancel is a no-op). */

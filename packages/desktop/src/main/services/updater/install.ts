@@ -68,7 +68,7 @@ export function consumeUpdateRestart(): boolean {
 
 // Quit so the installer (or the swap script) can replace this copy. The quit
 // first stops the bundled server (main.ts's before-quit: running CLIs and repo
-// scripts are stopped, which can take its whole 20 s); the force-exit after
+// scripts are stopped, which can take its whole 35 s); the force-exit after
 // that is only for something that keeps the old instance alive and blocks the
 // update. The marker tells the new app to wait for the port if it starts first.
 function quitForUpdate() {

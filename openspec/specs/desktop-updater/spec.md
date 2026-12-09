@@ -168,7 +168,7 @@ The system SHALL install a Windows update by running the NSIS installer silently
 - **THEN** the installer runs silently and the updated app opens again
 
 ### Requirement: Restart after an update waits for the port
-The system SHALL remember that it quit for an update and force-exit after 25 seconds if something keeps the old app alive; an app started within 10 minutes of quitting for an update SHALL keep retrying a taken port for up to 60 seconds instead of reporting it taken.
+The system SHALL remember that it quit for an update and force-exit after 40 seconds if something keeps the old app alive (longer than the server is given to shut down, see `desktop-app`); an app started within 10 minutes of quitting for an update SHALL keep retrying a taken port for up to 60 seconds instead of reporting it taken.
 
 #### Scenario: New app starts before the old server let go
 - **GIVEN** the old server is still stopping its runs on port 3005

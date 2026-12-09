@@ -16,6 +16,7 @@ import {
 } from "../src/main/services/updater/release";
 import {
   isFreshUpdateRestart,
+  SERVER_STOP_MS,
   UPDATE_FORCE_EXIT_MS,
   UPDATE_PORT_WAIT_MS,
   UPDATE_RESTART_MAX_AGE_MS,
@@ -309,8 +310,9 @@ describe("update restart marker", () => {
     expect(isFreshUpdateRestart(JSON.stringify({ at: "x" }), now)).toBe(false);
     expect(isFreshUpdateRestart(updateRestartMarker(now - UPDATE_RESTART_MAX_AGE_MS), now)).toBe(false);
   });
-  it("outwaits the old server's stop: the force-exit and the port wait are longer than its 20 s", () => {
-    expect(UPDATE_FORCE_EXIT_MS).toBeGreaterThan(20_000);
+  it("outwaits the old server's stop: the force-exit and the port wait are longer than it", () => {
+    expect(SERVER_STOP_MS).toBeGreaterThan(30_000); // the queue's own limit for stopping runs
+    expect(UPDATE_FORCE_EXIT_MS).toBeGreaterThan(SERVER_STOP_MS);
     expect(UPDATE_PORT_WAIT_MS).toBeGreaterThan(UPDATE_FORCE_EXIT_MS);
   });
 });
