@@ -209,13 +209,15 @@ describe("AntigravityStreamParser", () => {
     const message = result.outcome === "failed" ? result.message : "";
     expect(message).toContain('denied the "command" permission');
     expect(message).toContain("skip-permissions in Settings");
-    expect(message).toContain("permissions.allow");
+    expect(message).not.toContain("permissions.allow"); // prefix-only rules let chained commands through
 
     const ask = new AntigravityStreamParser([], true);
     for (const l of deniedStream) ask.onLine(l);
     const askResult = ask.finish(ok, "");
     expect(askResult.outcome === "failed" && askResult.message).toContain("Ask and Plan run Gemini in plan mode");
     expect(askResult.outcome === "failed" && askResult.message).not.toContain("skip-permissions");
+    expect(askResult.outcome === "failed" && askResult.message).toContain("queue it as a normal task");
+    expect(askResult.outcome === "failed" && askResult.message).not.toContain("permissions.allow");
   });
 
   it("a reply despite a denied action still finishes", () => {

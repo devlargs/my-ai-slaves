@@ -469,15 +469,15 @@ The system SHALL read the Antigravity run's session id from its `init` event, it
 - **THEN** its tool call ends as failed with that error
 
 ### Requirement: Antigravity denied actions fail an empty run
-The system SHALL fail an Antigravity task whose result lists denied actions (`denied_actions`, reported when headless mode can't ask for a permission) and that has no agent reply, even when the result's status is success. The failure SHALL name the denied actions and say how to allow them: an allow rule under `permissions.allow` in the CLI's settings file, or, outside Ask and Plan (which always run in plan mode), the skip-permissions mode in Settings.
+The system SHALL fail an Antigravity task whose result lists denied actions (`denied_actions`) and that has no agent reply, even when the result's status is success. It SHALL name the denied actions. Outside Ask and Plan it SHALL point to the skip-permissions mode in Settings; in Ask and Plan, which always run in plan mode, it SHALL say Gemini can't run commands there and a normal task can. It SHALL NOT suggest the CLI's allow rules (prefix-only: `command(ls)` also runs `ls && touch x`).
 
 #### Scenario: Only denied actions, no reply
 - **WHEN** the CLI's result has status `SUCCESS`, an empty response and `denied_actions` naming `command`, and the agent wrote no text
-- **THEN** the task fails with a message naming `command` and how to allow it, not "Finished"
+- **THEN** the task fails with a message naming `command` and pointing to skip-permissions in Settings, not "Finished"
 
 #### Scenario: Denied in Ask
 - **WHEN** the same happens in an Ask task
-- **THEN** the message points to an allow rule only, since the Settings permission mode doesn't apply to Ask
+- **THEN** the message says commands need a normal task, and suggests neither Settings nor an allow rule
 
 #### Scenario: A reply despite a denial
 - **WHEN** the result lists a denied action but the agent replied

@@ -33,13 +33,15 @@ function inputOf(params: Json): unknown {
   return params.CommandLine ?? params.command ?? fileOf(params) ?? params.Query ?? params.query ?? params.pattern ?? params;
 }
 
-/** Why a run that only met denied permissions failed, and how to allow them. */
+/**
+ * Why a run that only met denied permissions failed, and what to do. No allow-rule hint: agy's rules match a command
+ * by prefix only (`command(ls)` also runs `ls && touch x`), so they're no safer than skip-permissions.
+ */
 export function deniedMessage(denied: string[], planMode: boolean): string {
   const list = denied.map((d) => `"${d}"`).join(", ");
-  const rule = `an allow rule under permissions.allow in ~/.gemini/antigravity-cli/settings.json (for example "command(ls)")`;
   const how = planMode
-    ? `Ask and Plan run Gemini in plan mode, so add ${rule}.`
-    : `Set Gemini's permission mode to skip-permissions in Settings, or add ${rule}.`;
+    ? "Ask and Plan run Gemini in plan mode, where it can read files but not run commands: queue it as a normal task to let it run them."
+    : "Set Gemini's permission mode to skip-permissions in Settings to let it run them.";
   return `Gemini stopped without a reply: the Antigravity CLI denied the ${list} permission, which it can't ask for when it runs headless. ${how}`;
 }
 
