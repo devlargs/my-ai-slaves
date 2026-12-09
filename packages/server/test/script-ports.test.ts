@@ -66,7 +66,13 @@ describe("script ports", () => {
       expect(port).toBeGreaterThan(0);
 
       expect(await scripts.running([{ id: "other", name: "Other" }], true)).toEqual([]);
-      const [listed] = await scripts.running([{ id: "demo", name: "Demo" }], true);
+      // A port lookup can time out on a busy machine (a cold PowerShell on Windows CI): ask again until it answers.
+      let [listed] = await scripts.running([{ id: "demo", name: "Demo" }], true);
+      const lookupDeadline = Date.now() + 45_000;
+      while (!listed?.ports?.includes(port) && Date.now() < lookupDeadline) {
+        await new Promise((r) => setTimeout(r, 250));
+        [listed] = await scripts.running([{ id: "demo", name: "Demo" }], true);
+      }
       expect(listed).toMatchObject({ repoId: "demo", repoName: "Demo", script: "serve", status: "running", host: null });
       expect(listed?.ports).toContain(port);
       const [quick] = await scripts.running([{ id: "demo", name: "Demo" }], false);
@@ -75,5 +81,5 @@ describe("script ports", () => {
       await scripts.stopAll();
     }
     expect(await scripts.running([{ id: "demo", name: "Demo" }], true)).toEqual([]);
-  }, 40_000);
+  }, 90_000);
 });

@@ -137,6 +137,9 @@ server.unref();
 
       await scripts.stop("demo", "up");
       expect(await ended("up")).toMatchObject({ status: "stopped" });
+      // The signal is sent; the server may take a moment to actually go away.
+      const deadline = Date.now() + 10_000;
+      while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
       expect(alive(pid)).toBe(false);
     } finally {
       if (pid && alive(pid)) process.kill(pid, "SIGKILL");
