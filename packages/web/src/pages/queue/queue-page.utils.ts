@@ -1,5 +1,12 @@
 import { matchesSearch, type TaskView } from "@my-ai-slaves/shared";
-import { byStatusGroup, filterByStatus, QUEUE_FILTER_STATUSES, type QueueFilterStatus } from "@/lib/queue-order";
+import {
+  byLatest,
+  byStatusGroup,
+  filterByStatus,
+  QUEUE_FILTER_STATUSES,
+  type QueueFilterStatus,
+  type QueueSort,
+} from "@/lib/queue-order";
 import { STATUS_LABELS, type StatusChip } from "./queue-page.types";
 
 /**
@@ -21,28 +28,33 @@ export function nextAfterRemoval(before: TaskView[], tasks: TaskView[], selected
   return next?.id ?? null;
 }
 
-/** The queue as listed: filtered by status and search, running tasks first, then pending, then needing review, then the rest. */
+/**
+ * The queue as listed: filtered by search, then either by status and grouped (running, pending, needing review,
+ * the rest) or, sorted by latest, every status newest first (the status filter is ignored).
+ */
 export function shownQueue(
   tasks: TaskView[],
   search: string,
   statusFilter: QueueFilterStatus | null,
   repoName: (id: string) => string,
+  sort: QueueSort = "grouped",
 ): TaskView[] {
-  return byStatusGroup(
-    search.trim()
-      ? filterByStatus(tasks, statusFilter).filter((t) =>
-          matchesSearch(search, [
-            t.title,
-            t.message,
-            t.id,
-            t.status,
-            t.currentAccount,
-            t.pendingReply,
-            ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
-          ]),
-        )
-      : filterByStatus(tasks, statusFilter),
-  );
+  const latest = sort === "latest";
+  const byStatus = filterByStatus(tasks, latest ? null : statusFilter);
+  const found = search.trim()
+    ? byStatus.filter((t) =>
+        matchesSearch(search, [
+          t.title,
+          t.message,
+          t.id,
+          t.status,
+          t.currentAccount,
+          t.pendingReply,
+          ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
+        ]),
+      )
+    : byStatus;
+  return latest ? byLatest(found) : byStatusGroup(found);
 }
 
 /** The queue's chips: All, Pinned, then each status, with their counts. */
@@ -52,3 +64,21 @@ export function statusChips(total: number, counts: Record<QueueFilterStatus, num
     ...QUEUE_FILTER_STATUSES.map((s) => ({ key: s, label: STATUS_LABELS[s], count: counts[s] })),
   ];
 }
+
+/** What the chip row picks: one status (null = All) and the sort; Latest and a status chip never both apply. */
+export interface QueueView {
+  status: QueueFilterStatus | null;
+  sort: QueueSort;
+}
+
+export const DEFAULT_QUEUE_VIEW: QueueView = { status: null, sort: "grouped" };
+
+/** Picking a status chip (null = All) ends the Latest sort. */
+export const pickStatus = (status: QueueFilterStatus | null): QueueView => ({ status, sort: "grouped" });
+
+/** Latest on lists every status (the chips go back to All); off goes back to the grouped order. */
+export const toggleLatest = (view: QueueView): QueueView =>
+  view.sort === "latest" ? DEFAULT_QUEUE_VIEW : { status: null, sort: "latest" };
+
+/** Clear is offered while a status chip other than All is picked or Latest is on. */
+export const canClear = (view: QueueView): boolean => view.status !== null || view.sort !== "grouped";

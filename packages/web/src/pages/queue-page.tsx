@@ -31,7 +31,16 @@ export function QueuePage() {
         {tasks.length > 0 && (
           <div className="border-b border-rule px-3 py-2">
             <SearchField value={page.search} onChange={page.setSearch} placeholder="Search the queue" />
-            <StatusFilter value={page.statusFilter} onChange={page.setStatusFilter} total={tasks.length} counts={page.counts} />
+            <StatusFilter
+              value={page.statusFilter}
+              onChange={page.setStatusFilter}
+              total={tasks.length}
+              counts={page.counts}
+              latest={page.latest}
+              onToggleLatest={page.toggleLatest}
+              canClear={page.canClear}
+              onClear={page.clearFilters}
+            />
           </div>
         )}
         <QueuePaneBody page={page} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byStatusGroup, filterByStatus, statusCounts } from "../src/lib/queue-order";
+import { byLatest, byStatusGroup, filterByStatus, lastSentAt, statusCounts } from "../src/lib/queue-order";
 
 const tasks = [
   { id: "a", status: "pending" },
@@ -38,5 +38,32 @@ describe("queue status filter", () => {
     expect(statusCounts(withPins).pinned).toBe(3);
     expect(statusCounts(withPins)["needs-review"]).toBe(2);
     expect(filterByStatus(withPins, "pinned").map((t) => t.id)).toEqual(["b", "f", "g"]);
+  });
+});
+
+describe("queue sorted by latest", () => {
+  const t = (id: string, createdAt: string, replies: string[] = [], pinned = false) => ({
+    id,
+    createdAt,
+    replies: replies.map((at) => ({ at })),
+    pinned,
+  });
+
+  it("takes a later reply over the queued time", () => {
+    expect(lastSentAt(t("a", "2026-12-09T09:00:00.000Z", ["2026-12-09T11:00:00.000Z", "2026-12-09T10:00:00.000Z"]))).toBe(
+      "2026-12-09T11:00:00.000Z",
+    );
+    expect(lastSentAt(t("b", "2026-12-09T09:00:00.000Z"))).toBe("2026-12-09T09:00:00.000Z");
+  });
+
+  it("lists newest first, pinned tasks included, ties in queue order", () => {
+    const tasks = [
+      t("a", "2026-12-09T09:00:00.000Z", ["2026-12-09T11:00:00.000Z"]),
+      t("p", "2026-12-08T09:00:00.000Z", [], true),
+      t("b", "2026-12-09T10:00:00.000Z"),
+      t("c", "2026-12-09T10:00:00.000Z"),
+    ];
+    expect(byLatest(tasks).map((x) => x.id)).toEqual(["a", "b", "c", "p"]);
+    expect(tasks.map((x) => x.id)).toEqual(["a", "p", "b", "c"]);
   });
 });
