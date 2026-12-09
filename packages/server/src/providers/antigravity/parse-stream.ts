@@ -33,6 +33,16 @@ function inputOf(params: Json): unknown {
   return params.CommandLine ?? params.command ?? fileOf(params) ?? params.Query ?? params.query ?? params.pattern ?? params;
 }
 
+/** Why a run that only met denied permissions failed, and how to allow them. */
+export function deniedMessage(denied: string[], planMode: boolean): string {
+  const list = denied.map((d) => `"${d}"`).join(", ");
+  const rule = `an allow rule under permissions.allow in ~/.gemini/antigravity-cli/settings.json (for example "command(ls)")`;
+  const how = planMode
+    ? `Ask and Plan run Gemini in plan mode, so add ${rule}.`
+    : `Set Gemini's permission mode to skip-permissions in Settings, or add ${rule}.`;
+  return `Gemini stopped without a reply: the Antigravity CLI denied the ${list} permission, which it can't ask for when it runs headless. ${how}`;
+}
+
 /**
  * Parses `agy --output-format stream-json`: `{"event":"init","conversation_id"}`, `{"event":"step_update",
  * "step_update":{step_index, state: ACTIVE|DONE, step_type, text_delta, tool_name, tool_info}}` and
@@ -48,9 +58,15 @@ export class AntigravityStreamParser implements StreamParser {
   private buffer = "";
   /** The agent wrote text or ran a tool: a failure is then never read as a limit / logout. */
   private sawOutput = false;
+  /** The agent wrote reply text (a tool call alone isn't a reply). */
+  private sawText = false;
   private readonly toolsStarted = new Set<string>();
 
-  constructor(private readonly limitPatterns: string[]) {}
+  /** `planMode`: the run is an Ask or Plan (`--mode plan`), where the Settings permission mode doesn't apply. */
+  constructor(
+    private readonly limitPatterns: string[],
+    private readonly planMode = false,
+  ) {}
 
   private flushText(): StreamEvent[] {
     const text = this.buffer;
@@ -86,6 +102,7 @@ export class AntigravityStreamParser implements StreamParser {
         // A response the stream never showed (no deltas): show it now.
         if (!this.buffer && !this.sawOutput && typeof result.response === "string" && result.response.trim()) {
           this.sawOutput = true;
+          this.sawText = true;
           return [{ kind: "message", text: result.response }, { kind: "turn-end" }];
         }
         return [...this.flushText(), { kind: "turn-end" }];
@@ -97,10 +114,14 @@ export class AntigravityStreamParser implements StreamParser {
 
   private step(step: Json): StreamEvent[] {
     if (typeof step.conversation_id === "string") this.sessionId = step.conversation_id;
-    const done = step.state === "DONE";
+    // A tool step ends DONE, or ERROR when it failed (a denied permission, for one).
+    const done = step.state === "DONE" || step.state === "ERROR";
     if (step.step_type === "agent_response") {
       const delta = typeof step.text_delta === "string" ? step.text_delta : "";
-      if (delta.trim()) this.sawOutput = true;
+      if (delta.trim()) {
+        this.sawOutput = true;
+        this.sawText = true;
+      }
       if (!done) {
         this.buffer += delta;
         return delta ? [{ kind: "text-delta", text: delta }] : [];
@@ -139,7 +160,26 @@ export class AntigravityStreamParser implements StreamParser {
     return [];
   }
 
+  /**
+   * The actions headless mode couldn't ask for and denied, when the agent then gave no reply: the CLI still says
+   * SUCCESS, but nothing was done.
+   */
+  private deniedWithoutReply(): string[] {
+    const denied = this.result?.denied_actions;
+    if (!Array.isArray(denied) || denied.length === 0) return [];
+    if (this.sawText || (typeof this.result?.response === "string" && this.result.response.trim())) return [];
+    const names = denied.map((d: unknown) => {
+      const a = (d && typeof d === "object" ? d : {}) as Json;
+      return String(a.action ?? a.display_name ?? "an action");
+    });
+    return [...new Set(names)];
+  }
+
   finish(exit: ExitInfo, stderrTail: string): RunResult {
+    const denied = this.deniedWithoutReply();
+    if (denied.length > 0) {
+      return { outcome: "failed", exitCode: exit.code, message: deniedMessage(denied, this.planMode), stderrTail };
+    }
     const status = typeof this.result?.status === "string" ? this.result.status.toUpperCase() : null;
     // The result decides: the run may have been stopped after it (see AntigravityAdapter).
     if (status === "SUCCESS" || (status === null && exit.code === 0 && this.sawOutput)) {

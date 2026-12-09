@@ -185,6 +185,47 @@ describe("AntigravityStreamParser", () => {
     expect(new AntigravityStreamParser(["plan exhausted", "("]).finish(fail, "Plan exhausted\n").outcome).toBe("limit");
   });
 
+  // What `agy` printed for a command it can't ask permission for when headless (agy 1.5.27).
+  const deniedStream = [
+    line({ event: "init", conversation_id: "c9", init: { cwd: "/r" } }),
+    line({ event: "step_update", step_update: { step_index: 1, state: "DONE", step_type: "agent_response", usage: { input_tokens: 10, output_tokens: 7 } } }),
+    line({ event: "step_update", step_update: { step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "ls -la" } } } }),
+    line({ event: "step_update", step_update: { step_index: 2, state: "ERROR", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "ls -la" }, error: { type: "TOOL_ERROR", message: "user denied permission to run command:\nls -la" } } } }),
+    line({ event: "result", result: { conversation_id: "c9", status: "SUCCESS", response: "", num_turns: 1, denied_actions: [{ action: "command", display_name: "Bash" }] } }),
+  ];
+
+  it("ends a tool call on an ERROR step with its error", () => {
+    const events = deniedStream.flatMap((l) => new AntigravityStreamParser([]).onLine(l));
+    expect(events.filter((e) => e.kind === "tool-end")).toEqual([
+      { kind: "tool-end", callId: "step-2", ok: false, summary: "user denied permission to run command: ls -la", output: "user denied permission to run command:\nls -la" },
+    ]);
+  });
+
+  it("fails a run that only met denied permissions, saying how to allow them", () => {
+    const p = new AntigravityStreamParser([]);
+    for (const l of deniedStream) p.onLine(l);
+    const result = p.finish(ok, "jetski: no output produced\n");
+    expect(result).toMatchObject({ outcome: "failed", exitCode: 0 });
+    const message = result.outcome === "failed" ? result.message : "";
+    expect(message).toContain('denied the "command" permission');
+    expect(message).toContain("skip-permissions in Settings");
+    expect(message).toContain("permissions.allow");
+
+    const ask = new AntigravityStreamParser([], true);
+    for (const l of deniedStream) ask.onLine(l);
+    const askResult = ask.finish(ok, "");
+    expect(askResult.outcome === "failed" && askResult.message).toContain("Ask and Plan run Gemini in plan mode");
+    expect(askResult.outcome === "failed" && askResult.message).not.toContain("skip-permissions");
+  });
+
+  it("a reply despite a denied action still finishes", () => {
+    const p = new AntigravityStreamParser([]);
+    for (const l of deniedStream.slice(0, -1)) p.onLine(l);
+    p.onLine(line({ event: "step_update", step_update: { step_index: 3, state: "DONE", step_type: "agent_response", text_delta: "I couldn't list the files." } }));
+    p.onLine(line({ event: "result", result: { status: "SUCCESS", response: "", denied_actions: [{ action: "command" }] } }));
+    expect(p.finish(ok, "").outcome).toBe("success");
+  });
+
   it("maps the result's usage: thinking counts as output, nothing for an empty one", () => {
     expect(fromAntigravityUsage({ input_tokens: 100, output_tokens: 20, thinking_tokens: 5, cache_read_tokens: 50, total_tokens: 175 })).toEqual({
       inputTokens: 100, outputTokens: 25, cacheReadTokens: 50, cacheWriteTokens: 0, costUsd: null,

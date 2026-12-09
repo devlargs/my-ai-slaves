@@ -101,7 +101,7 @@ export class AntigravityAdapter implements ProviderAdapter {
         host: input.account.host,
       },
       stdinMessage(input.prompt),
-      new AntigravityStreamParser(antigravitySettings(settings).limitPatterns),
+      new AntigravityStreamParser(antigravitySettings(settings).limitPatterns, Boolean(input.readOnly || input.plan)),
     );
     // After the run: the quota (for the account's usage bars, and a limit's reset time).
     const extra = new Set<(e: StreamEvent) => void>();
