@@ -22,7 +22,9 @@ export function GitGraphDialog(props: GitGraphDialogProps) {
   return (
     <GitGraphContext value={model}>
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-        <DialogContent className="h-[calc(100vh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none gap-3 p-4" onEscapeKeyDown={model.onEscape}>
+        <DialogContent className="h-[calc(100vh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none gap-3 p-4"
+          hideClose
+          onEscapeKeyDown={model.onEscape}>
           <GraphTitleBar />
           {error && <p className="rounded-md bg-danger-soft px-2.5 py-1.5 text-xs text-danger-ink">{error}</p>}
           {!graph && loading && (
