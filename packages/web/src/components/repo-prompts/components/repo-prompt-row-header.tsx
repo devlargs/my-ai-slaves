@@ -15,10 +15,12 @@ export interface RepoPromptRowHeaderProps {
   onToggle: () => void;
   onDefault: (value: boolean) => void;
   onDelete: () => Promise<void>;
+  /** Read-only: a "Default" mark instead of the switch, and no Delete. */
+  readOnly?: boolean;
 }
 
 /** A repo prompt's row: drag handle, name (and first line while closed), Default switch, Delete. */
-export function RepoPromptRowHeader({ prompt, handle, expanded, dirty, onToggle, onDefault, onDelete }: RepoPromptRowHeaderProps): ReactElement {
+export function RepoPromptRowHeader({ prompt, handle, expanded, dirty, onToggle, onDefault, onDelete, readOnly = false }: RepoPromptRowHeaderProps): ReactElement {
   return (
     <div className="flex min-w-0 items-center gap-1 py-1 pr-1.5 pl-1">
       {handle}
@@ -40,25 +42,38 @@ export function RepoPromptRowHeader({ prompt, handle, expanded, dirty, onToggle,
           </span>
         )}
       </button>
-      <label
-        className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-[11px] text-muted-foreground select-none"
-        title="Default prompts come pre-ticked when you queue a task on this repo"
-      >
-        <Switch checked={prompt.default} onCheckedChange={onDefault} aria-label={`${prompt.name}: default`} />
-        Default
-      </label>
-      <ConfirmButton
-        size="sm"
-        variant="ghost"
-        className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
-        aria-label={`Delete ${prompt.name}`}
-        title={`Delete “${prompt.name}”?`}
-        description="It disappears from this repo's prompts. Tasks already queued with it won't send it; their history says so."
-        confirmLabel="Delete prompt"
-        onConfirm={onDelete}
-      >
-        <Trash2Icon />
-      </ConfirmButton>
+      {readOnly ? (
+        prompt.default && (
+          <span
+            className="shrink-0 px-1 text-[11px] text-muted-foreground"
+            title="Default prompts come pre-ticked when you queue a task on this repo"
+          >
+            Default
+          </span>
+        )
+      ) : (
+        <>
+          <label
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-[11px] text-muted-foreground select-none"
+            title="Default prompts come pre-ticked when you queue a task on this repo"
+          >
+            <Switch checked={prompt.default} onCheckedChange={onDefault} aria-label={`${prompt.name}: default`} />
+            Default
+          </label>
+          <ConfirmButton
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
+            aria-label={`Delete ${prompt.name}`}
+            title={`Delete “${prompt.name}”?`}
+            description="It disappears from this repo's prompts. Tasks already queued with it won't send it; their history says so."
+            confirmLabel="Delete prompt"
+            onConfirm={onDelete}
+          >
+            <Trash2Icon />
+          </ConfirmButton>
+        </>
+      )}
     </div>
   );
 }

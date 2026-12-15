@@ -12,10 +12,12 @@ export interface RepoPromptRowProps {
   onToggle: () => void;
   onSaved: (p: RepoPrompt) => void;
   onDeleted: () => void;
+  /** Read and open only: no Default switch, Delete, editing or Save. */
+  readOnly?: boolean;
 }
 
 /** One repo prompt: its row, and its editor when opened. */
-export function RepoPromptRow({ repoId, prompt, handle, expanded, onToggle, onSaved, onDeleted }: RepoPromptRowProps): ReactElement {
+export function RepoPromptRow({ repoId, prompt, handle, expanded, onToggle, onSaved, onDeleted, readOnly = false }: RepoPromptRowProps): ReactElement {
   const row = useRepoPromptRow(repoId, prompt, onSaved, onDeleted);
   return (
     <div className="rounded-lg border border-rule bg-surface">
@@ -27,8 +29,9 @@ export function RepoPromptRow({ repoId, prompt, handle, expanded, onToggle, onSa
         onToggle={onToggle}
         onDefault={(v) => void row.setDefault(v)}
         onDelete={row.remove}
+        readOnly={readOnly}
       />
-      <RepoPromptRowEditor repoId={repoId} prompt={prompt} expanded={expanded} row={row} />
+      <RepoPromptRowEditor repoId={repoId} prompt={prompt} expanded={expanded} row={row} readOnly={readOnly} />
     </div>
   );
 }

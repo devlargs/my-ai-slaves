@@ -1,7 +1,7 @@
 import type { RepoPromptView as RepoPrompt } from "@my-ai-slaves/shared";
 import { SaveIcon } from "lucide-react";
 import type { ReactElement } from "react";
-import { DropZone, MissingFilesNote, PromptFiles } from "@/components/attachments";
+import { AttachmentTray, DropZone, MissingFilesNote, PromptFiles } from "@/components/attachments";
 import { FullscreenButton, FullscreenEditor } from "@/components/fullscreen-editor";
 import { isSaveShortcut } from "@/components/repo-prompts/repo-prompts.utils";
 import type { RepoPromptRowModel } from "@/components/repo-prompts/use-repo-prompt-row";
@@ -13,11 +13,23 @@ export interface RepoPromptRowEditorProps {
   prompt: RepoPrompt;
   expanded: boolean;
   row: RepoPromptRowModel;
+  /** Read-only: the text (selectable) and files, nothing to edit or save. */
+  readOnly?: boolean;
 }
 
 /** An opened repo prompt: its name, text, files, the fullscreen editor and Save. */
-export function RepoPromptRowEditor({ repoId, prompt, expanded, row }: RepoPromptRowEditorProps): ReactElement {
+export function RepoPromptRowEditor({ repoId, prompt, expanded, row, readOnly = false }: RepoPromptRowEditorProps): ReactElement {
   const { name, setName, body, setBody, busy, fullscreen, setFullscreen, files, dirty, canSave, save } = row;
+  if (readOnly) {
+    return (
+      <div hidden={!expanded} className="flex flex-col gap-2.5 border-t border-rule p-3">
+        <Textarea aria-label={`${prompt.name} text`} value={prompt.body} readOnly className="min-h-36 font-mono text-xs" />
+        {files.files.length > 0 && <AttachmentTray attachments={files} readOnly />}
+        <MissingFilesNote prompt={prompt} />
+        <span className="font-mono text-[11px] text-muted-foreground">id: {prompt.id}</span>
+      </div>
+    );
+  }
   return (
     <div hidden={!expanded} className="flex flex-col gap-2.5 border-t border-rule p-3">
       <Input aria-label="Prompt name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />

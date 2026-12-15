@@ -9,13 +9,18 @@ import { Label } from "@/components/ui/input";
 
 export interface RepoPromptsEditorProps {
   repoId: string;
+  /** The repo is unreachable: prompts can be opened and read, not changed. */
+  readOnly?: boolean;
 }
+
+/** No row can be dragged (read-only). */
+const NONE = new Set<string>();
 
 /**
  * A repo's prompts. When you queue a task you tick which ones it sends; "default" ones come
  * pre-ticked. Sent as written, in this order, after the global base prompt.
  */
-export function RepoPromptsEditor({ repoId }: RepoPromptsEditorProps): ReactElement {
+export function RepoPromptsEditor({ repoId, readOnly = false }: RepoPromptsEditorProps): ReactElement {
   const { prompts, adding, setAdding, expanded, toggle, replace, reorder, reload, created } = useRepoPromptsEditor(repoId);
 
   return (
@@ -23,7 +28,7 @@ export function RepoPromptsEditor({ repoId }: RepoPromptsEditorProps): ReactElem
       <div className="flex items-center gap-2">
         <Label>Repo prompts</Label>
         {prompts && prompts.length > 0 && <span className="num text-[11px] text-muted-foreground">{prompts.length}</span>}
-        {!adding && (
+        {!adding && !readOnly && (
           <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setAdding(true)}>
             <PlusIcon /> Add prompt
           </Button>
@@ -34,11 +39,15 @@ export function RepoPromptsEditor({ repoId }: RepoPromptsEditorProps): ReactElem
         pre-ticked. Sent in this order, after the global base prompt.
       </p>
 
-      {adding && (
+      {adding && !readOnly && (
         <NewRepoPrompt repoId={repoId} first={prompts?.length === 0} onCancel={() => setAdding(false)} onCreated={created} />
       )}
 
-      {prompts?.length === 0 && !adding && (
+      {prompts?.length === 0 && readOnly && (
+        <span className="text-[13px] text-muted-foreground">No prompts yet.</span>
+      )}
+
+      {prompts?.length === 0 && !adding && !readOnly && (
         <button
           type="button"
           onClick={() => setAdding(true)}
@@ -56,6 +65,7 @@ export function RepoPromptsEditor({ repoId }: RepoPromptsEditorProps): ReactElem
           items={prompts}
           getId={(p) => p.id}
           onReorder={(ids) => void reorder(ids)}
+          sortableIds={readOnly ? NONE : undefined}
           className="gap-1.5"
           renderItem={(p, handle) => (
             <RepoPromptRow
@@ -66,6 +76,7 @@ export function RepoPromptsEditor({ repoId }: RepoPromptsEditorProps): ReactElem
               onToggle={() => toggle(p.id)}
               onSaved={replace}
               onDeleted={() => void reload()}
+              readOnly={readOnly}
             />
           )}
         />

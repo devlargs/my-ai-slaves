@@ -54,28 +54,31 @@ export function RepoCard({ repo, allLabels, expanded, onToggle, onChange, onDele
         {/* Outside the locked settings: a folder that moved (unreachable) is fixed right here. */}
         {!repo.host && !pathMissing && <RepoFolderEditor repo={repo} onChange={onChange} />}
         <div className="relative">
-        <fieldset
-          disabled={locked}
+        <div
           aria-hidden={pathMissing || undefined}
           className={cn(
             "grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2",
-            locked && "opacity-55",
-            pathMissing && "pointer-events-none select-none",
+            pathMissing && "pointer-events-none opacity-55 select-none",
           )}
         >
-        <div className="flex flex-col gap-4">
+        <fieldset disabled={locked} className={cn("flex min-w-0 flex-col gap-4", unreachable && !pathMissing && "opacity-55")}>
           <RepoNameField repo={repo} onSave={patch} />
           <RepoBranchField repo={repo} onSave={patch} />
           <LabelsEditor repo={repo} allLabels={allLabels} onSave={(labels) => patch({ labels })} />
           <ChainEditor repo={repo} onSave={(chain) => patch({ accountChain: chain })} />
           <CommitterEditor repo={repo} onSave={patch} />
           <GithubIssuesEditor repo={repo} onSave={patch} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-6">
-          <RepoPromptsEditor repoId={repo.id} />
-          <RepoScriptsPanel repoId={repo.id} active={expanded && !locked} />
-        </div>
         </fieldset>
+        <div className="flex min-w-0 flex-col gap-6">
+          {/* Outside the locked settings: an unreachable repo's prompts stay readable (read-only). */}
+          <fieldset disabled={pathMissing} className="min-w-0">
+            <RepoPromptsEditor repoId={repo.id} readOnly={locked} />
+          </fieldset>
+          <fieldset disabled={locked} className={cn("min-w-0", unreachable && !pathMissing && "opacity-55")}>
+            <RepoScriptsPanel repoId={repo.id} active={expanded && !locked} />
+          </fieldset>
+        </div>
+        </div>
         {pathMissing && (
           <RepoPathOverlay
             repo={repo}

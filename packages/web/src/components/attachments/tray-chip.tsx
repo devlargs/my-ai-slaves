@@ -6,7 +6,8 @@ import { formatBytes } from "./attachments.utils";
 type TrayChipProps = {
   file: PendingFile;
   onView: () => void;
-  onRemove: () => void;
+  /** Absent: no remove button (read-only). */
+  onRemove?: () => void;
 };
 
 /** One file being attached: its thumbnail (or icon), name, size or state, and a remove button. */
@@ -53,14 +54,16 @@ export function TrayChip({ file: f, onView, onRemove }: TrayChipProps) {
           )}
         </span>
       </span>
-      <button
-        type="button"
-        aria-label={`Remove ${f.name}`}
-        onClick={onRemove}
-        className="ml-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-(--color-focus)"
-      >
-        <XIcon className="size-3.5" />
-      </button>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Remove ${f.name}`}
+          onClick={onRemove}
+          className="ml-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-(--color-focus)"
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      )}
     </li>
   );
 }
