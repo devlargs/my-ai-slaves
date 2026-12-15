@@ -88,6 +88,11 @@ export function sshHostFor(host: string): string {
   return hostAliases.get(host) ?? host;
 }
 
+/** Whether this computer gave a saved host its own name (Settings → SSH hosts). */
+export function hasSshAlias(host: string): boolean {
+  return hostAliases.has(host);
+}
+
 /** A host alias must never look like an ssh option or contain shell syntax. */
 export function assertHost(host: string): string {
   if (!HOST_RE.test(host)) throw new Error(`"${host}" isn't a valid SSH host name.`);

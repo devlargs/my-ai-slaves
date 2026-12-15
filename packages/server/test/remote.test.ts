@@ -5,14 +5,15 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createAdapters } from "../src/providers";
 import { listRemoteHosts } from "../src/remote/hosts";
-import { assertHost, multiplexOptions, runOn, sendFile, shq } from "../src/remote/machine";
+import { assertHost, multiplexOptions, runOn, sendFile, setSshAliases, shq } from "../src/remote/machine";
 import { AccountService } from "../src/services/account-service";
+import { CommandError } from "../src/services/git";
 import { RepoGit } from "../src/services/repo-git";
 import { nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
 import { QueueService } from "../src/services/queue-service";
-import { RepoService } from "../src/services/repo-service";
+import { RepoService, unreachableReason } from "../src/services/repo-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
 import { memoryLogger, tempDir } from "./helpers";
@@ -95,6 +96,33 @@ async function setup() {
 }
 
 describe("remote machine plumbing", () => {
+  it("names a host this computer doesn't know instead of ssh's resolve error", async () => {
+    const config = join(await tempDir(), "ssh-config");
+    const before = process.env.SLAVES_SSH_CONFIG;
+    process.env.SLAVES_SSH_CONFIG = config;
+    const resolveError = new CommandError("git on dev rev-parse", "ssh: Could not resolve hostname dev: No such host is known.\n", 255);
+    try {
+      await writeFile(config, "Host tinsel.dev\n  HostName dev.example.com\n");
+      expect(await unreachableReason("dev", resolveError)).toMatch(
+        /^dev isn't a host in this (Mac|PC)'s ~\/\.ssh\/config: pick its name under Settings → SSH hosts\.$/,
+      );
+      // Mapped here: ssh's own reason.
+      setSshAliases({ dev: "tinsel.dev" });
+      expect(await unreachableReason("dev", resolveError)).toBe("ssh: Could not resolve hostname dev: No such host is known.");
+      setSshAliases({});
+      // In this computer's config: ssh's own reason.
+      await writeFile(config, "Host dev\n  HostName nowhere.invalid\n");
+      expect(await unreachableReason("dev", resolveError)).toBe("ssh: Could not resolve hostname dev: No such host is known.");
+      // Any other failure: ssh's own reason.
+      const timeout = new CommandError("git on dev rev-parse", "ssh: connect to host dev port 22: Operation timed out\n", 255);
+      expect(await unreachableReason("dev", timeout)).toBe("ssh: connect to host dev port 22: Operation timed out");
+    } finally {
+      setSshAliases({});
+      if (before === undefined) delete process.env.SLAVES_SSH_CONFIG;
+      else process.env.SLAVES_SSH_CONFIG = before;
+    }
+  });
+
   // fake-ssh runs the "remote" side with sh, and remote paths are POSIX: SSH is tested on macOS / Linux.
   it.skipIf(process.platform === "win32")("quotes every argument so the remote shell takes it literally", async () => {
     const nasty = ["a b", "it's", "$HOME", "`whoami`", "; rm -rf /", "\"q\"", "line\nbreak", ""];
@@ -277,5 +305,31 @@ describe.skipIf(process.platform === "win32")("repos on an SSH host", { timeout:
     const waiting = await waitFor(async () => (await queue.list()).find((t) => t.id === task.id && t.waitingNote));
     expect(waiting.status).toBe("pending");
     expect(waiting.waitingNote).toContain("Unable to load tinsel-crm-api at this time");
+  });
+
+  it("explains a host name this computer doesn't know instead of the raw ssh error", async () => {
+    const { repos, repoPath, stores } = await setup();
+    await repos.register(repoPath, "testhost");
+    // Added on the other computer under its own alias, which this one's ~/.ssh/config lacks.
+    await stores.repos.update((f) => {
+      f.repos[0]!.host = "unknown-dev";
+    });
+    const config = join(await tempDir(), "ssh-config");
+    await writeFile(config, "Host tinsel.dev\n  HostName dev.example.com\n");
+    const before = process.env.SLAVES_SSH_CONFIG;
+    process.env.SLAVES_SSH_CONFIG = config;
+    try {
+      const missing = await repos.checkAvailability((await repos.list())[0]!);
+      expect(missing).toMatchObject({ state: "unreachable" });
+      expect(missing.message).toMatch(/^unknown-dev isn't a host in this (Mac|PC)'s ~\/\.ssh\/config: pick its name under Settings → SSH hosts\.$/);
+
+      // In the config but still unresolvable: ssh's own reason.
+      await writeFile(config, "Host unknown-dev\n  HostName nowhere.invalid\n");
+      const inConfig = await repos.checkAvailability((await repos.list())[0]!);
+      expect(inConfig.message).toBe("ssh: Could not resolve hostname unknown-dev: No such host is known.");
+    } finally {
+      if (before === undefined) delete process.env.SLAVES_SSH_CONFIG;
+      else process.env.SLAVES_SSH_CONFIG = before;
+    }
   });
 });

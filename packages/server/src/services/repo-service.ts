@@ -15,7 +15,8 @@ import {
   type RepoView,
   type UpdateRepoRequest,
 } from "@my-ai-slaves/shared";
-import { assertHost, failureReason, runOn, scriptOn, shq, THIS_MACHINE } from "../remote/machine";
+import { listRemoteHosts } from "../remote/hosts";
+import { assertHost, failureReason, hasSshAlias, runOn, scriptOn, shq, THIS_MACHINE } from "../remote/machine";
 import type { DataStores } from "../storage/data-stores";
 import { badRequest, conflict, notFound, slugify } from "./common";
 import { RepoPromptList } from "./prompt-library";
@@ -24,6 +25,17 @@ import { hiddenHere, mergeChain } from "./visibility";
 const exists = (p: string) => access(p).then(() => true, () => false);
 
 const AVAILABILITY_TTL_MS = 60_000;
+
+/**
+ * Why a repo can't be reached. A host name ssh can't resolve that isn't mapped here and isn't in this
+ * computer's ~/.ssh/config is most likely the other computer's alias (the repo was added there): say so.
+ */
+export async function unreachableReason(host: string | null, error: unknown): Promise<string> {
+  const reason = failureReason(error);
+  if (!host || hasSshAlias(host) || !/could not resolve hostname/i.test(reason)) return reason;
+  const inConfig = (await listRemoteHosts({ editorStorageDirs: [] })).some((h) => h.host === host);
+  return inConfig ? reason : `${host} isn't a host in ${THIS_MACHINE}'s ~/.ssh/config: pick its name under Settings → SSH hosts.`;
+}
 
 /** Repositories on this Mac or on an SSH host (like VS Code Remote Explorer). */
 export class RepoService {
@@ -201,7 +213,7 @@ export class RepoService {
           if (!quick) await runOn(repo.host, "git", ["rev-parse", "--git-dir"], repo.path, { timeoutMs: 20_000 });
           result = { state: "ok", message: null, checkedAt: at() };
         } catch (error) {
-          result = { state: "unreachable", message: failureReason(error), checkedAt: at() };
+          result = { state: "unreachable", message: await unreachableReason(repo.host ?? null, error), checkedAt: at() };
         }
       }
       this.availability.set(repo.id, result);
