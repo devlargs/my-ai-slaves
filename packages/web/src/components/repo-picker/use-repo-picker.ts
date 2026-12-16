@@ -1,7 +1,7 @@
 import { NO_REPO, type RepoView } from "@my-ai-slaves/shared";
 import { useMemo, useState } from "react";
 import { FILTER_KEY, type RepoSelection } from "@/components/repo-picker/repo-picker.types";
-import { byName, collectLabels, matchesFilter, resolveFilter } from "@/components/repo-picker/repo-picker.utils";
+import { byName, collectLabels, matchesFilter, onlyMatch, resolveFilter } from "@/components/repo-picker/repo-picker.utils";
 import { storageGet, storageSet } from "@/lib/utils";
 
 export interface RepoPickerModel {
@@ -37,12 +37,14 @@ export function useRepoPicker(unsorted: RepoView[], value: RepoSelection, onChan
   const activeFilter = resolveFilter(filter, labels, hasUnlabelled);
   const shown = repos.filter((r) => selected.has(r.id) || matchesFilter(r, activeFilter));
 
-  // Changing the label clears the selection, so only repos with that label show.
+  // Changing the label clears the selection, so only repos with that label show; a label with a single repo picks it.
   const pickFilter = (next: string | null) => {
     setFilter(next);
     storageSet(FILTER_KEY, next ?? "");
     if (next === activeFilter) return;
-    if (main || bare || value.extras.length > 0) onChange({ main: undefined, extras: [] });
+    const only = onlyMatch(repos, next);
+    if (only) onChange({ main: only.id, extras: [] });
+    else if (main || bare || value.extras.length > 0) onChange({ main: undefined, extras: [] });
   };
 
   const pick = (repo: RepoView) => {

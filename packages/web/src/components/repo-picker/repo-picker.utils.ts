@@ -30,6 +30,12 @@ export function matchesFilter(repo: Labelled, filter: string | null): boolean {
   );
 }
 
+/** The one repo a filter leaves, or undefined when it leaves none or several. */
+export function onlyMatch<T extends Labelled>(repos: T[], filter: string | null): T | undefined {
+  const matches = repos.filter((r) => matchesFilter(r, filter));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** The trigger's text: the picked repo (and its machine), the no-repo choice, or "Repository". */
 export function triggerText(main: Pick<RepoView, "name" | "host"> | undefined, bare: boolean, noRepoName: string): string {
   return main ? `${main.name}${main.host ? ` · ${main.host}` : ""}` : bare ? noRepoName : "Repository";

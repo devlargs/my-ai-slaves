@@ -4,6 +4,7 @@ import {
   byName,
   collectLabels,
   matchesFilter,
+  onlyMatch,
   resolveFilter,
   triggerText,
   whereText,
@@ -58,5 +59,18 @@ describe("repo picker utils", () => {
   it("whereText says which machine", () => {
     expect(whereText({ host: "box" }, "this Mac")).toBe("on box");
     expect(whereText({ host: null }, "this Mac")).toBe("on this Mac");
+  });
+
+  it("onlyMatch returns the single repo a filter leaves", () => {
+    const a = { id: "a", labels: ["Solo"] };
+    const b = { id: "b", labels: ["shared"] };
+    const c = { id: "c", labels: ["Shared"] };
+    const d = { id: "d", labels: [] };
+    expect(onlyMatch([a, b, c, d], "solo")).toBe(a);
+    expect(onlyMatch([a, b, c, d], NO_LABEL)).toBe(d);
+    expect(onlyMatch([a, b, c, d], "shared")).toBeUndefined();
+    expect(onlyMatch([a, b, c, d], "missing")).toBeUndefined();
+    expect(onlyMatch([a, b, c, d], null)).toBeUndefined();
+    expect(onlyMatch([a], null)).toBe(a);
   });
 });
