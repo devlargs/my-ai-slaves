@@ -1,21 +1,20 @@
-import type { CreateTaskRequest, WorkingChanges } from "@my-ai-slaves/shared";
+import type { ComposeStatus, WorkingChanges } from "@my-ai-slaves/shared";
 
-/** The task's whole message (its first line is the title): nothing else is added to what the CLI gets. */
-export const COMPOSE_COMMITS_MESSAGE = [
-  "Compose the staged changes into commits",
-  "",
-  "Split what is staged (`git diff --cached`) into small, logical commits, in a sensible order, each with a clear " +
-    "message that follows this repo's commit conventions (a one-line summary, and a body when it helps).",
-  "Commit only the staged changes: keep the unstaged and untracked changes uncommitted, as they are.",
-  "Don't push, switch branches, or amend or rewrite existing commits.",
-].join("\n");
+/** What the graph's overlay says while the AI composes commits in the background. */
+export const COMPOSING_LABEL = "Composing commits with AI…";
+
+/** How often the graph asks how composing is going (only while it composes). */
+export const COMPOSE_POLL_MS = 1500;
 
 /** "Compose commits with AI" needs something staged, no merge or conflicts, and no graph action running. */
 export function canComposeCommits(changes: WorkingChanges | null, busy: boolean): boolean {
   return !!changes && !busy && !changes.merge && changes.conflicted.length === 0 && changes.staged.length > 0;
 }
 
-/** The task it queues: the repo's account chain, Auto mode, and none of the repo's prompts (the message says it all). */
-export function composeCommitsTask(repoId: string): CreateTaskRequest {
-  return { repo: repoId, message: COMPOSE_COMMITS_MESSAGE, accountOverride: null, mode: "auto", repoPromptIds: [], extraRepos: [] };
+export type ComposeStep = { kind: "wait" } | { kind: "done"; error: string | null };
+
+/** What a status read means while composing: keep waiting (still composing, or the read failed), or it's over. */
+export function composeStep(status: ComposeStatus | null): ComposeStep {
+  if (!status || status.composing) return { kind: "wait" };
+  return { kind: "done", error: status.error };
 }

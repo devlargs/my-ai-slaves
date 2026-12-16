@@ -1,6 +1,6 @@
-import { CreateTaskRequest, type CommitFile, type WorkingChanges } from "@my-ai-slaves/shared";
+import type { CommitFile, WorkingChanges } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
-import { COMPOSE_COMMITS_MESSAGE, canComposeCommits, composeCommitsTask } from "../src/components/git-graph/compose-commits";
+import { canComposeCommits, composeStep } from "../src/components/git-graph/compose-commits";
 
 const file = (path: string): CommitFile => ({ path, status: "M" }) as CommitFile;
 const wip = (over: Partial<WorkingChanges> = {}): WorkingChanges =>
@@ -33,19 +33,14 @@ describe("canComposeCommits", () => {
   });
 });
 
-describe("composeCommitsTask", () => {
-  it("queues a valid Auto task on the repo's chain with no repo prompts", () => {
-    const req = composeCommitsTask("repo-1");
-    expect(CreateTaskRequest.parse(req)).toEqual(req);
-    expect(req).toMatchObject({ repo: "repo-1", accountOverride: null, mode: "auto", repoPromptIds: [], extraRepos: [] });
+describe("composeStep", () => {
+  it("keeps waiting while it composes or the status can't be read", () => {
+    expect(composeStep({ composing: true, error: null })).toEqual({ kind: "wait" });
+    expect(composeStep(null)).toEqual({ kind: "wait" });
   });
 
-  it("says everything in the visible message, titled by its first line", () => {
-    const req = composeCommitsTask("repo-1");
-    expect(req.message).toBe(COMPOSE_COMMITS_MESSAGE);
-    expect(req.message.split("\n")[0]).toBe("Compose the staged changes into commits");
-    expect(req.message).toContain("git diff --cached");
-    expect(req.message).toContain("keep the unstaged and untracked changes uncommitted");
-    expect(req.message).toContain("Don't push");
+  it("is done once it no longer composes, with the run's error if it failed", () => {
+    expect(composeStep({ composing: false, error: null })).toEqual({ kind: "done", error: null });
+    expect(composeStep({ composing: false, error: "boom" })).toEqual({ kind: "done", error: "boom" });
   });
 });

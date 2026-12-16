@@ -49,6 +49,7 @@ import { listRemoteHosts } from "../remote/hosts";
 import type { PromptLibrary } from "../services/prompt-library";
 import type { QueueService } from "../services/queue-service";
 import type { RepoActions } from "../services/repo-actions";
+import { ComposeCommits } from "../services/compose-commits";
 import type { RepoGit } from "../services/repo-git";
 import { identityOf, noRepo } from "../services/queue-service";
 import type { RepoService } from "../services/repo-service";
@@ -82,6 +83,8 @@ export interface RouteDeps {
   cloud: CloudSync;
   /** A repo or subscription was hidden or shown: the WS hub closes views open on what is now hidden. */
   visibilityChanged?: () => Promise<void>;
+  /** "Compose commits with AI" runs; defaults to one on these deps (index.ts passes its own, to stop it on quit). */
+  compose?: ComposeCommits;
   /** Commit-graph avatars; defaults to one that asks GitHub, then Gravatar. */
   avatars?: AvatarProxy;
 }
@@ -100,6 +103,8 @@ const params = (req: { params: unknown }) => req.params as { id: string };
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { stores, accounts, repos, queue, assembler, logins, attachments, prompts, git, actions, scripts, issues, cloud } = deps;
   const avatars = deps.avatars ?? new AvatarProxy();
+  const compose =
+    deps.compose ?? new ComposeCommits({ stores, accounts, adapters: deps.adapters, actions, busy: (id) => queue.busyRepoIds().has(id) });
 
   app.setErrorHandler((error, _req, reply) => {
     if (error instanceof HttpError) return reply.code(error.status).send({ error: error.message });
@@ -302,6 +307,9 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const repo = await repos.get(params(req).id);
     return { history: await actions.commit(repo, body, identityOf(repo, await stores.settings.read())) };
   });
+  // "Compose commits with AI": the AI commits what's staged in the background (no task); the graph asks how it's going.
+  app.post("/api/repos/:id/git/compose", async (req) => compose.start(await repos.get(params(req).id)));
+  app.get("/api/repos/:id/git/compose", async (req) => compose.status((await repos.get(params(req).id)).id));
   // The graph's right-click menu on a branch / commit (GitKraken's), again only on a click.
   app.post("/api/repos/:id/git/ref", async (req) => {
     const body = parseBody(GitRefAction, req.body);

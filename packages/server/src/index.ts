@@ -17,6 +17,7 @@ import { QueueService } from "./services/queue-service";
 import { checkOnActivation, REACHABILITY_TICK_MS, reachabilityDue } from "./services/reachability-cadence";
 import { RepoService } from "./services/repo-service";
 import { RepoActions } from "./services/repo-actions";
+import { ComposeCommits } from "./services/compose-commits";
 import { RepoGit } from "./services/repo-git";
 import { ScriptService } from "./services/script-service";
 import { applySshAliases } from "./services/ssh-hosts";
@@ -91,6 +92,7 @@ const actions = new RepoActions((repoId) => queue.busyRepoIds().has(repoId));
 // Tasks wait for a graph action (pull, rebase…) in their repo, and start once it's done.
 queue.useRepoActionLock((repoId) => actions.inFlight(repoId));
 actions.onIdle(() => void queue.tick());
+const compose = new ComposeCommits({ stores, accounts, adapters, actions, busy: (repoId) => queue.busyRepoIds().has(repoId) });
 const logins = new LoginService(stores, accounts, adapters, {
   loginUpdated: (state) => hub.loginUpdated(state),
   onLoggedIn: () => void queue.tick(),
@@ -184,6 +186,7 @@ registerRoutes(app, {
   prompts,
   git,
   actions,
+  compose,
   scripts,
   issues,
   cloud,
@@ -283,7 +286,7 @@ async function shutdown(signal: string, opts: { resume?: boolean; exitCode?: num
   repoWatcher.closeAll();
   // Runs and scripts together: a slow run must not hold the scripts up until the desktop app's force-kill.
   // Both before cloud sync, so nothing it waits on may keep them running after the app is gone.
-  await Promise.all([queue.shutdown(opts).catch(() => {}), scripts.stopAll().catch(() => {})]);
+  await Promise.all([queue.shutdown(opts).catch(() => {}), scripts.stopAll().catch(() => {}), compose.stopAll()]);
   await cloud.shutdown().catch(() => {});
   await closeVite?.().catch(() => {});
   await app.close().catch(() => {});

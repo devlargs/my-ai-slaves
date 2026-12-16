@@ -76,6 +76,8 @@ const chunks = <T>(items: T[], size: number): T[][] => {
   return out;
 };
 
+export const COMPOSING_MESSAGE = "The AI is composing commits in this repo. Wait for it to finish first.";
+
 export interface CommitInput {
   summary: string;
   description?: string;
@@ -91,12 +93,30 @@ export class RepoActions {
   /** Actions clicked and not finished yet, per repo (queued behind another one or running). */
   private readonly pending = new Map<string, number>();
   private readonly idleListeners: Array<(repoId: string) => void> = [];
+  /** Repos the AI is composing commits in ("Compose commits with AI"): every other graph action there is refused. */
+  private readonly composingRepos = new Set<string>();
 
   constructor(private readonly busy: (repoId: string) => boolean = () => false) {}
 
   /** Whether an action is queued or running in the repo: the scheduler waits for it before starting a task there. */
   inFlight(repoId: string): boolean {
     return (this.pending.get(repoId) ?? 0) > 0;
+  }
+
+  /** Whether the AI is composing commits in the repo right now. */
+  composing(repoId: string): boolean {
+    return this.composingRepos.has(repoId);
+  }
+
+  /**
+   * "Compose commits with AI": `work` runs the AI in the repo. It holds the repo like any graph action (a task there
+   * waits for it), while every other graph action there is refused until it ends.
+   */
+  compose<T>(repo: Repo, work: () => Promise<T>): Promise<T> {
+    if (this.composingRepos.has(repo.id)) throw conflict(COMPOSING_MESSAGE);
+    const run = this.exclusive(repo, work);
+    this.composingRepos.add(repo.id);
+    return run.finally(() => this.composingRepos.delete(repo.id));
   }
 
   /** Called when a repo's last action ends, so tasks waiting on it can start. */
@@ -121,6 +141,7 @@ export class RepoActions {
 
   /** One action at a time per repo (a double click must not undo twice). */
   private exclusive<T>(repo: Repo, work: () => Promise<T>, opts: { whileBusy?: boolean } = {}): Promise<T> {
+    if (this.composingRepos.has(repo.id)) return Promise.reject(conflict(COMPOSING_MESSAGE));
     // Counted from the click (synchronously), so a task can't start in the repo while it waits or runs.
     this.pending.set(repo.id, (this.pending.get(repo.id) ?? 0) + 1);
     const prev = this.locks.get(repo.id) ?? Promise.resolve();

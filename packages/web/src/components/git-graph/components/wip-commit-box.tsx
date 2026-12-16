@@ -45,7 +45,7 @@ export function WipCommitBox({ state: s, headCommit, changes, busy, onAbortMerge
           variant="outline"
           className="h-6 px-2 text-[11px] whitespace-nowrap"
           disabled={s.composing || !canComposeCommits(changes, busy)}
-          title={s.staged === 0 ? "Stage the changes to compose first" : "Queue a task that splits the staged changes into commits"}
+          title={s.staged === 0 ? "Stage the changes to compose first" : "Let the AI split the staged changes into commits, in the background"}
           onClick={s.compose}
         >
           {s.composing ? <Loader2Icon className="animate-spin" /> : <SparklesIcon className="text-signal-ink" />}

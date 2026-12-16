@@ -328,6 +328,19 @@ export interface GitActionResult {
   conflicts?: true;
 }
 
+/**
+ * "Compose commits with AI": the AI commits the staged changes in the background, outside the queue.
+ * POST /api/repos/:id/git/compose → ComposeStatus (started; 409 while a task runs there or it already composes,
+ *   400 when no subscription in the repo's chain can run it)
+ * GET /api/repos/:id/git/compose → ComposeStatus
+ */
+export interface ComposeStatus {
+  /** The AI is composing commits in the repo right now (every other graph action there is refused). */
+  composing: boolean;
+  /** Why the last compose in the repo failed; null when it worked (or none ran since the app started). */
+  error: string | null;
+}
+
 /** GET /api/repos/:id/rebase-plan?onto=<ref> → RebasePlan (read-only: the commits it would replay, oldest first) */
 export interface RebasePlan {
   onto: string;

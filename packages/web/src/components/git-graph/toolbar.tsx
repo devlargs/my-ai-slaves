@@ -30,6 +30,8 @@ export interface GitToolbarProps {
   /** stash@{0}, what Pop brings back. */
   topStash: StashEntry | undefined;
   acting: GitAction | null;
+  /** Something else holds the graph (a commit, the AI composing commits): every button is off. */
+  locked?: boolean;
   pullMode: PullMode;
   onPullMode: (mode: PullMode) => void;
   onAction: (action: GitAction) => void;
@@ -38,8 +40,8 @@ export interface GitToolbarProps {
 }
 
 /** Undo, Redo, Pull (with its default mode), Push, Branch, Stash and Pop, like GitKraken's toolbar, then GitHub (opens the repo there). */
-export function GitToolbar({ history, current, hasChanges, topStash, acting, pullMode, onPullMode, onAction, githubSlug }: GitToolbarProps) {
-  const off = acting !== null || history === null;
+export function GitToolbar({ history, current, hasChanges, topStash, acting, locked = false, pullMode, onPullMode, onAction, githubSlug }: GitToolbarProps) {
+  const off = locked || acting !== null || history === null;
   return (
     <div className="flex items-center gap-0.5">
       <ToolButton

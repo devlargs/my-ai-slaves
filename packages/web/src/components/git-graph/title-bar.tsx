@@ -8,7 +8,7 @@ import { DialogCloseButton, DialogDescription, DialogTitle } from "@/components/
 
 /** The repo's name and checkout, the toolbar, Refresh and the close X. */
 export function GraphTitleBar() {
-  const { repoName, graph, currentBranch, acting, pullMode, changePullMode, act, pulls, loading, refresh } = useGitGraphContext();
+  const { repoName, graph, currentBranch, acting, pullMode, changePullMode, act, pulls, loading, working, refresh } = useGitGraphContext();
   return (
     // Three columns: the toolbar sits dead centre whatever the sides hold.
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -29,6 +29,7 @@ export function GraphTitleBar() {
           hasChanges={!!graph?.wip}
           topStash={graph?.stashes[0]}
           acting={acting}
+          locked={working !== null}
           pullMode={pullMode}
           onPullMode={changePullMode}
           onAction={(a) => void act(a)}
@@ -37,7 +38,7 @@ export function GraphTitleBar() {
       </div>
       {/* Refresh and the close X share one row, so they sit on the same centre line. */}
       <div className="flex items-center gap-1 justify-self-end max-lg:col-start-2 max-lg:row-start-1">
-        <Button size="sm" variant="ghost" disabled={loading} onClick={refresh}>
+        <Button size="sm" variant="ghost" disabled={loading || working !== null} onClick={refresh}>
           {loading ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />} Refresh
         </Button>
         <DialogCloseButton />

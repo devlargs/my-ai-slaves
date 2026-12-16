@@ -11,11 +11,12 @@ import { type GraphMenus, useGraphMenus } from "@/components/git-graph/use-graph
 import { type GraphRows, useGraphRows } from "@/components/git-graph/use-graph-rows";
 import { type GraphSelection, useGraphSelection } from "@/components/git-graph/use-graph-selection";
 import { useWipActions, type WipActions } from "@/components/git-graph/use-wip-actions";
+import { type ComposeCommitsState, useComposeCommits } from "@/components/git-graph/use-compose-commits";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { storageSet } from "@/lib/utils";
 
-export interface GitGraphModel extends GraphData, GraphSelection, GraphRows, GraphMenus, GraphActions, WipActions {
+export interface GitGraphModel extends GraphData, GraphSelection, GraphRows, GraphMenus, GraphActions, WipActions, ComposeCommitsState {
   repoId: string;
   repoName: string;
   /** Show commit authors' avatars (a setting). */
@@ -45,7 +46,7 @@ export interface GitGraphModel extends GraphData, GraphSelection, GraphRows, Gra
 }
 
 /** Everything the commit graph dialog shows and does, for the repo it's open on. */
-export function useGitGraph({ repoId, repoName, open, onOpenChange }: GitGraphDialogProps): GitGraphModel {
+export function useGitGraph({ repoId, repoName, open }: GitGraphDialogProps): GitGraphModel {
   const { data: settings } = useApi<Settings>(() => api.getSettings(), [], "settings");
   const avatars = settings?.commitAvatars ?? false;
   const data = useGraphData(repoId, open);
@@ -103,7 +104,8 @@ export function useGitGraph({ repoId, repoName, open, onOpenChange }: GitGraphDi
     setRebaseOnto: menus.setRebaseOnto,
   });
 
-  const wipActions = useWipActions({ repoId, onOpenChange, data, selection, notify });
+  const wipActions = useWipActions({ repoId, data, selection, notify });
+  const compose = useComposeCommits({ repoId, open, data, selection });
 
   const jump = (hash: string) => {
     const i = index.get(hash);
@@ -125,6 +127,7 @@ export function useGitGraph({ repoId, repoName, open, onOpenChange }: GitGraphDi
     ...menus,
     ...actions,
     ...wipActions,
+    ...compose,
     repoId,
     repoName,
     avatars,
