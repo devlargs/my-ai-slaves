@@ -3,7 +3,7 @@ import { type KeyboardEvent, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -102,8 +102,8 @@ export function FullscreenEditor({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="h-[calc(100vh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none gap-3 p-4">
-        <div className="flex items-center gap-2 pr-8">
+      <DialogContent hideClose className="h-[calc(100vh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none gap-3 p-4">
+        <div className="flex items-center gap-2">
           <DialogTitle>{title}</DialogTitle>
           {dirty && <Badge variant="warning">unsaved</Badge>}
           <div role="group" aria-label="View" className="ml-auto flex rounded-md border border-rule p-0.5">
@@ -123,6 +123,7 @@ export function FullscreenEditor({
               </button>
             ))}
           </div>
+          <DialogCloseButton className="shrink-0" />
         </div>
         <DialogDescription className="sr-only">Full-screen editor. Press Escape to exit.</DialogDescription>
         <div className="flex min-h-0 flex-1 gap-3" onKeyDown={onKeyDown}>
