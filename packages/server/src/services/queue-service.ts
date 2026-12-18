@@ -46,6 +46,10 @@ import { activityOnHiddenRepo, hiddenRepoOf, readHidden, reorderWithin, shownAct
 const LIVE_BUFFER_LIMIT = 5000;
 /** The waiting note of every pending task while the queue is paused. */
 export const PAUSED_NOTE = "Queue paused. Resume it to start tasks.";
+/** The waiting note of a task you paused on its own. */
+export const TASK_PAUSED_NOTE = "Paused by you. Resume it to run it again.";
+/** How long a run goes before it asks whether to keep running or pause (and again after each "keep running"). */
+const LONG_RUN_MS = 20 * 60 * 1000;
 // Raw lines can be huge (a tool result carrying a whole file), and every task in the queue keeps
 // its buffer: capped by size as well as by count, so the server's memory stays bounded.
 const RAW_BUFFER_MAX_CHARS = 4_000_000;
@@ -181,6 +185,8 @@ export interface QueueDeps {
   attachments: AttachmentStore;
   prompts: PromptLibrary;
   now?: () => Date;
+  /** How long a run goes before it asks to keep running or pause. Default 20 minutes (the tests use less). */
+  longRunMs?: number;
   /** First wait before a scheduler pass that threw is tried again (doubling, at most 60 s). Default 5 s. */
   schedulerRetryMs?: number;
 }
@@ -242,6 +248,8 @@ export class QueueService {
   private waitingNotes = new Map<string, string>();
   /** Tasks whose run the paused queue stopped: their next run adds to the output shown so far. */
   private readonly pausedRuns = new Set<string>();
+  /** Per running task: the timer that makes it ask to keep running or pause (Long-run check). */
+  private readonly longRunTimers = new Map<string, NodeJS.Timeout>();
   /**
    * Accounts whose CLI couldn't be started (`account:<id>`) and tasks that couldn't be set up to run
    * (`task:<id>`): skipped until `until`, then tried again, each strike waiting twice as long (up to 5 min).
@@ -297,6 +305,8 @@ export class QueueService {
       for (const task of q.tasks) {
         // A data folder shared with another platform: its running tasks are its own, left alone here.
         if ((task.runningOn ?? root) !== here) continue;
+        // The question was about a run that is gone now.
+        delete task.askContinue;
         if (task.resumeOnStart && (task.status === "running" || task.status === "interrupted")) {
           task.resumeOnStart = false;
           task.status = "pending";
@@ -595,16 +605,99 @@ export class QueueService {
   async queueChangedElsewhere(): Promise<void> {
     await this.publish();
     if (await this.isPaused()) this.stopRunsForPause();
+    this.stopPausedTasks((await this.stores.queue.read()).tasks);
   }
 
   /** Stops every run here for a paused queue; each goes back to pending as it ends (recordRunEnd). */
   private stopRunsForPause(): void {
-    for (const run of this.live.values()) {
-      if (run.cancelRequested) continue;
-      run.cancelRequested = true;
-      run.paused = true;
-      run.handle.cancel().catch((error: unknown) => console.error(`[queue] pausing ${run.taskId}: ${(error as Error).message}`));
+    for (const run of this.live.values()) this.pauseRun(run);
+  }
+
+  /** Stops the runs here of tasks paused on their own (paused here or on another computer sharing the folder). */
+  private stopPausedTasks(tasks: readonly Task[]): void {
+    for (const task of tasks) {
+      const run = task.paused ? this.live.get(task.id) : undefined;
+      if (run) this.pauseRun(run);
     }
+  }
+
+  /** Stops a run so it goes back to pending in its place, output kept (recordRunEnd). */
+  private pauseRun(run: LiveRun): void {
+    if (run.cancelRequested) return;
+    run.cancelRequested = true;
+    run.paused = true;
+    run.handle.cancel().catch((error: unknown) => console.error(`[queue] pausing ${run.taskId}: ${(error as Error).message}`));
+  }
+
+  // ── long-run check ───────────────────────────────────────────────────────
+
+  /** (Re)starts the timer after which the running task asks to keep running or pause. */
+  private armLongRun(taskId: string): void {
+    this.disarmLongRun(taskId);
+    const timer = setTimeout(() => {
+      this.longRunTimers.delete(taskId);
+      this.askToContinue(taskId).catch((error: unknown) => console.error(`[queue] long-run check ${taskId}: ${(error as Error).message}`));
+    }, this.deps.longRunMs ?? LONG_RUN_MS);
+    timer.unref?.();
+    this.longRunTimers.set(taskId, timer);
+  }
+
+  private disarmLongRun(taskId: string): void {
+    const timer = this.longRunTimers.get(taskId);
+    if (timer) clearTimeout(timer);
+    this.longRunTimers.delete(taskId);
+  }
+
+  private async askToContinue(taskId: string): Promise<void> {
+    const run = this.live.get(taskId);
+    if (!run || run.cancelRequested) return;
+    let asked: Task | null = null;
+    await this.stores.queue.update((q) => {
+      const t = q.tasks.find((x) => x.id === taskId);
+      if (t?.status !== "running" || t.askContinue) return;
+      t.askContinue = true;
+      t.updatedAt = this.stamp();
+      asked = structuredClone(t);
+    });
+    const task = asked as Task | null;
+    if (!task) return;
+    await this.publish();
+    if (!(await this.quiet(task))) {
+      this.deps.broadcaster.notify(task.id, "Task still running", `${task.title}: keep it running, or pause it so the next task can start?`);
+    }
+  }
+
+  /** "Keep running": the question goes away and comes back after another stretch of the same run. */
+  async keepRunning(id: string): Promise<void> {
+    await this.updateTask(id, (t) => {
+      delete t.askContinue;
+    });
+    if (this.live.has(id)) this.armLongRun(id);
+    await this.publish();
+  }
+
+  /**
+   * Pauses one task (a running one is stopped and goes back to pending in its place, output kept) so the rest
+   * of the queue goes on, or resumes it.
+   */
+  async setTaskPaused(id: string, paused: boolean): Promise<void> {
+    const task = await this.updateTask(id, (t) => {
+      if (!paused) {
+        delete t.paused;
+        return;
+      }
+      if (t.status !== "running" && t.status !== "pending") throw conflict(`Only a running or pending task can be paused (this one is ${t.status}).`);
+      t.paused = true;
+      delete t.askContinue;
+    });
+    if (paused) {
+      this.disarmLongRun(id);
+      this.stopPausedTasks([task]);
+    } else {
+      this.log({ taskId: id, repo: task.repo, account: null, event: "queued", detail: "Resumed: it runs again in its place in the queue." });
+    }
+    await this.publish();
+    void this.tick();
   }
 
   private async updateTask(id: string, change: (t: Task) => void): Promise<Task> {
@@ -1388,12 +1481,17 @@ export class QueueService {
     // Paused by you: nothing starts, and a run still going here (paused elsewhere, or attached since) is stopped.
     const paused = (await this.stores.queue.read()).paused === true;
     if (paused) this.stopRunsForPause();
+    this.stopPausedTasks(tasks);
 
     const locked = this.machineLock();
     for (const task of tasks) {
       if (task.status !== "pending") continue;
       if (paused) {
         notes.set(task.id, PAUSED_NOTE);
+        continue;
+      }
+      if (task.paused) {
+        notes.set(task.id, TASK_PAUSED_NOTE);
         continue;
       }
       // Another machine is the active one: nothing new starts here (take over to start the queue again).
@@ -1689,13 +1787,13 @@ export class QueueService {
         return;
       }
       // The queue was paused while it was being set up: it never ran, so it waits in the queue.
-      if (queueNow.paused === true) {
+      if (queueNow.paused === true || still.paused) {
         await this.updateTask(task.id, (t) => {
           t.status = "pending";
           t.currentAccount = null;
           delete t.runningOn;
         });
-        this.log({ taskId: task.id, repo: repo.id, account: account.id, event: "warning", detail: "Not started: the queue was paused. It runs when you resume it." });
+        this.log({ taskId: task.id, repo: repo.id, account: account.id, event: "warning", detail: still.paused ? "Not started: you paused it. It runs when you resume it." : "Not started: the queue was paused. It runs when you resume it." });
         await this.publish();
         void this.tick(); // its repos are free again
         return;
@@ -1737,6 +1835,7 @@ export class QueueService {
         cancelRequested: false,
       };
       this.live.set(task.id, run);
+      this.armLongRun(task.id);
       // Watched from the moment it exists: whatever goes wrong below, its end is recorded and its repo
       // stays held until the CLI has really stopped.
       handle.done
@@ -1967,15 +2066,23 @@ export class QueueService {
 
   private async recordRunEnd(run: LiveRun, result: RunResult): Promise<void> {
     this.live.delete(run.taskId);
+    this.disarmLongRun(run.taskId);
     this.closeOpenTools(run.taskId);
     this.endRunTimer(run.taskId);
     this.heldAccounts.delete(run.taskId);
     for (const listener of this.runEndedListeners) listener();
     this.runsChanged();
-    const task = (await this.stores.queue.read()).tasks.find((t) => t.id === run.taskId);
+    let task = (await this.stores.queue.read()).tasks.find((t) => t.id === run.taskId);
     if (!task) {
       void this.tick(); // discarded while it ran: its repos are free again
       return;
+    }
+    // The long-run question goes with the run; a pause that didn't stop it (it ended first) goes too.
+    if (task.askContinue || (task.paused && !run.paused)) {
+      task = await this.updateTask(task.id, (t) => {
+        delete t.askContinue;
+        if (!run.paused) delete t.paused;
+      });
     }
     const account = run.account;
     const base = { taskId: task.id, repo: task.repo, account: account.id };
@@ -2129,7 +2236,7 @@ export class QueueService {
           this.log({
             ...base,
             event: "cancelled",
-            detail: "Paused with the queue: it runs again when you resume it.",
+            detail: task.paused ? "Paused by you: it runs again when you resume it." : "Paused with the queue: it runs again when you resume it.",
             data: { ...sessionData(account, result.sessionId), ...usage },
           });
           if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Paused");

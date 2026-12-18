@@ -2,6 +2,7 @@ import type { TaskView } from "@my-ai-slaves/shared";
 import { DiffPanel, ReviewActions } from "@/components/diff-panel";
 import { LiveOutput } from "@/components/live-output";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { LongRunCheck } from "./components/long-run-check";
 import { PromptReceived } from "./components/prompt-received";
 import { ReplyBox } from "./components/reply-box";
 import { TaskHeader } from "./components/task-header";
@@ -42,6 +43,7 @@ export function TaskDetail({ task }: TaskDetailProps) {
               <ReviewActions task={task} onDone={() => setTab("history")} />
             </div>
           )}
+          <LongRunCheck task={task} />
           <LiveOutput taskId={task.id} running={task.status === "running"} />
         </TabsContent>
         <TabsContent value="diff" className="flex min-h-0 flex-col">

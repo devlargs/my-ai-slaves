@@ -1,5 +1,5 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, PencilIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
+import { CheckCheckIcon, PencilIcon, PlayIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
@@ -19,7 +19,7 @@ const quiet = (run: () => void) => (e: MouseEvent) => {
   run();
 };
 
-/** The card's column of icon buttons: pin, edit, queue a draft, stop, cancel a reply, retry, finish, discard. */
+/** The card's column of icon buttons: pin, edit, queue a draft, stop, resume, cancel a reply, retry, finish, discard. */
 export function QueueCardActions({ task, current, onOpenDraft }: QueueCardActionsProps) {
   const draft = task.status === "draft";
   return (
@@ -64,6 +64,17 @@ export function QueueCardActions({ task, current, onOpenDraft }: QueueCardAction
           onClick={quiet(() => void attempt(api.cancelTask(task.id)))}
         >
           <span aria-hidden className="block size-2.5 rounded-xs bg-ink" />
+        </Button>
+      )}
+      {task.status === "pending" && task.paused && (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title="Resume: run it again in its place in the queue"
+          aria-label={`Resume ${task.title}`}
+          onClick={quiet(() => void attempt(api.pauseTask(task.id, false)))}
+        >
+          <PlayIcon />
         </Button>
       )}
       {replyCancellable(task) && (

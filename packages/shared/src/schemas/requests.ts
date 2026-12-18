@@ -262,6 +262,10 @@ export type ReplyRequest = z.infer<typeof ReplyRequest>;
 export const DiscardRequest = z.object({ confirm: z.literal(true) });
 export type DiscardRequest = z.infer<typeof DiscardRequest>;
 
+/** POST /api/tasks/:id/pause: pause one running or pending task (it waits until resumed), or resume it. */
+export const PauseTaskRequest = z.object({ paused: z.boolean() });
+export type PauseTaskRequest = z.infer<typeof PauseTaskRequest>;
+
 /** POST /api/tasks/:id/pin: pin (needs-review only) or unpin a queued task. */
 export const PinTaskRequest = z.object({ pinned: z.boolean() });
 export type PinTaskRequest = z.infer<typeof PinTaskRequest>;

@@ -33,6 +33,7 @@ import type {
   CreateAccountRequest,
   CreateTaskRequest,
   PinTaskRequest,
+  PauseTaskRequest,
   DiffResponse,
   FsBrowseResponse,
   HistoryPage,
@@ -184,6 +185,10 @@ export const api = {
   taskHistory: (id: string) => request<ActivityEntry[]>("GET", `/tasks/${enc(id)}/history`),
   taskDiff: (id: string) => request<DiffResponse>("GET", `/tasks/${enc(id)}/diff`),
   finishTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/finish`),
+  /** The long-run question: keep the run going (asked again later). */
+  keepRunning: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/keep-running`),
+  /** Pause one task (a running one stops and waits in its place) so the queue goes on, or resume it. */
+  pauseTask: (id: string, paused: boolean) => request<Ok>("POST", `/tasks/${enc(id)}/pause`, { paused } satisfies PauseTaskRequest),
   pinTask: (id: string, pinned: boolean) => request<Ok>("POST", `/tasks/${enc(id)}/pin`, { pinned } satisfies PinTaskRequest),
   discardTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/discard`, { confirm: true }),
 

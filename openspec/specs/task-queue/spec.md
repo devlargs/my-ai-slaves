@@ -335,7 +335,7 @@ When a task leaves the queue (marked finished, discarded, failed, cancelled), th
 - **THEN** it is kept
 
 ### Requirement: Row actions by status
-A queue row SHALL offer only the actions its status allows: Edit (see above), Stop for running, cancel the queued reply while a reply is queued or waiting (`task-review` › Cancel a queued reply), Retry for interrupted, Pin for needs-review, Mark as finished for needs-review and interrupted, and Discard (after a confirmation) for every status. A pinned task's row SHALL offer Unpin, and Stop and cancel the queued reply when its status allows them, and nothing else (see A pinned task is locked).
+A queue row SHALL offer only what its status allows: Edit (see above), Stop for running, Resume for a task you paused, cancel a queued or waiting reply (`task-review` › Cancel a queued reply), Retry for interrupted, Pin for needs-review, Mark as finished for needs-review and interrupted, and Discard (after a confirmation) for all. A pinned row SHALL offer only Unpin, plus Stop and cancel the queued reply when its status allows (see A pinned task is locked).
 
 #### Scenario: A pending task's row
 - **WHEN** a pending task with no queued reply is listed
@@ -348,6 +348,10 @@ A queue row SHALL offer only the actions its status allows: Edit (see above), St
 #### Scenario: A pinned task running a reply
 - **GIVEN** a pinned task running a reply
 - **THEN** its row offers Unpin and Stop
+
+#### Scenario: A paused task's row
+- **WHEN** a task you paused is listed
+- **THEN** its row offers Resume, Edit and Discard
 
 ### Requirement: Queueing a draft from its row
 A draft's queue row SHALL offer a Queue button that queues the draft as it was saved, the same as loading it into the composer and pressing Queue (same checks, same result, as `Saving or queueing a loaded draft replaces it` defines), without opening it. The draft loaded in the composer SHALL NOT offer it: the composer's own Queue sends it with any unsaved edits. Queueing a task that is not a draft SHALL be refused with 409.
@@ -482,3 +486,15 @@ The "model" fact SHALL be the model the CLI reported when the task's latest run 
 - **GIVEN** a pending task with no model and no effort picked
 - **WHEN** its task view is open
 - **THEN** the "model" row and the "effort" row each show "default"
+
+### Requirement: Long-run question in the task view
+The task view SHALL show, above the live output of a task asking after 20 minutes (`task-run` › Long-run check), the question "Still running after <time>. Keep it going, or pause it so the next task can start?" with "Keep running" and "Pause and run next", inline (no toast or banner elsewhere). The buttons SHALL be disabled while their request is in flight, and a failed request SHALL keep the question and show the error under it. A task you paused SHALL show "Resume" in its view.
+
+#### Scenario: Asking task
+- **GIVEN** a task asking after 20 minutes
+- **WHEN** you open it
+- **THEN** its view shows the question with "Keep running" and "Pause and run next"
+
+#### Scenario: Paused task
+- **WHEN** you open a task you paused
+- **THEN** its view offers "Resume"

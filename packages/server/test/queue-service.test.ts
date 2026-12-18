@@ -10,7 +10,7 @@ import { RepoGit } from "../src/services/repo-git";
 import { type Broadcaster, nullBroadcaster } from "../src/services/common";
 import { PromptAssembler } from "../src/services/prompt-assembler";
 import { PromptLibrary } from "../src/services/prompt-library";
-import { eventsFromActivity, PAUSED_NOTE, QueueService, statusBeforeEnd } from "../src/services/queue-service";
+import { eventsFromActivity, PAUSED_NOTE, QueueService, TASK_PAUSED_NOTE, statusBeforeEnd } from "../src/services/queue-service";
 import { RepoService } from "../src/services/repo-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
@@ -44,7 +44,7 @@ interface Received {
   prompt: string;
 }
 
-async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Broadcaster = nullBroadcaster, schedulerRetryMs?: number) {
+async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Broadcaster = nullBroadcaster, schedulerRetryMs?: number, longRunMs?: number) {
   await chmod(FAKE_CLAUDE, 0o755);
   await chmod(FAKE_CURSOR, 0o755);
   const dir = await tempDir();
@@ -88,6 +88,7 @@ async function setup(chain = ["work_1-claude", "work_2-cursor"], broadcaster: Br
     attachments,
     prompts,
     schedulerRetryMs,
+    longRunMs,
   });
   await queue.init();
   return { dir, stores, accounts, repos, queue, repo, attachments, prompts, received };
@@ -1981,5 +1982,67 @@ describe("QueueService: pausing the whole queue", () => {
     await fresh.setPaused(false);
     await waitFor(taskWith(fresh, task.id, "needs-review"));
     await fresh.shutdown();
+  });
+});
+
+describe("QueueService: long-run check and pausing one task", () => {
+  const notifications = () => {
+    const sent: { taskId: string; title: string }[] = [];
+    const broadcaster: Broadcaster = { ...nullBroadcaster, notify: (taskId, title) => sent.push({ taskId, title }) };
+    return { sent, broadcaster };
+  };
+
+  it("asks after the long-run time, and asks again after keep running", async () => {
+    const { sent, broadcaster } = notifications();
+    const { dir, queue, repo } = await setup(undefined, broadcaster, undefined, 300);
+    const hold = join(dir, "hold-long");
+    process.env.FAKE_HOLD_FILE = hold;
+    const task = await queue.create({ repo: repo.id, message: "HOLD long job" });
+    await waitFor(async () => (await queue.list()).find((t) => t.id === task.id && t.askContinue));
+    expect(sent).toContainEqual({ taskId: task.id, title: "Task still running" });
+
+    await queue.keepRunning(task.id);
+    expect((await queue.list()).find((t) => t.id === task.id)?.askContinue).toBeUndefined();
+    await waitFor(async () => (await queue.list()).find((t) => t.id === task.id && t.askContinue));
+    expect(sent.filter((n) => n.title === "Task still running")).toHaveLength(2);
+
+    // The run ends: the question goes with it.
+    await writeFile(hold, "");
+    const done = await waitFor(taskWith(queue, task.id, "needs-review"));
+    expect(done.askContinue).toBeUndefined();
+  });
+
+  it("pausing a running task puts it back to pending, lets the next task start, and resuming runs it again", async () => {
+    const { dir, queue, repo, received, stores } = await setup(undefined, nullBroadcaster, undefined, 200);
+    const hold = join(dir, "hold-one");
+    process.env.FAKE_HOLD_FILE = hold;
+    const first = await queue.create({ repo: repo.id, message: "HOLD first job" });
+    const second = await queue.create({ repo: repo.id, message: "second job" });
+    await waitFor(async () => (await queue.list()).find((t) => t.id === first.id && t.askContinue));
+
+    await queue.setTaskPaused(first.id, true);
+    const paused = await waitFor(taskWith(queue, first.id, "pending"));
+    expect(paused.paused).toBe(true);
+    expect(paused.askContinue).toBeUndefined();
+    await waitFor(taskWith(queue, second.id, "needs-review"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await queue.list()).find((t) => t.id === first.id)).toMatchObject({ status: "pending", waitingNote: TASK_PAUSED_NOTE });
+    expect((await stores.activity.forTask(first.id)).some((e) => e.detail === "Paused by you: it runs again when you resume it.")).toBe(true);
+    // The output so far stays on screen.
+    expect(queue.replay(first.id).events.some((e) => e.kind === "user")).toBe(true);
+
+    await writeFile(hold, "");
+    await queue.setTaskPaused(first.id, false);
+    const done = await waitFor(taskWith(queue, first.id, "needs-review"));
+    expect(done.paused).toBeUndefined();
+    expect((await received()).map((c) => c.prompt)).toEqual([FULL("HOLD first job"), FULL("second job"), FULL("HOLD first job")]);
+    expect(queue.replay(first.id).events.filter((e) => e.kind === "user")).toHaveLength(2);
+  });
+
+  it("only a running or pending task can be paused", async () => {
+    const { queue, repo } = await setup();
+    const task = await queue.create({ repo: repo.id, message: "quick" });
+    await waitFor(taskWith(queue, task.id, "needs-review"));
+    await expect(queue.setTaskPaused(task.id, true)).rejects.toThrow(/Only a running or pending task/);
   });
 });

@@ -11,6 +11,7 @@ import {
   DiscardRequest,
   PauseQueueRequest,
   PinTaskRequest,
+  PauseTaskRequest,
   GitBranchRequest,
   GitCommitRequest,
   GitPathsRequest,
@@ -513,6 +514,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   app.post("/api/tasks/:id/pin", async (req) => {
     await queue.setPinned(params(req).id, parseBody(PinTaskRequest, req.body).pinned);
+    return { ok: true };
+  });
+  app.post("/api/tasks/:id/keep-running", async (req) => {
+    await queue.keepRunning(params(req).id);
+    return { ok: true };
+  });
+  app.post("/api/tasks/:id/pause", async (req) => {
+    await queue.setTaskPaused(params(req).id, parseBody(PauseTaskRequest, req.body).paused);
     return { ok: true };
   });
   app.post("/api/tasks/:id/discard", async (req) => {

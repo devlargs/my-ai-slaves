@@ -163,6 +163,13 @@ export const Task = z.object({
    * Absent = none (cleared once a run starts).
    */
   historyEnding: ActivityEvent.optional(),
+  /**
+   * Set while a run has gone 20 minutes (or 20 more after you kept it running) and asks whether to keep it
+   * running or pause it. Absent = not asking (cleared when the run ends and on startup).
+   */
+  askContinue: z.literal(true).optional(),
+  /** Paused by you (one task, not the queue): stays pending and doesn't start until resumed. Absent = not paused. */
+  paused: z.literal(true).optional(),
   /** Pinned by you (needs-review only): listed first and locked until unpinned. Absent = not pinned. */
   pinned: z.boolean().optional(),
   createdAt: timestampNow(),
