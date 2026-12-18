@@ -36,6 +36,12 @@ async function setup(chain = ["work_1-claude", "work_2-claude"]) {
   const adapters = createAdapters();
   const accounts = new AccountService(stores, adapters, nullBroadcaster);
   for (const label of ["work_1-claude", "work_2-claude"]) await accounts.create(label, "claude-code");
+  // create() checks each login in the background: let those checks land first, or one landing late (a slow CI
+  // runner) would overwrite a test's markLoggedOut with "available".
+  for (let start = Date.now(); (await accounts.listRaw()).some((a) => a.status === "unknown"); ) {
+    if (Date.now() - start > 10000) throw new Error("timed out waiting for the login checks");
+    await new Promise((r) => setTimeout(r, 20));
+  }
   const repos = new RepoService(stores);
   const registered = await repos.register(path);
   const repo = await repos.update(registered.id, { accountChain: chain });
