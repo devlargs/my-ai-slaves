@@ -261,7 +261,7 @@ Clicking a non-draft row SHALL open its task view beside the list; with nothing 
 - **THEN** C's task view opens
 
 ### Requirement: Task facts table
-The open task view SHALL show the task's facts under its title as a two-column table: one row per fact, the label in a narrow left column and the value in the right column. The facts, in order, are repo, also (other repos), account, override, model, effort, mode (when not auto), started on (the recorded checkout), old branch (when there is no checkout), from (the issue, as a link) and id. A row SHALL appear only when its fact is set. The table SHALL keep its two columns on every window width.
+The open task view SHALL show the task's facts under its title as a two-column table: one row per fact, the label in a narrow left column and the value in the right column. The facts, in order: repo, also (other repos), account, override, model, effort, mode (unless auto), started on (the checkout), old branch (with no checkout), from (the issue, as a link), id. Model and effort SHALL always have a row; any other fact only when set. The table SHALL keep its two columns on every window width.
 
 #### Scenario: Facts of a task with an override
 - **GIVEN** a task with repo "my-ai-slaves", account "personal_claude" and an account override "work"
@@ -269,9 +269,9 @@ The open task view SHALL show the task's facts under its title as a two-column t
 - **THEN** the facts under the title show a table with a "repo" row, an "account" row and an "override" row, each label beside its value
 
 #### Scenario: A fact that is not set
-- **GIVEN** a task with no model and no effort
+- **GIVEN** a task with no account override and no issue source
 - **WHEN** its task view is open
-- **THEN** the table has no "model" or "effort" row
+- **THEN** the table has no "override" or "from" row
 
 ### Requirement: Long facts wrap in the task facts table
 A value in the task facts table SHALL wrap onto more lines when it is longer than its column and SHALL NOT be cut off with an ellipsis, so its full text stays readable without sideways scrolling.
@@ -469,3 +469,16 @@ SHALL pick All and turn Latest off, leaving the search box as it is.
 - **GIVEN** the "Interrupted" chip is picked
 - **WHEN** you click "Clear"
 - **THEN** every task is listed in the grouped order, "All" shows as pressed and "Clear" is gone
+
+### Requirement: Task facts show the model and effort that ran
+The "model" fact SHALL be the model the CLI reported when the task's latest run started; before any run reported one it SHALL be the task's picked model, else "default". The "effort" fact SHALL be the task's picked effort, else "default".
+
+#### Scenario: The model that ran
+- **GIVEN** a task that picked model "opus" and effort "high", whose latest run reported model "claude-opus-5-5"
+- **WHEN** its task view is open
+- **THEN** the "model" row shows "claude-opus-5-5" and the "effort" row shows "high"
+
+#### Scenario: Nothing picked and nothing run yet
+- **GIVEN** a pending task with no model and no effort picked
+- **WHEN** its task view is open
+- **THEN** the "model" row and the "effort" row each show "default"

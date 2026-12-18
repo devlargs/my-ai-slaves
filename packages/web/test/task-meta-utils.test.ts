@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type TaskFactsSource, taskFacts } from "../src/pages/queue/components/task-meta.utils";
+import { latestReportedModel, type TaskFactsSource, taskFacts } from "../src/pages/queue/components/task-meta.utils";
 
 const names: Record<string, string> = { "repo-a": "my-ai-slaves", "repo-b": "ai-worker" };
 const repoName = (id: string): string => names[id] ?? id;
@@ -25,8 +25,8 @@ const textOf = (task: TaskFactsSource, label: string): string | undefined => {
 };
 
 describe("taskFacts", () => {
-  it("shows only the id and repo for a plain task, id last", () => {
-    expect(labels(base)).toEqual(["repo", "id"]);
+  it("shows repo, model, effort and id for a plain task, id last", () => {
+    expect(labels(base)).toEqual(["repo", "model", "effort", "id"]);
     expect(textOf(base, "repo")).toBe("my-ai-slaves");
     expect(textOf(base, "id")).toBe("task_0745_i-m-thinking");
   });
@@ -62,8 +62,25 @@ describe("taskFacts", () => {
     expect(textOf(task, "also")).toBe("ai-worker, repo-z");
   });
 
-  it("leaves out every fact that is not set", () => {
-    expect(labels({ ...base, currentAccount: null, model: null, effort: null })).toEqual(["repo", "id"]);
+  it("leaves out every fact that is not set, except model and effort", () => {
+    expect(labels({ ...base, currentAccount: null, model: null, effort: null })).toEqual(["repo", "model", "effort", "id"]);
+  });
+
+  it("shows 'default' for model and effort when nothing was picked or reported", () => {
+    expect(textOf(base, "model")).toBe("default");
+    expect(textOf(base, "effort")).toBe("default");
+  });
+
+  it("shows the picked model and effort before any run reported a model", () => {
+    const task = { ...base, model: "opus", effort: "high" } as unknown as TaskFactsSource;
+    expect(textOf(task, "model")).toBe("opus");
+    expect(textOf(task, "effort")).toBe("high");
+  });
+
+  it("prefers the model the CLI reported over the pick", () => {
+    const task = { ...base, model: "opus" } as unknown as TaskFactsSource;
+    const model = taskFacts(task, repoName, "claude-opus-5-5").find((f) => f.label === "model");
+    expect(model?.value).toEqual({ kind: "text", text: "claude-opus-5-5", code: true });
   });
 
   it("shows the mode only when it is not auto", () => {
@@ -93,5 +110,21 @@ describe("taskFacts", () => {
     } as unknown as TaskFactsSource;
     const from = taskFacts(task, repoName).find((f) => f.label === "from");
     expect(from?.value).toEqual({ kind: "issue", url: "https://github.com/x/y/issues/7", number: 7 });
+  });
+});
+
+describe("latestReportedModel", () => {
+  const init = (model: string) => ({ type: "init" as const, model, permissionMode: "", sessionId: "s" });
+
+  it("is null with no output or no init", () => {
+    expect(latestReportedModel(undefined)).toBeNull();
+    expect(latestReportedModel([{ type: "message", text: "hi" }])).toBeNull();
+  });
+
+  it("takes the latest non-empty model", () => {
+    expect(latestReportedModel([init("claude-sonnet-5-5"), { type: "message", text: "x" }, init("claude-opus-5-5")])).toBe(
+      "claude-opus-5-5",
+    );
+    expect(latestReportedModel([init("gpt-x"), init("  ")])).toBe("gpt-x");
   });
 });
