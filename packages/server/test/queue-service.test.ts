@@ -1999,11 +1999,13 @@ describe("QueueService: long-run check and pausing one task", () => {
     process.env.FAKE_HOLD_FILE = hold;
     const task = await queue.create({ repo: repo.id, message: "HOLD long job" });
     await waitFor(async () => (await queue.list()).find((t) => t.id === task.id && t.askContinue));
-    expect(sent).toContainEqual({ taskId: task.id, title: "Task still running" });
+    // The notification goes out just after the flag is saved: wait for it, not only the flag.
+    await waitFor(async () => sent.some((n) => n.taskId === task.id && n.title === "Task still running"));
 
     await queue.keepRunning(task.id);
     expect((await queue.list()).find((t) => t.id === task.id)?.askContinue).toBeUndefined();
     await waitFor(async () => (await queue.list()).find((t) => t.id === task.id && t.askContinue));
+    await waitFor(async () => sent.filter((n) => n.title === "Task still running").length === 2);
     expect(sent.filter((n) => n.title === "Task still running")).toHaveLength(2);
 
     // The run ends: the question goes with it.
