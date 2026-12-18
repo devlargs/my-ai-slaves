@@ -1,5 +1,5 @@
 import type { RunningScript } from "@my-ai-slaves/shared";
-import { ChevronRightIcon, Loader2Icon, ServerIcon, SquareIcon } from "lucide-react";
+import { ChevronRightIcon, Loader2Icon, RotateCwIcon, ServerIcon, SquareIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn, formatTime } from "@/lib/utils";
@@ -12,9 +12,12 @@ interface ScriptRowProps {
   onToggle: () => void;
   stopping: boolean;
   onStop: () => void;
+  rerunning: boolean;
+  onRerun: () => void;
 }
 
-export function ScriptRow({ script: s, expanded, onToggle, stopping, onStop }: ScriptRowProps) {
+export function ScriptRow({ script: s, expanded, onToggle, stopping, onStop, rerunning, onRerun }: ScriptRowProps) {
+  const busy = stopping || rerunning;
   return (
     <div className="rounded-lg border border-rule bg-surface">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
@@ -49,7 +52,10 @@ export function ScriptRow({ script: s, expanded, onToggle, stopping, onStop }: S
           <a href={`#/repos?repo=${encodeURIComponent(s.repoId)}`} className={buttonVariants({ size: "sm", variant: "ghost" })}>
             Repo
           </a>
-          <Button size="sm" variant="outline" disabled={stopping} onClick={onStop}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={onRerun}>
+            {rerunning ? <Loader2Icon className="animate-spin" /> : <RotateCwIcon />} Re-run
+          </Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={onStop}>
             {stopping ? <Loader2Icon className="animate-spin" /> : <SquareIcon />} Stop
           </Button>
         </div>

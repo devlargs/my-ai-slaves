@@ -41,6 +41,8 @@ export function ScriptsPage() {
               onToggle={() => page.toggle(s.id)}
               stopping={page.isStopping(s.id)}
               onStop={() => void page.stop(s)}
+              rerunning={page.isRerunning(s.id)}
+              onRerun={() => void page.rerun(s)}
             />
           ))}
         </div>
