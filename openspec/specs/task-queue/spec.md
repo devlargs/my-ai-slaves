@@ -237,13 +237,22 @@ Under the search box the Queue page SHALL show chips All, Pinned, Running, Pendi
 
 #### Scenario: Picking Review
 - **WHEN** you click the "Review" chip
-- **THEN** only needs-review tasks are listed and the chip shows as pressed
+- **THEN** only needs-review tasks that aren't pinned are listed and the chip shows as pressed
 - **AND** clicking it again lists every task
 
 #### Scenario: Picking Pinned
 - **GIVEN** two pinned needs-review tasks and one needs-review task that isn't pinned
 - **WHEN** you click the "Pinned" chip, which shows 2
 - **THEN** only the two pinned tasks are listed
+
+### Requirement: The Review chip leaves out pinned tasks
+The Review chip SHALL list and count only needs-review tasks that aren't pinned. A pinned task SHALL keep its status and badge, and stay listed under All and Pinned.
+
+#### Scenario: A pinned task under Review
+- **GIVEN** two pinned needs-review tasks and one needs-review task that isn't pinned
+- **WHEN** you click the "Review" chip, which shows 1
+- **THEN** only the task that isn't pinned is listed
+- **AND** the pinned ones keep their "review" status badge under All and Pinned
 
 ### Requirement: Queue rows
 Each queue row SHALL show the task's title, status badge, repo name (with "+N" for other repos), current account, number of ticked prompts, invoked skills, number of attached files and queued time, plus "Reply queued: …" while a reply waits. The panel header SHALL show the number of tasks in the queue.

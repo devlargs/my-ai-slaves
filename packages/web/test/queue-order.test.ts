@@ -36,8 +36,14 @@ describe("queue status filter", () => {
   it("the Pinned filter keeps pinned tasks of any status, in queue order", () => {
     const withPins = tasks.map((t) => (t.id === "g" || t.id === "b" || t.id === "f" ? { ...t, pinned: true } : t));
     expect(statusCounts(withPins).pinned).toBe(3);
-    expect(statusCounts(withPins)["needs-review"]).toBe(2);
     expect(filterByStatus(withPins, "pinned").map((t) => t.id)).toEqual(["b", "f", "g"]);
+  });
+
+  it("the Review filter leaves pinned tasks out; the other statuses keep them", () => {
+    const withPins = tasks.map((t) => (t.id === "g" || t.id === "h" ? { ...t, pinned: true } : t));
+    expect(statusCounts(withPins)).toMatchObject({ pinned: 2, "needs-review": 1, running: 2 });
+    expect(filterByStatus(withPins, "needs-review").map((t) => t.id)).toEqual(["b"]);
+    expect(filterByStatus(withPins, "running").map((t) => t.id)).toEqual(["c", "h"]);
   });
 });
 

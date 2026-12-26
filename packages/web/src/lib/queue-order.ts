@@ -16,13 +16,18 @@ export function byStatusGroup<T extends { status: string; pinned?: boolean }>(ta
   return [...tasks].sort((a, b) => rank(a) - rank(b));
 }
 
-/** The queue's filters, in the order their chips are shown: "pinned" = pinned tasks (any status), the rest = that status. */
+/** The queue's filters, in the order their chips are shown: "pinned" = pinned tasks (any status), "needs-review" = those not pinned, the rest = that status. */
 export const QUEUE_FILTER_STATUSES = ["pinned", "running", "pending", "needs-review", "interrupted", "draft"] as const;
 export type QueueFilterStatus = (typeof QUEUE_FILTER_STATUSES)[number];
 
 type Filterable = { status: string; pinned?: boolean };
 
-const matches = (t: Filterable, filter: QueueFilterStatus) => (filter === "pinned" ? t.pinned === true : t.status === filter);
+function matches(t: Filterable, filter: QueueFilterStatus): boolean {
+  if (filter === "pinned") return t.pinned === true;
+  // A pinned review is kept on purpose, so it's listed under Pinned (and All), not among the reviews left to do.
+  if (filter === "needs-review" && t.pinned) return false;
+  return t.status === filter;
+}
 
 /** How many tasks each filter keeps, for the chips (every filter listed, zero included). */
 export function statusCounts(tasks: Filterable[]): Record<QueueFilterStatus, number> {
