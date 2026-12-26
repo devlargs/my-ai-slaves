@@ -15,6 +15,8 @@ export interface DiffPanelModel {
   /** The patch's files; null when it couldn't be parsed. */
   files: FileData[] | null;
   stats: Stats;
+  /** Shows another of the task's recorded runs. */
+  pickRun: (run: number) => void;
   selected: string | null;
   setSelected: Dispatch<SetStateAction<string | null>>;
   view: FileView;
@@ -26,12 +28,20 @@ export interface DiffPanelModel {
 
 /** A task's diff: fetched, parsed into files, and which file and list view are picked. */
 export function useDiffPanel(taskId: string, version: string | undefined): DiffPanelModel {
-  const { data, loading, error, reload } = useApi<DiffResponse>(() => api.taskDiff(taskId), [taskId, version], `diff:${taskId}`);
+  // A pick lasts until the task changes: after a new run the diff opens on that one again.
+  const [picked, setPicked] = useState<{ version: string | undefined; run: number } | null>(null);
+  const run = picked?.version === version ? picked?.run : undefined;
+  const { data, loading, error, reload } = useApi<DiffResponse>(() => api.taskDiff(taskId, run), [taskId, version, run], `diff:${taskId}:${run ?? ""}`);
   const files = useMemo(() => parsePatch(data?.patch), [data?.patch]);
   const stats = useMemo(() => statsOf(files), [files]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [chosen, setSelected] = useState<string | null>(null);
+  const selected = files?.some((f) => filePath(f) === chosen) ? chosen : null;
   const [view, setView] = useState<FileView>("tree");
   const scroller = useRef<HTMLDivElement>(null);
   const visible = files?.filter((f) => !selected || filePath(f) === selected) ?? [];
-  return { data, loading, error, reload, files, stats, selected, setSelected, view, setView, scroller, visible };
+  const pickRun = (next: number) => {
+    setPicked({ version, run: next });
+    setSelected(null);
+  };
+  return { data, loading, error, reload, files, stats, pickRun, selected, setSelected, view, setView, scroller, visible };
 }

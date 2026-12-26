@@ -14,28 +14,15 @@ A task whose run finished SHALL stay on the queue as needs-review (and a stopped
 - **THEN** the task stays on the queue as needs-review with the run's session recorded
 - **AND** no other run of it starts on its own
 
-### Requirement: The diff since the task started
-`GET /api/tasks/:id/diff` SHALL return everything that changed in the main repo's checkout since the start commit recorded on its first run (`task-run` › Run happens in the checkout as it is) (committed, uncommitted and new untracked files), with the branch now checked out. When the start commit is no longer an ancestor of HEAD, the diff SHALL start from where HEAD forks from the repo's default branch. Reading it SHALL use read-only git only (`repo-safety`).
-
-#### Scenario: The agent committed and left a new file
-- **GIVEN** a task that started on `main` and whose agent committed a change and left an untracked file
-- **WHEN** its diff is read
-- **THEN** the patch holds the committed change and the new file, and its ref is `main`
-
-#### Scenario: You switched branches since
-- **GIVEN** the checkout is now on a branch that doesn't contain the start commit
-- **WHEN** the diff is read
-- **THEN** it shows the changes since the current branch forked from the default branch
-
 ### Requirement: Diff size limits
-The diff SHALL include at most 200 untracked files, SHALL list an untracked file over 2 MB as "Too large to show" instead of its contents, and SHALL stop the patch at about 8 MB at a whole file, saying the diff was cut short. The diff view SHALL then say "Some files aren't listed: the diff is over the size limit."
+A diff without recorded runs SHALL include at most 200 untracked files. Every diff SHALL list an untracked file over 2 MB as "Too large to show" instead of its contents, and SHALL stop the patch at about 8 MB at a whole file, saying the diff was cut short. The diff view SHALL then say "Some files aren't listed: the diff is over the size limit."
 
 #### Scenario: A large log file was created
 - **WHEN** the agent left an untracked 5 MB log file
 - **THEN** the diff lists that file as "Too large to show" and still shows the other files
 
 ### Requirement: Diff errors
-The diff SHALL answer 409 "This task hasn't run yet." for a queued task with no recorded checkout, 409 for a task with no repository, and 404 for a task that is neither in the queue nor in History.
+The diff SHALL answer 409 "This task hasn't run yet." for a queued task with no recorded checkout or run, 404 for a run it doesn't have, 409 for a task with no repository, and 404 for a task that is neither in the queue nor in History.
 
 #### Scenario: Diff of a task that never ran
 - **WHEN** `GET /api/tasks/:id/diff` is called for a pending task that never started
@@ -49,7 +36,7 @@ For a task from an older version that recorded an `ai/<task-id>` branch and no c
 - **THEN** the diff shows "ai/<task-id> ← <base commit>" and the branch is untouched
 
 ### Requirement: Diff view
-The Diff tab SHALL show a header "<ref> · changes since <short commit>" (plus "(started on <ref>)" when the branch changed), a Refresh button, a file list with "All files (N)" and each file's added/removed line counts, and the files' unified diffs drawn lazily. A file with more than 1500 changed lines SHALL be shown only after "Show it"; binary files SHALL say "Binary file". With no changes it SHALL say "No changes in the checkout since the task started."
+The Diff tab SHALL show a header "<ref> · changes from this prompt", a picker of the task's prompts when it has more than one recorded run, a Refresh button, a file list with "All files (N)" and each file's added/removed line counts, and the files' unified diffs drawn lazily. A file with more than 1500 changed lines SHALL be shown only after "Show it"; binary files SHALL say "Binary file". With no changes it SHALL say "This prompt changed no files."
 
 #### Scenario: Picking a file
 - **WHEN** you click a file in the list
@@ -58,6 +45,11 @@ The Diff tab SHALL show a header "<ref> · changes since <short commit>" (plus "
 #### Scenario: A huge lockfile
 - **WHEN** a changed file has 4000 changed lines
 - **THEN** it shows "Large diff, not shown by default: 4,000 lines." with a "Show it" button
+
+#### Scenario: Picking a prompt
+- **GIVEN** a task with a message and one reply, both of which changed files
+- **WHEN** you pick the first prompt in the header's picker
+- **THEN** the file list and the diffs show only what that prompt changed
 
 ### Requirement: When the Diff tab is offered
 In the queue's task view the Diff tab SHALL be enabled only for a needs-review or interrupted task with a recorded checkout (or old branch). Ask and Plan tasks (`task-modes`) SHALL have no Diff tab in the queue, since what changed in the checkout meanwhile is not their work; their Mark as finished and Discard buttons SHALL show above the Live output instead. This is the one home of the Diff tab rule; History's is in `task-history`.
@@ -209,3 +201,41 @@ The reply box of a pending or running task SHALL say "Sent when the current run 
 #### Scenario: Reply box on a running task
 - **WHEN** you open a running task
 - **THEN** its reply box says "Sent when the current run ends."
+
+### Requirement: The diff of a task's prompts
+`GET /api/tasks/:id/diff` SHALL return only what one of the task's own runs changed, as recorded when it ran (`task-run` › Each run's changes recorded): never edits from before it, from other tasks or made after it. It SHALL list the task's recorded runs, and `?run=<n>` picks one; without it, the latest run that changed something SHALL be returned (the latest run when none did).
+
+#### Scenario: Another task ran later
+- **GIVEN** a needs-review task that changed `a.ts`
+- **WHEN** another task in the same repo changes `b.ts` and the first one's diff is read
+- **THEN** it shows `a.ts` only
+
+#### Scenario: The agent committed and left a new file
+- **GIVEN** a task whose agent committed a change and left an untracked file
+- **WHEN** its diff is read
+- **THEN** the patch holds the committed change and the new file
+
+#### Scenario: A reply
+- **GIVEN** a task that changed `a.ts` and then `b.ts` in a reply
+- **WHEN** its diff is read
+- **THEN** it shows `b.ts` only, and picking the first prompt's run shows `a.ts` only
+
+### Requirement: The diff of a task without recorded runs
+For a task with no recorded runs, `GET /api/tasks/:id/diff` SHALL return everything that changed in the main repo's checkout since the start commit recorded on its first run (`task-run`), committed or not, with the branch now checked out (or since HEAD forked from the default branch, when it no longer contains that commit). Reading it SHALL use read-only git only (`repo-safety`).
+
+#### Scenario: The agent committed and left a new file
+- **GIVEN** a task that started on `main` and whose agent committed a change and left an untracked file
+- **WHEN** its diff is read
+- **THEN** the patch holds the committed change and the new file, and its ref is `main`
+
+#### Scenario: You switched branches since
+- **GIVEN** the checkout is now on a branch that doesn't contain the start commit
+- **WHEN** the diff is read
+- **THEN** it shows the changes since the current branch forked from the default branch
+
+### Requirement: Diff view without recorded runs
+For a task without recorded runs the Diff tab's header SHALL be "<ref> · changes since <short commit>" (plus "(started on <ref>)" when the branch changed), and with no changes it SHALL say "No changes in the checkout since the task started."
+
+#### Scenario: A task from before runs were recorded
+- **WHEN** a task that ran in an older version is opened on its Diff tab
+- **THEN** its header names the commit the changes are compared to

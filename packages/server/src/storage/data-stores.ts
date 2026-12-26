@@ -20,6 +20,8 @@ import {
   ReposFile,
   SettingsFile,
   SshHostsFile,
+  Task,
+  TaskDiffsFile,
   UsageLimitsFile,
 } from "@my-ai-slaves/shared";
 import type { z } from "zod";
@@ -86,6 +88,8 @@ export interface DataStores {
   backupForSync(): Promise<DataFileRecovery[]>;
   /** `.data/knowledge/<slug>.json`; created blank on first load. */
   knowledge(repoSlug: string): JsonStore<KnowledgeFile>;
+  /** `.data/diffs/<task id>.json`: what the task's runs changed. Opened per use: patches can be big, so none stay in memory. */
+  taskDiffs(taskId: string): JsonStore<TaskDiffsFile>;
   /** Files backed up and repaired since the server started (oldest first), shown on the Settings page. */
   recoveries: DataFileRecovery[];
 }
@@ -184,6 +188,9 @@ export async function openDataStores(
     }
     return store;
   };
+
+  const taskDiffs = (taskId: string) =>
+    new JsonStore({ file: join(paths.diffsDir, `${Task.shape.id.parse(taskId)}.json`), schema: TaskDiffsFile, optional: true, ...common });
 
   const report: Record<string, LoadOutcome> = {};
   for (const store of [settings, accounts, repos, queue, prompts, githubIssues, usageLimits, cloud, cloudSession, sshHosts]) {
@@ -296,6 +303,7 @@ export async function openDataStores(
       usageLimits,
       activity,
       knowledge,
+      taskDiffs,
       cloud,
       cloudSession,
       sshHosts,

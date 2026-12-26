@@ -39,6 +39,8 @@ export function dataPaths(dataDir: string, ownDir: string | null = null) {
     ownDir,
     knowledgeDir: join(dataDir, "knowledge"),
     activityDir: join(dataDir, "activity"),
+    /** What each task's runs changed: `<task id>.json`. */
+    diffsDir: join(dataDir, "diffs"),
     cliConfigDir: join(own, "cli-config"),
     attachmentsDir: join(dataDir, "attachments"),
   };

@@ -183,7 +183,7 @@ export const api = {
     return data;
   },
   taskHistory: (id: string) => request<ActivityEntry[]>("GET", `/tasks/${enc(id)}/history`),
-  taskDiff: (id: string) => request<DiffResponse>("GET", `/tasks/${enc(id)}/diff`),
+  taskDiff: (id: string, run?: number) => request<DiffResponse>("GET", `/tasks/${enc(id)}/diff${run === undefined ? "" : `?run=${run}`}`),
   finishTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/finish`),
   /** The long-run question: keep the run going (asked again later). */
   keepRunning: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/keep-running`),

@@ -1,4 +1,4 @@
-import type { DiffResponse } from "@my-ai-slaves/shared";
+import type { DiffResponse, DiffRun } from "@my-ai-slaves/shared";
 import { type FileData, parseDiff } from "react-diff-view";
 import type { FileStats, Stats } from "@/components/diff-panel/diff-panel.types";
 import { normalizePatchPaths } from "@/lib/patch-paths";
@@ -52,10 +52,21 @@ export function statsOf(files: FileData[] | null): Stats {
 }
 
 /** What the diff covers, beside its branch icon. */
-export function diffRangeText(data: Pick<DiffResponse, "ref" | "from" | "startedOn">): string {
+export function diffRangeText(data: Pick<DiffResponse, "ref" | "from" | "startedOn" | "runs">): string {
+  if (data.runs) return `${data.ref} · changes from this prompt`;
   return data.startedOn
     ? `${data.ref} · changes since ${data.from.slice(0, 7)}${data.startedOn.ref !== data.ref ? ` (started on ${data.startedOn.ref})` : ""}`
     : `${data.ref} ← ${data.from.slice(0, 7)}`;
+}
+
+/** The picker's label per recorded run: its prompt's number and text, and which run of it when it ran more than once. */
+export function runLabels(runs: readonly DiffRun[]): string[] {
+  const same = (a: DiffRun, b: DiffRun) => a.prompt === b.prompt && a.text === b.text;
+  return runs.map((run, i) => {
+    const total = runs.filter((r) => same(r, run)).length;
+    const nth = runs.slice(0, i + 1).filter((r) => same(r, run)).length;
+    return `${run.prompt + 1}. ${run.text || "Attached files"}${total > 1 ? ` (run ${nth})` : ""}${run.empty ? " · no changes" : ""}`;
+  });
 }
 
 /** Toggles a folder in the set of closed ones (a new set). */

@@ -456,13 +456,27 @@ export type RepoPromptView = RepoPrompt & { missingAttachmentIds?: string[] };
  */
 /** GET /api/tasks/:id/history → ActivityEntry[] */
 export type TaskHistoryResponse = ActivityEntry[];
-/** GET /api/tasks/:id/diff */
+/** One of a task's recorded runs, in `DiffResponse.runs`. */
+export interface DiffRun {
+  at: string;
+  /** 0 = the task's message, n = its nth reply. */
+  prompt: number;
+  /** The start of that prompt's text. */
+  text: string;
+  /** It changed no files. */
+  empty: boolean;
+}
+/** GET /api/tasks/:id/diff[?run=N] (N = index in `runs`; default: the latest run that changed something) */
 export interface DiffResponse {
-  /** What changed in the checkout since the task started (committed, uncommitted and new files). */
+  /** The task's recorded runs, oldest first. Absent: none were recorded, so `patch` is what changed since the task started. */
+  runs?: DiffRun[];
+  /** Which of `runs` the patch is from. */
+  run?: number;
+  /** What the run changed (committed, uncommitted and new files). */
   patch: string;
-  /** The branch checked out now (or the commit, when detached). */
+  /** The branch checked out at the run's end, or now without recorded runs (or the commit, when detached). */
   ref: string;
-  /** The commit the changes are compared to. */
+  /** The commit the run started on ("" in a repo without commits), or the one the changes are compared to. */
   from: string;
   /** Where the checkout was when the task started; null for a task from an older version (legacy ai/ branch). */
   startedOn: { ref: string; commit: string } | null;

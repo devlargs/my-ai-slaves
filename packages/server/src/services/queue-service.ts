@@ -40,6 +40,7 @@ import { EmptyMessageError, type PromptAssembler } from "./prompt-assembler";
 import type { PromptLibrary } from "./prompt-library";
 import type { RepoService } from "./repo-service";
 import type { RepoGit } from "./repo-git";
+import { addRun, defaultRun, RunChanges, type RunStart } from "./run-changes";
 import { planRun, type ResolvedRepoPrompts, type RunInputs, runFiles } from "./run-plan";
 import { activityOnHiddenRepo, hiddenRepoOf, readHidden, reorderWithin, shownActivity, shownHistory, shownTask, tasksOnHiddenExtraRepos } from "./visibility";
 
@@ -77,6 +78,8 @@ interface LiveRun {
   cancelRequested: boolean;
   /** Stopped because the queue was paused: it goes back to pending instead of interrupted. */
   paused?: boolean;
+  /** The repo as it was before the CLI started, for the run's diff (null: no repo, or it couldn't be recorded). */
+  before?: RunStart | null;
 }
 
 export interface OutputBuffer {
@@ -265,8 +268,10 @@ export class QueueService {
   /** startRun calls in flight, so shutdown can wait for them to settle. */
   private readonly launches = new Set<Promise<void>>();
   private readonly now: () => Date;
+  private readonly changes: RunChanges;
 
   constructor(private readonly deps: QueueDeps) {
+    this.changes = new RunChanges(deps.stores.paths.root);
     this.now = deps.now ?? (() => new Date());
     // Deleting an account logs it out and removes its config folder: refused while a task uses it.
     deps.accounts.useTaskLock(
@@ -298,6 +303,7 @@ export class QueueService {
     this.deps.repos.onChange(() => void this.tick());
     await this.deps.repos.migrateCommitters();
     await this.migrateLegacyWorktrees();
+    await this.recordLeftovers();
     const interrupted: Task[] = [];
     const resumed: Task[] = [];
     const { here, root } = this.stores.platform;
@@ -345,6 +351,30 @@ export class QueueService {
     }
     await this.tick();
     void this.sweepAttachments();
+  }
+
+  // ── what each run changed ────────────────────────────────────────────────
+
+  /** Saves what a run changed since `before`. Never throws: a run's end doesn't depend on its diff. */
+  private async recordChanges(repo: Repo | undefined, before: RunStart): Promise<void> {
+    try {
+      if (!repo) return await this.changes.discard(null, before); // no longer registered
+      const run = await this.changes.finish(repo, before);
+      if (!run) return;
+      await this.stores.taskDiffs(before.taskId).update((f) => {
+        f.runs = addRun(f.runs, run);
+      });
+    } catch (error) {
+      console.error(`[diff] ${before.taskId}: ${(error as Error).message}`);
+    }
+  }
+
+  /** Runs the last stop of the app cut off: recorded before anything runs in their repos again. */
+  private async recordLeftovers(): Promise<void> {
+    const left = await this.changes.leftovers();
+    if (left.length === 0) return;
+    const repos = await this.deps.repos.list();
+    await Promise.all(left.map((before) => this.recordChanges(repos.find((r) => r.id === before.repo), before)));
   }
 
   // ── attachments ──────────────────────────────────────────────────────────
@@ -1155,11 +1185,27 @@ export class QueueService {
 
   // ── review actions ───────────────────────────────────────────────────────
 
-  /** What changed in the checkout since the task started. Read-only. */
-  async diff(id: string): Promise<DiffResponse> {
+  /** What one of the task's runs changed (`run`, or the latest that changed something); for a task without recorded runs, what changed since it started. */
+  async diff(id: string, run?: number): Promise<DiffResponse> {
     const task = (await this.stores.queue.read()).tasks.find((t) => t.id === id) ?? (await this.endedTaskCheckout(id));
     if (task.repo === NO_REPO) throw conflict("This task has no repository, so there is nothing to diff.");
     const repo = await this.deps.repos.get(task.repo);
+    const { runs } = await this.stores.taskDiffs(id).read();
+    const index = run ?? defaultRun(runs);
+    const picked = runs[index];
+    if (picked) {
+      return {
+        runs: runs.map((r) => ({ at: r.at, prompt: r.prompt, text: r.text, empty: !r.patch.trim() })),
+        run: index,
+        patch: picked.patch,
+        ref: picked.ref,
+        from: picked.startedOn?.commit ?? "",
+        startedOn: picked.startedOn,
+        repoPath: repo.path,
+        ...(picked.truncated ? { truncated: true } : {}),
+      };
+    }
+    if (run !== undefined) throw notFound("That run has no recorded changes.");
     if (task.checkout) {
       const changes = await this.deps.git.changesSince(repo, task.checkout);
       return { ...changes, startedOn: task.checkout, repoPath: repo.path };
@@ -1683,6 +1729,7 @@ export class QueueService {
     const heldRepos = [repo.id, ...extras.map((x) => x.repo.id)];
     // Set once the CLI runs and its end is watched: finishRun records it, never the catch below.
     let launched = false;
+    let before: RunStart | null = null;
     try {
       // The pass read the queue once and earlier starts awaited: the task may have changed since (a queued
       // reply cancelled, or cancelled and replaced by another). Only the task as it is now is started.
@@ -1779,6 +1826,15 @@ export class QueueService {
       const accountContext = await this.deps.accounts.context(account);
       await this.deps.accounts.clearStaleLocks(account, task.id);
       await adapter.prepare?.(accountContext, settings);
+      if (!bare) {
+        const reply = isReply ? task.replies.at(-1) : undefined;
+        before = await this.changes.start(repo, {
+          taskId: task.id,
+          prompt: reply ? task.replies.length : 0,
+          text: preview(reply?.message ?? task.message, 120),
+          at: this.stamp(),
+        });
+      }
       // Discarded (or otherwise taken off running) while it was starting: don't spawn a run nobody can see.
       const queueNow = await this.stores.queue.read();
       const still = queueNow.tasks.find((t) => t.id === task.id);
@@ -1833,6 +1889,7 @@ export class QueueService {
         handle,
         isReply,
         cancelRequested: false,
+        before,
       };
       this.live.set(task.id, run);
       this.armLongRun(task.id);
@@ -1840,7 +1897,11 @@ export class QueueService {
       // stays held until the CLI has really stopped.
       handle.done
         .catch((error): RunResult => ({ outcome: "failed", exitCode: null, message: String(error), stderrTail: "" }))
-        .then((result) => this.finishRun(run, result))
+        .then(async (result) => {
+          // While its repo is still held, so nothing else's changes get in.
+          if (before) await this.recordChanges(repo, before);
+          await this.finishRun(run, result);
+        })
         .catch((error) => console.error(`[queue] finishing ${task.id}: ${(error as Error).stack ?? error}`));
       launched = true;
 
@@ -1887,6 +1948,8 @@ export class QueueService {
           ? { outcome: "failed", exitCode: null, message: (error as Error).message, stderrTail: "" }
           : { outcome: "not-started", cause: "setup", message: (error as Error).message },
       );
+    } finally {
+      if (before && !launched) await this.changes.discard(repo.host, before);
     }
   }
 

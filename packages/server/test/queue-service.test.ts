@@ -193,6 +193,38 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(diff.patch).toContain("out-work_1-claude.txt");
   });
 
+  it("a task's diff shows only what its own prompts changed, one prompt at a time", async () => {
+    const { queue, repo } = await setup();
+    await writeFile(join(repo.path, "README.md"), "my edit from before\n");
+    const one = await queue.create({ repo: repo.id, message: "first task" });
+    await waitFor(taskWith(queue, one.id, "needs-review"));
+    // Your own edit, then another task, after it.
+    await writeFile(join(repo.path, "mine.txt"), "mine\n");
+    const two = await queue.create({ repo: repo.id, message: "COMMIT second task" });
+    await waitFor(taskWith(queue, two.id, "needs-review"));
+
+    const first = await queue.diff(one.id);
+    expect(first.patch).toContain("+first task");
+    expect(first.patch).not.toMatch(/README|mine\.txt|leftover|second task/);
+    const second = await queue.diff(two.id);
+    expect(second.patch).toContain("leftover.txt");
+    expect(second.patch).not.toMatch(/README|mine\.txt/);
+
+    await queue.reply(one.id, "and a reply");
+    await waitFor(async () => (await queue.diff(one.id)).runs?.length === 2);
+    await waitFor(taskWith(queue, one.id, "needs-review"));
+    const reply = await queue.diff(one.id);
+    expect(reply.run).toBe(1);
+    expect(reply.runs?.map((r) => [r.prompt, r.text])).toEqual([[0, "first task"], [1, "and a reply"]]);
+    expect(reply.patch).toContain("+and a reply");
+    expect((await queue.diff(one.id, 0)).patch).toBe(first.patch);
+    await expect(queue.diff(one.id, 7)).rejects.toThrow(/no recorded changes/);
+
+    // The same in History.
+    await queue.markFinished(one.id);
+    expect((await queue.diff(one.id, 0)).patch).toBe(first.patch);
+  });
+
   it("keeps the 5-hour and weekly usage a run reports on its account, out of the live output", async () => {
     const { queue, stores, accounts, repo } = await setup();
     expect((await accounts.list()).every((a) => a.usageLimits === null)).toBe(true);

@@ -507,7 +507,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return { ok: true };
   });
   app.get("/api/tasks/:id/history", (req) => queue.activityForView(params(req).id));
-  app.get("/api/tasks/:id/diff", (req) => queue.diff(params(req).id));
+  app.get("/api/tasks/:id/diff", (req) => {
+    const { run } = req.query as { run?: string };
+    return queue.diff(params(req).id, run === undefined ? undefined : Number(run));
+  });
   app.post("/api/tasks/:id/finish", async (req) => {
     await queue.markFinished(params(req).id);
     return { ok: true };

@@ -8,6 +8,7 @@ import {
   fileTitle,
   lineCount,
   parsePatch,
+  runLabels,
   splitPath,
   statsOf,
   toggleClosed,
@@ -35,6 +36,20 @@ const patch = [
 
 describe("diff panel utils", () => {
   const [changed, deleted] = parseDiff(patch) as [FileData, FileData];
+
+  it("labels the runs by prompt, numbering a prompt that ran more than once", () => {
+    const run = (prompt: number, text: string, empty = false) => ({ at: "2026-01-01T00:00:00.000Z", prompt, text, empty });
+    expect(runLabels([run(0, "Add x"), run(0, "Add x"), run(1, "Now y"), run(2, "Why?", true)])).toEqual([
+      "1. Add x (run 1)",
+      "1. Add x (run 2)",
+      "2. Now y",
+      "3. Why? · no changes",
+    ]);
+  });
+
+  it("says a recorded diff is this prompt's", () => {
+    expect(diffRangeText({ ref: "main", from: "abc", startedOn: null, runs: [] })).toBe("main · changes from this prompt");
+  });
 
   it("filePath uses the old path for a deleted file", () => {
     expect(filePath(changed)).toBe("src/a.ts");

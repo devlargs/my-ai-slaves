@@ -75,16 +75,16 @@ For an ended task the server SHALL rebuild the Live output from its activity log
 - **THEN** it shows "COMMIT real work" then "one more thing" as your messages, with the agent's messages between and each prompt's run time
 
 ### Requirement: Diff of an ended task
-History's Diff tab SHALL show what changed since the task's first run, from the checkout recorded when that run started, as the queue's diff does (`task-review`). A task that never ran SHALL answer 409 "This task never ran, so there is nothing to diff.". Unlike the queue, History SHALL offer the Diff tab for every task with a repository, Ask and Plan tasks included, and disable it only for a task with no repository.
+History's Diff tab SHALL show what the task's own prompts changed, as the queue's diff does (`task-review`), including its older fallback for a task without recorded runs. A task that never ran SHALL answer 409 "This task never ran, so there is nothing to diff.". Unlike the queue, History SHALL offer the Diff tab for every task with a repository, Ask and Plan tasks included, and disable it only for a task with no repository.
 
 #### Scenario: A Plan task in History
 - **WHEN** an ended Plan task with a repository is opened in History
 - **THEN** its Diff tab is enabled
 
 #### Scenario: Diff after finishing
-- **GIVEN** a finished task that started on `main`
+- **GIVEN** a finished task that changed `a.ts`, and later commits in the repo
 - **WHEN** its Diff tab opens in History
-- **THEN** it shows the checkout's changes since the task's start commit
+- **THEN** it shows `a.ts` only
 
 ### Requirement: Reply from History resumes the logged session
 A reply to an ended task SHALL put the same task back on the queue, rebuilt from its activity log (message, repo, other repos that still exist, prompts, model, effort, mode, skills, start checkout, issue source, and its subscription override when that account still exists and is shown), and resume the last session logged when it ended, sending only the reply. The earlier output SHALL stay above the reply's, and the page SHALL open the task in the Queue.
