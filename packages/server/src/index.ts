@@ -20,6 +20,7 @@ import { RepoActions } from "./services/repo-actions";
 import { ComposeCommits } from "./services/compose-commits";
 import { RepoGit } from "./services/repo-git";
 import { ScriptService } from "./services/script-service";
+import { TerminalService } from "./services/terminal-service";
 import { applySshAliases } from "./services/ssh-hosts";
 import { hiddenHere } from "./services/visibility";
 import { AttachmentStore } from "./storage/attachment-store";
@@ -79,6 +80,7 @@ const git = new RepoGit();
 const attachments = new AttachmentStore(stores.paths.attachmentsDir);
 const prompts = new PromptLibrary(stores);
 const scripts = new ScriptService(hub);
+const terminals = new TerminalService(hub);
 const assembler = new PromptAssembler({
   globalBasePrompt: async () => (await stores.settings.read()).basePrompt,
 });
@@ -159,6 +161,8 @@ hub.setSources({
   listAccounts: () => accounts.list(),
   replay: (taskId) => queue.replayForView(taskId),
   scriptRuns: (repoId) => scripts.replay(repoId),
+  terminals,
+  locked: () => cloud.lockedReason() !== null,
   taskShown: (taskId) => queue.isShown(taskId),
   repoShown: async (repoId) => {
     const repo = (await repos.list()).find((r) => r.id === repoId);
@@ -188,6 +192,7 @@ registerRoutes(app, {
   actions,
   compose,
   scripts,
+  terminals,
   issues,
   cloud,
   visibilityChanged: () => hub.recheckVisibility(),
@@ -284,9 +289,9 @@ async function shutdown(signal: string, opts: { resume?: boolean; exitCode?: num
   clearInterval(availabilityTimer);
   stopWatchingQueue();
   repoWatcher.closeAll();
-  // Runs and scripts together: a slow run must not hold the scripts up until the desktop app's force-kill.
+  // Runs, scripts and terminals together: a slow run must not hold the others up until the desktop app's force-kill.
   // Both before cloud sync, so nothing it waits on may keep them running after the app is gone.
-  await Promise.all([queue.shutdown(opts).catch(() => {}), scripts.stopAll().catch(() => {}), compose.stopAll()]);
+  await Promise.all([queue.shutdown(opts).catch(() => {}), scripts.stopAll().catch(() => {}), terminals.stopAll(), compose.stopAll()]);
   await cloud.shutdown().catch(() => {});
   await closeVite?.().catch(() => {});
   await app.close().catch(() => {});

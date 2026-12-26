@@ -573,6 +573,14 @@ export interface RunningScriptsResponse {
   scripts: RunningScript[];
 }
 
+/** A repo's terminal: its shell's state and the output so far (escape codes included, the last 256 KB). */
+export interface TerminalSnapshot {
+  running: boolean;
+  /** Once it ended on its own: the shell's exit code (null after End). */
+  exitCode: number | null;
+  output: string;
+}
+
 // ── Statistics ──────────────────────────────────────────────────────────────
 /** One run's token usage, from the activity log. */
 export interface UsageRecord {

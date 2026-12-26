@@ -10,10 +10,13 @@ import type {
   ServerMessage,
   StreamEvent,
   TaskView,
+  TerminalSnapshot,
 } from "@my-ai-slaves/shared";
+import { TerminalStartRequest } from "@my-ai-slaves/shared";
 import type { WebSocket } from "ws";
 import type { Broadcaster } from "../services/common";
 import type { ScriptListener } from "../services/script-service";
+import type { TerminalListener, TerminalService } from "../services/terminal-service";
 
 interface Client {
   socket: WebSocket;
@@ -26,6 +29,8 @@ interface Client {
   rawTasks: Set<string>;
   /** Repos whose Scripts panel this client is showing. */
   scriptRepos: Set<string>;
+  /** Repos whose terminal this client is showing. */
+  terminalRepos: Set<string>;
   /** Repos whose commit graph this client is showing, each with what stops watching it. */
   gitRepos: Map<string, () => void>;
   /** Whether a script starting or ending anywhere is sent (the Running Scripts page, the sidebar's count). */
@@ -53,6 +58,10 @@ export interface HubSources {
   taskShown?(taskId: string): Promise<boolean>;
   /** False for a hidden repo: its script runs are never sent. */
   repoShown?(repoId: string): Promise<boolean>;
+  /** The repos' terminals: their output so far, and where keys and sizes go. */
+  terminals?: Pick<TerminalService, "snapshot" | "write" | "resize">;
+  /** True while another computer is the active one: nothing typed reaches a terminal. */
+  locked?(): boolean;
   /** Watches a repo's git folder until the returned function is called (see RepoWatcher). */
   watchRepo?(repoId: string): Promise<() => void>;
   /** Cloud sync's status, sent when a client subscribes to `cloud`. */
@@ -60,7 +69,7 @@ export interface HubSources {
 }
 
 /** One WebSocket per browser tab: queue/account lists, login progress, task streams. */
-export class WsHub implements Broadcaster, ScriptListener {
+export class WsHub implements Broadcaster, ScriptListener, TerminalListener {
   private readonly clients = new Set<Client>();
   private sources: HubSources | null = null;
   private readonly windowListeners: ((active: boolean) => void)[] = [];
@@ -105,7 +114,7 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
 
   handle(socket: WebSocket): void {
-    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), gitRepos: new Map(), scripts: false, active: false };
+    const client: Client = { socket, queue: false, accounts: false, cloud: false, tasks: new Set(), rawTasks: new Set(), scriptRepos: new Set(), terminalRepos: new Set(), gitRepos: new Map(), scripts: false, active: false };
     this.clients.add(client);
     socket.on("message", (data) => {
       let msg: ClientMessage;
@@ -134,6 +143,28 @@ export class WsHub implements Broadcaster, ScriptListener {
     }
     const sources = this.sources;
     if (!sources) return;
+    if (msg.type === "terminal.input" || msg.type === "terminal.resize") {
+      // Handled without waiting for anything, so keys arrive in the order they were typed.
+      if (!client.terminalRepos.has(msg.repoId) || sources.locked?.()) return;
+      if (msg.type === "terminal.input") {
+        if (typeof msg.data === "string") sources.terminals?.write(msg.repoId, msg.data);
+        return;
+      }
+      const size = TerminalStartRequest.safeParse(msg);
+      if (size.success) sources.terminals?.resize(msg.repoId, size.data.cols, size.data.rows);
+      return;
+    }
+    if (msg.topic === "repo-terminal") {
+      if (msg.type === "unsubscribe") {
+        client.terminalRepos.delete(msg.repoId);
+        return;
+      }
+      if (!(await this.shownNow(() => (sources.repoShown ? sources.repoShown(msg.repoId) : true)))) return;
+      const terminal = sources.terminals?.snapshot(msg.repoId) ?? null;
+      client.terminalRepos.add(msg.repoId);
+      this.send(client, { type: "terminal.replay", repoId: msg.repoId, terminal });
+      return;
+    }
     if (msg.type === "unsubscribe" && msg.topic === "repo-scripts") {
       client.scriptRepos.delete(msg.repoId);
       return;
@@ -218,6 +249,7 @@ export class WsHub implements Broadcaster, ScriptListener {
       for (const id of c.tasks) taskIds.add(id);
       for (const id of c.rawTasks) taskIds.add(id);
       for (const id of c.scriptRepos) repoIds.add(id);
+      for (const id of c.terminalRepos) repoIds.add(id);
       for (const id of c.gitRepos.keys()) repoIds.add(id);
     }
     const hiddenTasks = new Set<string>();
@@ -242,6 +274,7 @@ export class WsHub implements Broadcaster, ScriptListener {
           c.gitRepos.delete(id);
           this.send(c, { type: "repo.closed", repoId: id });
         }
+        if (c.terminalRepos.delete(id)) this.send(c, { type: "terminal.closed", repoId: id });
         if (!c.scriptRepos.delete(id)) continue;
         this.send(c, { type: "scripts.closed", repoId: id });
       }
@@ -282,6 +315,15 @@ export class WsHub implements Broadcaster, ScriptListener {
   }
   scriptOutput(repoId: string, runId: string, chunk: string): void {
     this.broadcast((c) => c.scriptRepos.has(repoId), { type: "script.output", repoId, runId, chunk });
+  }
+  terminalStarted(repoId: string, terminal: TerminalSnapshot): void {
+    this.broadcast((c) => c.terminalRepos.has(repoId), { type: "terminal.replay", repoId, terminal });
+  }
+  terminalOutput(repoId: string, chunk: string): void {
+    this.broadcast((c) => c.terminalRepos.has(repoId), { type: "terminal.output", repoId, chunk });
+  }
+  terminalEnded(repoId: string, exitCode: number | null): void {
+    this.broadcast((c) => c.terminalRepos.has(repoId), { type: "terminal.ended", repoId, exitCode });
   }
   /** A watched repo's git data changed (RepoWatcher, already debounced). */
   repoChanged(repoId: string): void {

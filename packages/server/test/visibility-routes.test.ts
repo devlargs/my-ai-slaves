@@ -24,6 +24,7 @@ import { RepoActions } from "../src/services/repo-actions";
 import { RepoGit } from "../src/services/repo-git";
 import { RepoService } from "../src/services/repo-service";
 import { ScriptService } from "../src/services/script-service";
+import { TerminalService } from "../src/services/terminal-service";
 import { hiddenHere } from "../src/services/visibility";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
@@ -94,6 +95,7 @@ async function app() {
   const attachments = new AttachmentStore(stores.paths.attachmentsDir);
   const prompts = new PromptLibrary(stores);
   const scripts = new ScriptService(hub);
+  const terminals = new TerminalService(hub);
   const assembler = new PromptAssembler({ globalBasePrompt: async () => (await stores.settings.read()).basePrompt });
   const queue = new QueueService({ stores, accounts, repos, git, assembler, adapters, broadcaster: hub, attachments, prompts });
   const issues = new GithubIssueWatcher({ stores, repos, queue });
@@ -118,6 +120,7 @@ async function app() {
     listAccounts: () => accounts.list(),
     replay: (taskId) => queue.replayForView(taskId),
     scriptRuns: (repoId) => scripts.replay(repoId),
+    terminals,
     taskShown: (taskId) => queue.isShown(taskId),
     repoShown: async (repoId) => {
       const repo = (await repos.list()).find((r) => r.id === repoId);
@@ -137,6 +140,7 @@ async function app() {
     git,
     actions,
     scripts,
+    terminals,
     issues,
     cloud,
     visibilityChanged: () => hub.recheckVisibility(),
@@ -207,6 +211,8 @@ describe("hidden repos and subscriptions through the routes", () => {
       ["GET", "/scripts"],
       ["POST", "/scripts/run", { script: "build" }],
       ["POST", "/scripts/stop", { script: "build" }],
+      ["POST", "/terminal/start", { cols: 80, rows: 24 }],
+      ["POST", "/terminal/stop"],
       ["GET", "/github-issues"],
       ["GET", "/prompts"],
       ["POST", "/prompts", { name: "p", body: "b" }],
@@ -342,13 +348,15 @@ describe("hidden repos and subscriptions through the routes", () => {
     send({ type: "subscribe", topic: "task-raw", taskId: task.id });
     send({ type: "subscribe", topic: "task", taskId: kept.id });
     send({ type: "subscribe", topic: "repo-scripts", repoId: secret.id });
+    send({ type: "subscribe", topic: "repo-terminal", repoId: secret.id });
     send({ type: "subscribe", topic: "scripts" });
-    await waitFor(async () => socket.sent.filter((m) => m.type === "task.replay").length === 2 && socket.sent.some((m) => m.type === "scripts.replay"));
+    await waitFor(async () => socket.sent.filter((m) => m.type === "task.replay").length === 2 && socket.sent.some((m) => m.type === "scripts.replay") && socket.sent.some((m) => m.type === "terminal.replay"));
 
     expect((await t.api("PUT", "/api/visibility", { kind: "repo", id: secret.id, hidden: true })).status).toBe(200);
     // The page is told, so it can say the view is gone instead of freezing.
     expect(socket.sent).toContainEqual({ type: "task.closed", taskId: task.id });
     expect(socket.sent).toContainEqual({ type: "scripts.closed", repoId: secret.id });
+    expect(socket.sent).toContainEqual({ type: "terminal.closed", repoId: secret.id });
     expect(socket.sent.filter((m) => m.type === "task.closed")).toHaveLength(1);
     expect(socket.sent.at(-1)).toEqual({ type: "scripts.changed" });
 
@@ -358,6 +366,7 @@ describe("hidden repos and subscriptions through the routes", () => {
     t.hub.taskRaw(task.id, { src: "stdout", line: "late raw" });
     t.hub.taskStatus(task.id, "pending", null);
     t.hub.scriptOutput(secret.id, "run-1", "late script output");
+    t.hub.terminalOutput(secret.id, "late terminal output");
     t.hub.taskEvent(kept.id, event);
     // Only the other repo's task still streams (and the queue-wide status, which this socket didn't ask for).
     expect(socket.sent).toEqual([{ type: "task.event", taskId: kept.id, event }]);

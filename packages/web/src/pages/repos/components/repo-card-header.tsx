@@ -8,6 +8,7 @@ import {
   Loader2Icon,
   RefreshCwIcon,
   ServerIcon,
+  TerminalIcon,
   Trash2Icon,
 } from "lucide-react";
 import { ConfirmButton } from "@/components/confirm-dialog";
@@ -15,12 +16,12 @@ import { LabelBadge } from "@/components/label-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CardHeader, CardTitle } from "@/components/ui/card";
-import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { useLabelColor } from "@/lib/hooks";
 import { thisMachine } from "@/lib/machine";
 import { cn } from "@/lib/utils";
 import type { RepoLock } from "../repos.types";
+import { RepoIconAction } from "./repo-icon-action";
 import { UnreachableTooltip } from "./unreachable-tooltip";
 
 interface RepoCardHeaderProps {
@@ -32,6 +33,7 @@ interface RepoCardHeaderProps {
   checking: boolean;
   onCheckAgain: () => void;
   onOpenGraph: () => void;
+  onOpenTerminal: () => void;
   onSetPath: () => void;
   onDeleted: () => void;
 }
@@ -44,6 +46,7 @@ export function RepoCardHeader({
   checking,
   onCheckAgain,
   onOpenGraph,
+  onOpenTerminal,
   onSetPath,
   onDeleted,
 }: RepoCardHeaderProps) {
@@ -70,27 +73,14 @@ export function RepoCardHeader({
         <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
         <CardTitle className="min-w-0 truncate sm:shrink-0">{repo.name}</CardTitle>
         {!locked && (
-          <Tooltip content="Commit graph (all branches)">
-            <span
-              role="button"
-              tabIndex={0}
-              aria-label={`Open the commit graph of ${repo.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenGraph();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onOpenGraph();
-                }
-              }}
-              className="-my-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-paper-2 hover:text-signal-ink focus-visible:outline-2 focus-visible:outline-(--color-focus)"
-            >
+          <span className="-my-1 flex shrink-0 items-center">
+            <RepoIconAction tooltip="Commit graph (all branches)" label={`Open the commit graph of ${repo.name}`} onClick={onOpenGraph}>
               <GitGraphIcon className="size-3.5" />
-            </span>
-          </Tooltip>
+            </RepoIconAction>
+            <RepoIconAction tooltip="Terminal in the repo's folder" label={`Open a terminal in ${repo.name}`} onClick={onOpenTerminal}>
+              <TerminalIcon className="size-3.5" />
+            </RepoIconAction>
+          </span>
         )}
         {repo.labels.map((label) => (
           <LabelBadge key={label} label={label} color={colorOf(label)} className="shrink-0" />

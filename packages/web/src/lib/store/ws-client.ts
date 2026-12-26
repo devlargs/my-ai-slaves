@@ -114,6 +114,15 @@ class WsClient {
     };
   }
 
+  /** A repo's terminal (its output so far, then live) until the returned function is called. */
+  subscribeRepoTerminal(repoId: string): () => void {
+    this.persist(`terminal:${repoId}`, { type: "subscribe", topic: "repo-terminal", repoId });
+    return () => {
+      this.unpersist(`terminal:${repoId}`);
+      this.send({ type: "unsubscribe", topic: "repo-terminal", repoId });
+    };
+  }
+
   /** `repo.changed` whenever the repo's git data changes (the server watches it meanwhile), until the returned function is called. */
   subscribeRepoGit(repoId: string): () => void {
     this.persist(`git:${repoId}`, { type: "subscribe", topic: "repo-git", repoId });

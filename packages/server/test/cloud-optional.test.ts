@@ -25,6 +25,7 @@ import { RepoGit } from "../src/services/repo-git";
 import { RepoService } from "../src/services/repo-service";
 import { saveSettings } from "../src/services/settings";
 import { ScriptService } from "../src/services/script-service";
+import { TerminalService } from "../src/services/terminal-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
 import { WsHub } from "../src/ws/hub";
@@ -101,6 +102,7 @@ async function server(dataDir: string, options: { factory?: CloudStoreFactory; e
   const attachments = new AttachmentStore(stores.paths.attachmentsDir);
   const prompts = new PromptLibrary(stores);
   const scripts = new ScriptService(hub);
+  const terminals = new TerminalService(hub);
   const assembler = new PromptAssembler({ globalBasePrompt: async () => (await stores.settings.read()).basePrompt });
   const queue = new QueueService({ stores, accounts, repos, git, assembler, adapters, broadcaster: hub, attachments, prompts });
   const issues = new GithubIssueWatcher({ stores, repos, queue });
@@ -121,7 +123,7 @@ async function server(dataDir: string, options: { factory?: CloudStoreFactory; e
   });
   queue.onRunEnded(() => cloud.runEnded());
   const app: FastifyInstance = Fastify({ logger: false });
-  registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud });
+  registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, terminals, issues, cloud });
   await app.ready();
   const api = async (method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => {
     const res = await app.inject({ method, url, payload: payload as object | undefined });

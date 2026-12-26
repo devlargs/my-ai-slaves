@@ -44,6 +44,9 @@ export function handleServerMessage(msg: ServerMessage, unpersist: (key: string)
     case "scripts.closed":
       unpersist(`scripts:${msg.repoId}`);
       break;
+    case "terminal.closed":
+      unpersist(`terminal:${msg.repoId}`);
+      break;
     case "repo.closed":
       unpersist(`git:${msg.repoId}`);
       break;

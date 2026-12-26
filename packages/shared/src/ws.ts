@@ -1,7 +1,7 @@
 /**
  * One WebSocket at /ws (same origin). JSON text frames.
  */
-import type { AccountView, CloudStatus, LoginState, ScriptRun, ScriptRunInfo, TaskView } from "./api";
+import type { AccountView, CloudStatus, LoginState, ScriptRun, ScriptRunInfo, TaskView, TerminalSnapshot } from "./api";
 import type { QueuedTaskStatus } from "./schemas/queue";
 import type { RawLine, StreamEvent } from "./stream";
 
@@ -29,6 +29,12 @@ export type ClientMessage =
   /** That some repo's script started or ended (no names: the Running Scripts page fetches the list). */
   | { type: "subscribe"; topic: "scripts" }
   | { type: "unsubscribe"; topic: "scripts" }
+  /** A repo's terminal, only while its dialog is open. */
+  | { type: "subscribe"; topic: "repo-terminal"; repoId: string }
+  | { type: "unsubscribe"; topic: "repo-terminal"; repoId: string }
+  /** Keys typed into it / its new size (ignored unless subscribed to that repo's terminal). */
+  | { type: "terminal.input"; repoId: string; data: string }
+  | { type: "terminal.resize"; repoId: string; cols: number; rows: number }
   /**
    * Whether this tab's window is the active one (visible and focused), sent on connect and on every
    * change. Cloud sync only retries after an error while some window is.
@@ -80,5 +86,11 @@ export type ServerMessage =
   | { type: "repo.closed"; repoId: string }
   /** Some script started or ended (to `scripts` subscribers). */
   | { type: "scripts.changed" }
+  /** A repo's terminal from the start: sent right after subscribing, and when a new shell starts (null = none yet). */
+  | { type: "terminal.replay"; repoId: string; terminal: TerminalSnapshot | null }
+  | { type: "terminal.output"; repoId: string; chunk: string }
+  | { type: "terminal.ended"; repoId: string; exitCode: number | null }
+  /** The repo was hidden while its terminal was open: its `repo-terminal` subscription is dropped. */
+  | { type: "terminal.closed"; repoId: string }
   /** Show a browser notification. */
   | { type: "notify"; taskId: string; title: string; body: string };

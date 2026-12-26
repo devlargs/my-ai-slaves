@@ -12,6 +12,8 @@ export interface RepoCardState extends RepoLock {
   checkAgain: () => Promise<void>;
   graphOpen: boolean;
   setGraphOpen: (open: boolean) => void;
+  terminalOpen: boolean;
+  setTerminalOpen: (open: boolean) => void;
   /** Collapsed path-missing card: open it with the path editor showing. */
   startSettingPath: () => void;
   patch: (body: UpdateRepoRequest) => Promise<Repo | undefined>;
@@ -26,6 +28,7 @@ export function useRepoCard(
   const [settingPath, setSettingPath] = useState(false);
   const [checking, setChecking] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const checkAgain = async () => {
     setChecking(true);
     const fresh = await attempt(api.checkRepo(repo.id));
@@ -47,6 +50,8 @@ export function useRepoCard(
     checkAgain,
     graphOpen,
     setGraphOpen,
+    terminalOpen,
+    setTerminalOpen,
     startSettingPath: () => {
       onToggle?.();
       setSettingPath(true);

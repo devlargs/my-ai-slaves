@@ -3,6 +3,7 @@ import { AlertTriangleIcon } from "lucide-react";
 import { GitGraphDialog } from "@/components/git-graph";
 import { RepoPromptsEditor } from "@/components/repo-prompts";
 import { RepoScriptsPanel } from "@/components/repo-scripts";
+import { RepoTerminalDialog } from "@/components/repo-terminal";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { ChainEditor } from "./chain-editor";
@@ -40,6 +41,7 @@ export function RepoCard({ repo, allLabels, expanded, onToggle, onChange, onDele
         checking={card.checking}
         onCheckAgain={() => void card.checkAgain()}
         onOpenGraph={() => card.setGraphOpen(true)}
+        onOpenTerminal={() => card.setTerminalOpen(true)}
         onSetPath={card.startSettingPath}
         onDeleted={onDeleted}
       />
@@ -91,6 +93,7 @@ export function RepoCard({ repo, allLabels, expanded, onToggle, onChange, onDele
         </div>
       </CardContent>
       <GitGraphDialog repoId={repo.id} repoName={repo.name} open={card.graphOpen} onOpenChange={card.setGraphOpen} />
+      <RepoTerminalDialog repoId={repo.id} repoName={repo.name} open={card.terminalOpen} onOpenChange={card.setTerminalOpen} />
     </Card>
   );
 }

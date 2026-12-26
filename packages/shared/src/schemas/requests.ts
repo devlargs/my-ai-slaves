@@ -86,6 +86,13 @@ export type SetLabelColorRequest = z.infer<typeof SetLabelColorRequest>;
 export const ScriptRequest = z.object({ script: z.string().min(1) });
 export type ScriptRequest = z.infer<typeof ScriptRequest>;
 
+/** POST /api/repos/:id/terminal/start: the size the terminal is shown at. */
+export const TerminalStartRequest = z.object({
+  cols: z.number().int().min(2).max(1000),
+  rows: z.number().int().min(1).max(1000),
+});
+export type TerminalStartRequest = z.infer<typeof TerminalStartRequest>;
+
 // ── Git (the graph view; only run on a click) ───────────────────────────────
 /** fetch = `git fetch --all --prune`; pull-ff = merge, fast-forward if possible; pull-ff-only; pull-rebase. */
 export const PullMode = z.enum(["fetch", "pull-ff", "pull-ff-only", "pull-rebase"]);

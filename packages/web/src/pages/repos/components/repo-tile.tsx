@@ -1,13 +1,14 @@
 import type { RepoView } from "@my-ai-slaves/shared";
-import { AlertTriangleIcon, GitGraphIcon, PlayIcon, ServerIcon } from "lucide-react";
+import { AlertTriangleIcon, GitGraphIcon, PlayIcon, ServerIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { GitGraphDialog } from "@/components/git-graph";
 import { LabelBadge } from "@/components/label-badge";
+import { RepoTerminalDialog } from "@/components/repo-terminal";
 import { Badge } from "@/components/ui/badge";
-import { Tooltip } from "@/components/ui/tooltip";
 import { useLabelColor } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { repoLock } from "../repos.utils";
+import { RepoIconAction } from "./repo-icon-action";
 import { UnreachableTooltip } from "./unreachable-tooltip";
 
 interface RepoTileProps {
@@ -20,6 +21,7 @@ interface RepoTileProps {
 export function RepoTile({ repo, running, onOpen }: RepoTileProps) {
   const colorOf = useLabelColor();
   const [graphOpen, setGraphOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const { unreachable, pathMissing, locked } = repoLock(repo);
   return (
     <div
@@ -56,19 +58,14 @@ export function RepoTile({ repo, running, onOpen }: RepoTileProps) {
             </UnreachableTooltip>
           )}
           {!locked && (
-            <Tooltip content="Commit graph (all branches)">
-              <button
-                type="button"
-                aria-label={`Open the commit graph of ${repo.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setGraphOpen(true);
-                }}
-                className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-paper-2 hover:text-signal-ink focus-visible:outline-2 focus-visible:outline-(--color-focus)"
-              >
+            <>
+              <RepoIconAction tooltip="Commit graph (all branches)" label={`Open the commit graph of ${repo.name}`} onClick={() => setGraphOpen(true)}>
                 <GitGraphIcon className="size-3.5" />
-              </button>
-            </Tooltip>
+              </RepoIconAction>
+              <RepoIconAction tooltip="Terminal in the repo's folder" label={`Open a terminal in ${repo.name}`} onClick={() => setTerminalOpen(true)}>
+                <TerminalIcon className="size-3.5" />
+              </RepoIconAction>
+            </>
           )}
         </span>
       </div>
@@ -98,9 +95,10 @@ export function RepoTile({ repo, running, onOpen }: RepoTileProps) {
           )}
         </span>
       )}
-      {/* Its own events stay out of the tile (a click in the graph must not open the repo). */}
+      {/* Its own events stay out of the tile (a click in the graph or the terminal must not open the repo). */}
       <div className="contents" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
         <GitGraphDialog repoId={repo.id} repoName={repo.name} open={graphOpen} onOpenChange={setGraphOpen} />
+        <RepoTerminalDialog repoId={repo.id} repoName={repo.name} open={terminalOpen} onOpenChange={setTerminalOpen} />
       </div>
     </div>
   );

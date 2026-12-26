@@ -22,7 +22,7 @@ it's checked out; you review what changed, then mark the task finished or discar
   pull / push / merge / rebase / cherry-pick / reset / stage / commit actions, run only when you click them.
 - **GitHub issues to tasks:** new issues in a repo (opened by you, assigned to you, with a label, or any)
   can be queued automatically through the `gh` CLI.
-- **Remote repos over SSH**, repo scripts from `package.json`, token usage stats per account.
+- **Remote repos over SSH**, repo scripts from `package.json`, a terminal per repo, token usage stats per account.
 - **Settings sync between your computers** (optional) through your own free Firebase project: accounts
   (never their logins), committers, settings, prompts and repos, with each computer's own repo paths.
   See [docs/cloud-sync.md](docs/cloud-sync.md).
@@ -120,7 +120,7 @@ My AI Slaves runs coding agents on your machine with your permissions. Know what
   credentials allow, as your repo prompts tell it to. Review what changed before marking a task finished.
 - **The local API has no login.** The server listens on `127.0.0.1:3005` only and refuses requests
   from other websites (Host, Origin and Sec-Fetch-Site checks), but any program running on your
-  computer can call it, and through it queue tasks or run a repo's scripts. Don't run it on a
+  computer can call it, and through it queue tasks, run a repo's scripts or type in a repo's terminal. Don't run it on a
   machine you share with people or software you don't trust.
 - **Remote repos** run git and the CLIs on the server over `ssh`, using your `~/.ssh/config` and that
   server's own CLI logins.

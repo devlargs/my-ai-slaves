@@ -60,7 +60,7 @@ packages/server   Fastify 5 + @fastify/websocket + node-pty (Node 22, run with t
   src/providers   one ProviderAdapter per CLI: claude-code/, cursor-agent/, antigravity/ (args, stream parser, limit detection)
   src/services    QueueService (scheduler, runs, fallback, replies, review; what a run sends is the pure planRun in
                   run-plan.ts), PromptAssembler, AccountRouter (pure) + AccountService, RepoService, RepoActions (commit
-                  graph actions), RepoWatcher, ScriptService + script-ports.ts, GithubIssueWatcher, repo-skills.ts +
+                  graph actions), RepoWatcher, ScriptService + script-ports.ts, TerminalService, GithubIssueWatcher, repo-skills.ts +
                   personal-skills.ts, visibility.ts, avatar-proxy.ts, ssh-hosts.ts, settings.ts,
                   cloud/ (cloud-sync.ts, docs.ts = pure doc mapping, cloud-store.ts = boundary, firebase-store.ts = the real one)
   src/login       LoginService (CLI logins in a hidden pty)

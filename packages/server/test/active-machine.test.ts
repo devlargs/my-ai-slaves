@@ -25,6 +25,7 @@ import { RepoActions } from "../src/services/repo-actions";
 import { RepoGit } from "../src/services/repo-git";
 import { RepoService } from "../src/services/repo-service";
 import { ScriptService } from "../src/services/script-service";
+import { TerminalService } from "../src/services/terminal-service";
 import { AttachmentStore } from "../src/storage/attachment-store";
 import { openDataStores } from "../src/storage/data-stores";
 import { WsHub } from "../src/ws/hub";
@@ -94,6 +95,7 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, opt
   const attachments = new AttachmentStore(stores.paths.attachmentsDir);
   const prompts = new PromptLibrary(stores);
   const scripts = new ScriptService(hub);
+  const terminals = new TerminalService(hub);
   const assembler = new PromptAssembler({ globalBasePrompt: async () => (await stores.settings.read()).basePrompt });
   const queue = new QueueService({ stores, accounts, repos, git, assembler, adapters, broadcaster: hub, attachments, prompts });
   const issues = new GithubIssueWatcher({ stores, repos, queue });
@@ -135,7 +137,7 @@ async function machine(cloud: MemoryCloud, kind: "mac" | "pc", host: string, opt
   issues.pauseWhile(() => sync.holdReason() !== null);
   stores.onQueueChangedElsewhere(() => sync.queueChanged());
   const app = Fastify({ logger: false });
-  registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, issues, cloud: sync });
+  registerRoutes(app, { stores, accounts, repos, queue, assembler, adapters, logins, attachments, prompts, git, actions, scripts, terminals, issues, cloud: sync });
   await app.ready();
   apps.push(app);
   syncs.push(sync);
@@ -275,6 +277,7 @@ describe("one active machine", () => {
       await mac.api("POST", `/api/repos/${repo.id}/git/pull`, {}),
       await mac.api("POST", `/api/repos/${repo.id}/git/commit`, { summary: "x" }),
       await mac.api("POST", `/api/repos/${repo.id}/scripts/run`, { script: "dev" }),
+      await mac.api("POST", `/api/repos/${repo.id}/terminal/start`, { cols: 80, rows: 24 }),
       await mac.api("DELETE", `/api/repos/${repo.id}`),
       await mac.api("PUT", "/api/visibility", { repos: [], accounts: [] }),
       // A percent-encoded path still reaches the /api route (the router decodes it), so it is refused too.

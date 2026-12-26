@@ -26,6 +26,7 @@ import {
   ReorderRequest,
   ReplyRequest,
   ScriptRequest,
+  TerminalStartRequest,
   SetLabelColorRequest,
   SetRepoPathRequest,
   SettingsFile,
@@ -57,6 +58,7 @@ import type { RepoService } from "../services/repo-service";
 import { listRepoSkills } from "../services/repo-skills";
 import { readSshHosts, setSshAlias } from "../services/ssh-hosts";
 import type { ScriptService } from "../services/script-service";
+import type { TerminalService } from "../services/terminal-service";
 import { saveSettings } from "../services/settings";
 import { hiddenHere, readHidden, readVisibility, shownUsage, tasksOnHiddenExtraRepos } from "../services/visibility";
 import { AttachmentError, type AttachmentStore } from "../storage/attachment-store";
@@ -78,6 +80,7 @@ export interface RouteDeps {
   git: RepoGit;
   actions: RepoActions;
   scripts: ScriptService;
+  terminals: TerminalService;
   /** GitHub issues → queued tasks. */
   issues: GithubIssueWatcher;
   /** Settings sync through Firebase (all Firebase traffic is the server's). */
@@ -102,7 +105,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 const params = (req: { params: unknown }) => req.params as { id: string };
 
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
-  const { stores, accounts, repos, queue, assembler, logins, attachments, prompts, git, actions, scripts, issues, cloud } = deps;
+  const { stores, accounts, repos, queue, assembler, logins, attachments, prompts, git, actions, scripts, terminals, issues, cloud } = deps;
   const avatars = deps.avatars ?? new AvatarProxy();
   const compose =
     deps.compose ?? new ComposeCommits({ stores, accounts, adapters: deps.adapters, actions, busy: (id) => queue.busyRepoIds().has(id) });
@@ -366,6 +369,16 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     await scripts.stop(params(req).id, script);
     return { ok: true };
   });
+  // The repo's terminal: its output, keys and size go over the WebSocket (`repo-terminal`).
+  app.post("/api/repos/:id/terminal/start", async (req) => {
+    const size = parseBody(TerminalStartRequest, req.body);
+    await terminals.start(await repos.get(params(req).id), size);
+    return { ok: true };
+  });
+  app.post("/api/repos/:id/terminal/stop", async (req) => {
+    await terminals.stop(params(req).id);
+    return { ok: true };
+  });
 
   app.get("/api/label-colors", () => repos.labelColors());
   app.put("/api/label-colors", async (req) => {
@@ -391,9 +404,9 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return { polling: githubIssuePolling, ...(await issues.checkNow(repo)) };
   });
   app.delete("/api/repos/:id", async (req) => {
-    // Check first: a repo that can't be removed (queued tasks) keeps its running scripts.
+    // Check first: a repo that can't be removed (queued tasks) keeps its running scripts and terminal.
     await repos.assertRemovable(params(req).id);
-    await scripts.stopAll(params(req).id);
+    await Promise.all([scripts.stopAll(params(req).id), terminals.forget(params(req).id)]);
     await repos.remove(params(req).id);
     return { ok: true };
   });

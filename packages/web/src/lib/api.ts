@@ -24,6 +24,7 @@ import type {
   RunningScriptsResponse,
   RepoSkills,
   ScriptRunInfo,
+  TerminalStartRequest,
   AccountView,
   Attachment,
   CreatePromptRequest,
@@ -125,6 +126,8 @@ export const api = {
   getRepoSkills: (id: string) => request<RepoSkills>("GET", `/repos/${enc(id)}/skills`),
   getRepoScripts: (id: string) => request<RepoScripts>("GET", `/repos/${enc(id)}/scripts`),
   runRepoScript: (id: string, script: string) => request<ScriptRunInfo>("POST", `/repos/${enc(id)}/scripts/run`, { script }),
+  startRepoTerminal: (id: string, size: TerminalStartRequest) => request<Ok>("POST", `/repos/${enc(id)}/terminal/start`, size),
+  stopRepoTerminal: (id: string) => request<Ok>("POST", `/repos/${enc(id)}/terminal/stop`),
   stopRepoScript: (id: string, script: string) => request<Ok>("POST", `/repos/${enc(id)}/scripts/stop`, { script }),
   getLabelColors: () => request<LabelColors>("GET", "/label-colors"),
   setLabelColor: (label: string, color: LabelColor | null) =>
