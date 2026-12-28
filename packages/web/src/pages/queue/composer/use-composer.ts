@@ -131,6 +131,9 @@ export function useComposer(editingDraft: TaskView | null, onEditingDraftChange:
     if (task) {
       onEditingDraftChange(null);
       empty();
+      // A custom model or effort is for this task only: the next one starts on the defaults.
+      picks.pickModel(DEFAULT_PICK);
+      picks.pickEffort(DEFAULT_PICK);
     }
   };
 

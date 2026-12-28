@@ -6,7 +6,7 @@ import { storageGet, storageRemove } from "@/lib/utils";
 export const CHAIN = "__chain__";
 export const REPO_KEY = "slaves.lastRepo";
 export const EXTRA_REPOS_KEY = "slaves.lastExtraRepos";
-/** The composer's last picked model and effort (Claude Code), kept for the next task. */
+/** The composer's picked model and effort (Claude Code), kept until a task is queued. */
 export const MODEL_KEY = "slaves.lastModel";
 export const EFFORT_KEY = "slaves.lastEffort";
 /** Select value for "no pick": the Settings model / the CLI's own effort. */

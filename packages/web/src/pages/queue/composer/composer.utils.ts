@@ -105,7 +105,7 @@ type ComposerContent = {
   setMode: (mode: TaskMode) => void;
 };
 
-/** Back to a new task, after queueing or closing a draft. The repo, account, model and effort picks stay. */
+/** Back to a new task, after queueing or closing a draft. The other picks stay (queueing resets model and effort itself). */
 export function emptyComposer({ setMessage, files, bound, repoSets, setMode }: ComposerContent): void {
   setMessage("");
   files.clear();

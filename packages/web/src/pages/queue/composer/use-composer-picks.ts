@@ -31,7 +31,7 @@ export interface ComposerPicks {
   needsAccount: boolean;
 }
 
-/** The composer's pickers: repos, account, model, effort and mode (repos, model and effort are remembered). */
+/** The composer's pickers: repos, account, model, effort and mode (repos are remembered; model and effort until a task is queued). */
 export function useComposerPicks(repos: RepoView[] | undefined): ComposerPicks {
   const allAccounts = useStore((s) => s.accounts);
   const [repo, setRepo] = useState<string | undefined>(() => storageGet(REPO_KEY) ?? undefined);
@@ -51,7 +51,7 @@ export function useComposerPicks(repos: RepoView[] | undefined): ComposerPicks {
     storageSet(EXTRA_REPOS_KEY, JSON.stringify(next));
   };
   const [account, setAccount] = useState<string>(CHAIN);
-  // Claude Code's --model / --effort for this task; the pick is remembered for the next one.
+  // Claude Code's --model / --effort for this task; the pick is remembered until the task is queued.
   const [model, setModel] = useState<string>(() => storageGet(MODEL_KEY) || DEFAULT_PICK);
   const [effort, setEffort] = useState<string>(() => parseEffort(storageGet(EFFORT_KEY)));
   // Ask (read-only) / Plan (no edits) / Auto. Not remembered: every new task starts on Auto.
