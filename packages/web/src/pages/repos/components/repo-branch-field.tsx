@@ -1,7 +1,8 @@
 import type { Repo, UpdateRepoRequest } from "@my-ai-slaves/shared";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
+import { RepoSettingRow } from "./repo-setting-row";
 
 interface RepoBranchFieldProps {
   repo: Repo;
@@ -12,26 +13,33 @@ interface RepoBranchFieldProps {
 export function RepoBranchField({ repo, onSave }: RepoBranchFieldProps) {
   const [branch, setBranch] = useState(repo.defaultBranch);
   useEffect(() => setBranch(repo.defaultBranch), [repo.defaultBranch]);
+  const changed = branch.trim() !== repo.defaultBranch;
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={`branch-${repo.id}`}>Base branch (a task&apos;s diff compares to it when the agent moves to another branch)</Label>
+    <RepoSettingRow
+      label="Base branch"
+      htmlFor={`branch-${repo.id}`}
+      hint="A task's diff compares to it when the agent moves to another branch."
+    >
       <form
-        className="flex gap-2"
+        className="flex w-full gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (branch.trim() && branch !== repo.defaultBranch) void onSave({ defaultBranch: branch.trim() });
+          if (changed && branch.trim()) void onSave({ defaultBranch: branch.trim() });
         }}
       >
         <Input
           id={`branch-${repo.id}`}
           value={branch}
           onChange={(e) => setBranch(e.target.value)}
-          className="font-mono text-xs"
+          className="max-w-sm font-mono text-xs"
+          spellCheck={false}
         />
-        <Button type="submit" variant="outline" disabled={!branch.trim() || branch === repo.defaultBranch}>
-          Save
-        </Button>
+        {changed && (
+          <Button type="submit" disabled={!branch.trim()}>
+            Save
+          </Button>
+        )}
       </form>
-    </div>
+    </RepoSettingRow>
   );
 }

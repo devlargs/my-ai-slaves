@@ -18,21 +18,23 @@ export function ReposPage() {
 
   return (
     <div className={pageColumn}>
-      <PageHeader
-        title="Repositories"
-        description={
-          <>
-            Tasks run in each repo exactly as it&apos;s checked out. The app never creates, switches or commits
-            branches: the repo&apos;s prompts tell the agent how to handle changes.
-          </>
-        }
-      />
-
-      <RegisterRepoCard onRegistered={page.registered} />
+      {/* Hidden, not unmounted, while a repo is open: what was typed in the Register card stays. */}
+      <div hidden={Boolean(opened)} className={opened ? undefined : "flex flex-col gap-6"}>
+        <PageHeader
+          title="Repositories"
+          description={
+            <>
+              Tasks run in each repo exactly as it&apos;s checked out. The app never creates, switches or commits
+              branches: the repo&apos;s prompts tell the agent how to handle changes.
+            </>
+          }
+        />
+        <RegisterRepoCard onRegistered={page.registered} />
+      </div>
 
       {repos?.length === 0 && <p className="text-[13px] text-muted-foreground">No repositories yet.</p>}
       {opened ? (
-        <div>
+        <div className="-mb-3">
           <Button size="sm" variant="ghost" className="-ml-2" onClick={page.backToGrid}>
             <ArrowLeftIcon /> All repositories
           </Button>

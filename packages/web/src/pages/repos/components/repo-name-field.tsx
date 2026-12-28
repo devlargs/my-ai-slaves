@@ -1,8 +1,9 @@
 import type { Repo, UpdateRepoRequest } from "@my-ai-slaves/shared";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { folderNameOf } from "../repos.utils";
+import { RepoSettingRow } from "./repo-setting-row";
 
 interface RepoNameFieldProps {
   repo: Repo;
@@ -13,31 +14,26 @@ interface RepoNameFieldProps {
 export function RepoNameField({ repo, onSave }: RepoNameFieldProps) {
   const [name, setName] = useState(repo.name);
   useEffect(() => setName(repo.name), [repo.name]);
-  const folderName = folderNameOf(repo);
+  const changed = name.trim() !== repo.name;
   return (
-    <form
-      className="flex flex-col gap-1.5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (name.trim() !== repo.name) void onSave({ name: name.trim() });
-      }}
-    >
-      <Label htmlFor={`name-${repo.id}`}>Name</Label>
-      <div className="flex gap-2">
+    <RepoSettingRow label="Name" htmlFor={`name-${repo.id}`} hint="Only in this app. Blank uses the folder's name.">
+      <form
+        className="flex w-full gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed) void onSave({ name: name.trim() });
+        }}
+      >
         <Input
           id={`name-${repo.id}`}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={folderName}
+          placeholder={folderNameOf(repo)}
           maxLength={100}
+          className="max-w-sm"
         />
-        <Button type="submit" variant="outline" disabled={name.trim() === repo.name}>
-          Save
-        </Button>
-      </div>
-      <span className="text-[11px] text-muted-foreground">
-        Only how it shows in this app; the folder on disk keeps its name. Blank goes back to “{folderName}”.
-      </span>
-    </form>
+        {changed && <Button type="submit">Save</Button>}
+      </form>
+    </RepoSettingRow>
   );
 }

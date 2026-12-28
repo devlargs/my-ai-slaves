@@ -7,7 +7,7 @@ Let the user start and stop a repo's package.json scripts (dev servers, builds, 
 ## Requirements
 
 ### Requirement: List a repo's package.json scripts
-The Repos page SHALL show, in a collapsible Scripts section of each repo, the scripts from the package.json at the repo's root, in file order, each as `<package manager> run <name>` with its command. The package manager SHALL be the one named in package.json's `packageManager`, else the one whose lockfile is present (pnpm, yarn, bun), else npm.
+The Repos page SHALL show, in a Scripts tab of each repo (`repo-management` › "Tabs on an opened repo"), the scripts from the package.json at the repo's root, in file order, each as `<package manager> run <name>` with its command. The package manager SHALL be the one named in package.json's `packageManager`, else the one whose lockfile is present (pnpm, yarn, bun), else npm.
 
 #### Scenario: pnpm repo
 - **WHEN** a repo has `pnpm-lock.yaml` and no `packageManager` field
@@ -127,11 +127,11 @@ The sidebar SHALL show the number of scripts running now next to Running Scripts
 - **THEN** the sidebar shows 3 for Running Scripts and no port lookup runs for it
 
 ### Requirement: Repos with running scripts open on the Repos page
-The Repos page SHALL report which repos have a script running, so their cards start expanded in list view and their tiles show a running marker in grid view (`repo-management` › "Repo tiles in grid view"), and the Scripts section header SHALL show "<n> running".
+The Repos page SHALL report which repos have a script running, so their cards start expanded in list view and their tiles show a running marker in grid view (`repo-management` › "Repo tiles in grid view"), and the Scripts tab SHALL show "<n> running", whichever tab is open (on windows under 640 px, a live dot with that text for screen readers).
 
 #### Scenario: Header count
 - **WHEN** one of a repo's scripts runs
-- **THEN** its Scripts header shows "1 running"
+- **THEN** its Scripts tab shows "1 running"
 
 #### Scenario: Running marker on a tile
 - **WHEN** the Repos page opens in grid view while a script of `app` is running

@@ -5,10 +5,10 @@ import { SortableList } from "@/components/sortable-list";
 import { AccountStatusBadge, ProviderLabel } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useStore } from "@/lib/store";
 import { RemoteAccountActions } from "./remote-account-actions";
+import { RepoSettingRow } from "./repo-setting-row";
 
 interface ChainEditorProps {
   repo: Repo;
@@ -30,16 +30,16 @@ export function ChainEditor({ repo, onSave }: ChainEditorProps) {
   };
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>Account chain (first available runs the task)</Label>
+    <RepoSettingRow label="Account chain" hint="The first available account runs the task. Drag to reorder.">
       {chain.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-rule-strong p-2.5 text-xs text-muted-foreground">
+        <p className="w-full rounded-lg border border-dashed border-rule-strong p-2.5 text-xs text-muted-foreground">
           No accounts yet. Tasks for this repo can&apos;t run until you add one.
         </p>
       ) : (
         <SortableList
           items={chain}
           getId={(id) => id}
+          className="w-full"
           onReorder={(ids) => void save(ids)}
           renderItem={(id, handle) => {
             const account = byId.get(id);
@@ -51,7 +51,9 @@ export function ChainEditor({ repo, onSave }: ChainEditorProps) {
                 <span className="min-w-0 flex-1 truncate font-medium">{id}</span>
                 {account ? (
                   <>
-                    <ProviderLabel provider={account.provider} />
+                    <span className="shrink-0 max-sm:hidden">
+                      <ProviderLabel provider={account.provider} />
+                    </span>
                     <AccountStatusBadge account={account} />
                   </>
                 ) : (
@@ -61,6 +63,7 @@ export function ChainEditor({ repo, onSave }: ChainEditorProps) {
                   size="icon-sm"
                   variant="ghost"
                   title="Remove from chain"
+                  aria-label={`Remove ${id} from the chain`}
                   onClick={() => void save(chain.filter((c) => c !== id))}
                 >
                   <XIcon />
@@ -92,6 +95,6 @@ export function ChainEditor({ repo, onSave }: ChainEditorProps) {
           </p>
         )
       )}
-    </div>
+    </RepoSettingRow>
   );
 }

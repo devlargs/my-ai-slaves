@@ -28,7 +28,7 @@ export function RepoPathOverlay({ repo, editing, onEditing, onFixed, onHidden }:
     onHidden,
   );
   return (
-    <div className="absolute inset-0 z-10 flex items-start justify-center p-2 pt-6 sm:p-6">
+    <div className="z-10 col-start-1 row-start-1 flex min-w-0 items-start justify-center p-2 pt-12 sm:p-6 sm:pt-14">
       <div className="flex w-full max-w-md flex-col gap-3 rounded-xl border border-rule bg-surface p-4 shadow-float">
         <div className="flex items-start gap-2">
           <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-ink" />

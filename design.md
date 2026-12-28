@@ -16,7 +16,12 @@ modern-minimal: a calm developer tool. An instrument panel, not a marketing page
   - a **two-pane workbench** (Queue, History): a 420–440px list column with a `PanelHeader`, and a
     detail pane with its own title block and underline tabs; or
   - a **single column** (Repos, Settings): `max-w-4xl`, `PageHeader` (title + one line + hairline),
-    then hairline panels stacked 24px apart.
+    then hairline panels stacked 24px apart. A repo opened from the grid stands alone: back link, then its card,
+    whose header carries the title (18px), path and actions.
+  - A panel with more than one job (an opened repo) splits into **underline tabs**, daily work first and set-once
+    settings last, never side-by-side columns of fields.
+- **Setting rows** (`RepoSettingRow`): name + one short help line on the left (14rem), control on the right (at most
+  36rem), hairline between rows; stacked below `md`. A field's Save appears only once the field has changed.
 - **Landing page** (`packages/landing`, the marketing site): _Landing_. Same tokens (it imports
   `tokens.css`), Geist, coral budget and CTA voice; left-aligned display titles. It may go bigger
   than the app: display type up to ~5rem, 20px card radii, one ink band and an ink final CTA card,

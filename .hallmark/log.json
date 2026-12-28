@@ -1,5 +1,15 @@
 [
   {
+    "date": "2026-12-28",
+    "scope": "repo detail",
+    "genre": "modern-minimal",
+    "macrostructure": "Workbench (single column, tabbed panel + setting rows)",
+    "theme": "Coral",
+    "theme_axes": "light+dark / geometric-sans (Geist) / warm",
+    "enrichment": "none (product UI)",
+    "brief": "Opened repository: tabs instead of nine stacked fields and a side column"
+  },
+  {
     "date": "2026-11-18",
     "scope": "app",
     "genre": "modern-minimal",

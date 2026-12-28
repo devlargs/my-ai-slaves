@@ -1,20 +1,12 @@
 import type { Repo, RepoView } from "@my-ai-slaves/shared";
 import { AlertTriangleIcon } from "lucide-react";
 import { GitGraphDialog } from "@/components/git-graph";
-import { RepoPromptsEditor } from "@/components/repo-prompts";
-import { RepoScriptsPanel } from "@/components/repo-scripts";
 import { RepoTerminalDialog } from "@/components/repo-terminal";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { ChainEditor } from "./chain-editor";
-import { CommitterEditor } from "./committer-editor";
-import { GithubIssuesEditor } from "./github-issues-editor";
-import { LabelsEditor } from "./labels-editor";
-import { RepoBranchField } from "./repo-branch-field";
 import { RepoCardHeader } from "./repo-card-header";
-import { RepoFolderEditor } from "./repo-folder-editor";
-import { RepoNameField } from "./repo-name-field";
 import { RepoPathOverlay } from "./repo-path-overlay";
+import { RepoTabs } from "./repo-tabs";
 import { useRepoCard } from "./use-repo-card";
 
 interface RepoCardProps {
@@ -46,52 +38,36 @@ export function RepoCard({ repo, allLabels, expanded, onToggle, onChange, onDele
         onDeleted={onDeleted}
       />
       {/* Hidden, not unmounted: an unsaved repo prompt survives collapsing. */}
-      <CardContent id={`repo-body-${repo.id}`} hidden={!expanded}>
+      <div id={`repo-body-${repo.id}`} hidden={!expanded}>
         {unreachable && (
-          <p className="mb-4 flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-xs text-warning-ink">
+          <p className="mx-4 mb-2 flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-xs text-warning-ink">
             <AlertTriangleIcon className="mt-px size-3.5 shrink-0" />
             Unable to load the repo at this time. Its settings are locked until it&apos;s reachable again.
           </p>
         )}
-        {/* Outside the locked settings: a folder that moved (unreachable) is fixed right here. */}
-        {!repo.host && !pathMissing && <RepoFolderEditor repo={repo} onChange={onChange} />}
-        <div className="relative">
-        <div
-          aria-hidden={pathMissing || undefined}
-          className={cn(
-            "grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2",
-            pathMissing && "pointer-events-none opacity-55 select-none",
+        {/* One grid cell for both, so the card is as tall as the taller of the tabs and the overlay. */}
+        <div className="grid grid-cols-1">
+          <div inert={pathMissing} className={cn("col-start-1 row-start-1 min-w-0", pathMissing && "opacity-55 select-none")}>
+            <RepoTabs
+              repo={repo}
+              allLabels={allLabels}
+              lock={{ unreachable, pathMissing, locked }}
+              active={expanded}
+              onPatch={patch}
+              onChange={onChange}
+            />
+          </div>
+          {pathMissing && (
+            <RepoPathOverlay
+              repo={repo}
+              editing={card.settingPath}
+              onEditing={card.setSettingPath}
+              onFixed={onChange}
+              onHidden={onDeleted}
+            />
           )}
-        >
-        <fieldset disabled={locked} className={cn("flex min-w-0 flex-col gap-4", unreachable && !pathMissing && "opacity-55")}>
-          <RepoNameField repo={repo} onSave={patch} />
-          <RepoBranchField repo={repo} onSave={patch} />
-          <LabelsEditor repo={repo} allLabels={allLabels} onSave={(labels) => patch({ labels })} />
-          <ChainEditor repo={repo} onSave={(chain) => patch({ accountChain: chain })} />
-          <CommitterEditor repo={repo} onSave={patch} />
-          <GithubIssuesEditor repo={repo} onSave={patch} />
-        </fieldset>
-        <div className="flex min-w-0 flex-col gap-6">
-          {/* Outside the locked settings: an unreachable repo's prompts stay readable (read-only). */}
-          <fieldset disabled={pathMissing} className="min-w-0">
-            <RepoPromptsEditor repoId={repo.id} readOnly={locked} />
-          </fieldset>
-          <fieldset disabled={locked} className={cn("min-w-0", unreachable && !pathMissing && "opacity-55")}>
-            <RepoScriptsPanel repoId={repo.id} active={expanded && !locked} />
-          </fieldset>
         </div>
-        </div>
-        {pathMissing && (
-          <RepoPathOverlay
-            repo={repo}
-            editing={card.settingPath}
-            onEditing={card.setSettingPath}
-            onFixed={onChange}
-            onHidden={onDeleted}
-          />
-        )}
-        </div>
-      </CardContent>
+      </div>
       <GitGraphDialog repoId={repo.id} repoName={repo.name} open={card.graphOpen} onOpenChange={card.setGraphOpen} />
       <RepoTerminalDialog repoId={repo.id} repoName={repo.name} open={card.terminalOpen} onOpenChange={card.setTerminalOpen} />
     </Card>

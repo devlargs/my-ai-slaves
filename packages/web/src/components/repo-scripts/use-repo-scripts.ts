@@ -1,5 +1,5 @@
 import type { RepoScripts, ScriptRun } from "@my-ai-slaves/shared";
-import { type Dispatch, type SetStateAction, useState } from "react";
+import { useState } from "react";
 import { withName } from "@/components/repo-scripts/repo-scripts.utils";
 import { useScriptRuns } from "@/components/repo-scripts/use-script-runs";
 import { api, attempt } from "@/lib/api";
@@ -15,8 +15,6 @@ export interface RepoScriptsModel {
   setOpenFor: (name: string, value: boolean) => void;
   /** The script whose Run/Stop is waiting on the server. */
   busy: string | null;
-  sectionOpen: boolean;
-  setSectionOpen: Dispatch<SetStateAction<boolean>>;
   run: (name: string) => Promise<void>;
   stop: (name: string) => Promise<void>;
   scripts: RepoScripts["scripts"];
@@ -35,7 +33,6 @@ export function useRepoScripts(repoId: string, active: boolean): RepoScriptsMode
   const runs = useScriptRuns(repoId, active);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const [sectionOpen, setSectionOpen] = useState(false);
   const setOpenFor = (name: string, value: boolean) => setOpen((prev) => withName(prev, name, value));
 
   const run = async (name: string) => {
@@ -53,5 +50,5 @@ export function useRepoScripts(repoId: string, active: boolean): RepoScriptsMode
   const scripts = data?.scripts ?? [];
   const pm = data?.packageManager ?? "npm";
   const runningCount = scripts.filter((s) => runs[s.name]?.status === "running").length;
-  return { data, loading, error, runs, open, setOpenFor, busy, sectionOpen, setSectionOpen, run, stop, scripts, pm, runningCount };
+  return { data, loading, error, runs, open, setOpenFor, busy, run, stop, scripts, pm, runningCount };
 }

@@ -4,11 +4,12 @@ import { useState } from "react";
 import { LabelColorPicker, labelColorAttr } from "@/components/label-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { useLabelColor } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { SUGGESTED_LABELS } from "../repos.types";
 import { hasLabel, normalizeLabel } from "../repos.utils";
+import { RepoSettingRow } from "./repo-setting-row";
 
 interface LabelsEditorProps {
   repo: Repo;
@@ -31,10 +32,34 @@ export function LabelsEditor({ repo, allLabels, onSave }: LabelsEditorProps) {
   };
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={`labels-${repo.id}`}>Labels</Label>
-      {repo.labels.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+    <RepoSettingRow
+      label="Labels"
+      htmlFor={`labels-${repo.id}`}
+      hint="For filtering this page; never sent to the agent. Click one to change its colour."
+    >
+      <form
+        className="flex w-full gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add(draft);
+        }}
+      >
+        <Input
+          id={`labels-${repo.id}`}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Add a label"
+          maxLength={40}
+          className="max-w-sm"
+        />
+        {draft.trim() && (
+          <Button type="submit">
+            <PlusIcon /> Add
+          </Button>
+        )}
+      </form>
+      {(repo.labels.length > 0 || suggestions.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5">
           {repo.labels.map((label) => (
             <Badge
               key={label}
@@ -63,33 +88,11 @@ export function LabelsEditor({ repo, allLabels, onSave }: LabelsEditorProps) {
               </button>
             </Badge>
           ))}
-        </div>
-      )}
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void add(draft);
-        }}
-      >
-        <Input
-          id={`labels-${repo.id}`}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Add a label, e.g. Personal or Company"
-          maxLength={40}
-        />
-        <Button type="submit" variant="outline" disabled={!draft.trim()}>
-          <PlusIcon /> Add
-        </Button>
-      </form>
-      {suggestions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">Quick add:</span>
           {suggestions.map((label) => (
             <button
               key={label}
               type="button"
+              aria-label={`Add label ${label}`}
               onClick={() => void add(label)}
               className="flex h-5 cursor-pointer items-center gap-1 rounded-full border border-dashed border-rule-strong px-2 text-[11px] text-ink-2 transition-colors hover:border-ink hover:text-ink"
             >
@@ -99,9 +102,6 @@ export function LabelsEditor({ repo, allLabels, onSave }: LabelsEditorProps) {
           ))}
         </div>
       )}
-      <span className="text-[11px] text-muted-foreground">
-        Only for keeping track here (filter the list above); never sent to the agent. Click a label to pick its colour.
-      </span>
-    </div>
+    </RepoSettingRow>
   );
 }

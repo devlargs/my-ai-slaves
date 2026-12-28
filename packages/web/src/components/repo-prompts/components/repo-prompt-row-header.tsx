@@ -33,9 +33,9 @@ export function RepoPromptRowHeader({ prompt, handle, expanded, dirty, onToggle,
         <ChevronRightIcon
           className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", expanded && "rotate-90")}
         />
-        <span className="shrink-0 text-[13px] font-medium text-ink">{prompt.name}</span>
+        <span className="min-w-0 truncate text-[13px] font-medium text-ink sm:shrink-0" title={prompt.name}>{prompt.name}</span>
         {dirty && <Badge variant="warning">unsaved</Badge>}
-        {!expanded && <span className="min-w-0 truncate text-[11px] text-muted-foreground">{firstLine(prompt.body)}</span>}
+        {!expanded && <span className="min-w-0 truncate text-[11px] text-muted-foreground max-sm:hidden">{firstLine(prompt.body)}</span>}
         {!expanded && prompt.attachments.length > 0 && (
           <span className="num shrink-0 text-[11px] text-muted-foreground">
             · {prompt.attachments.length} file{prompt.attachments.length === 1 ? "" : "s"}
