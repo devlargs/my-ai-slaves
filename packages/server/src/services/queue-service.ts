@@ -2169,6 +2169,8 @@ export class QueueService {
 
     if (result.outcome !== "logged-out") this.authRetried.delete(task.id);
 
+    // Sent once the queue without this run is published: pages play a sound if nothing is left to do.
+    let notice: Notice | null = null;
     switch (result.outcome) {
       case "not-started": {
         // Nothing ran and nothing changed: the task goes back to waiting (files and session kept).
@@ -2218,7 +2220,7 @@ export class QueueService {
           if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Reply queued");
         } else if (!quiet) {
           this.deps.broadcaster.taskStatus(task.id, "needs-review", answered ? "Answered" : "Ready for review");
-          this.deps.broadcaster.notify(task.id, answered ? "Task answered" : "Task ready for review", task.title);
+          notice = { title: answered ? "Task answered" : "Task ready for review", body: task.title };
         }
         break;
       }
@@ -2251,7 +2253,7 @@ export class QueueService {
         const maxFallbacks = MAX_FALLBACKS_PER_ACCOUNT * Math.max(1, new Set(candidates).size);
         if (task.fallbacks + 1 >= maxFallbacks) {
           const what = result.outcome === "limit" ? "a usage limit" : "a logged-out account";
-          await this.failRun(
+          notice = await this.failRun(
             task,
             run,
             `Stopped after ${maxFallbacks} runs that ended on ${what} (last: ${account.id}, ${reason}).`,
@@ -2334,17 +2336,21 @@ export class QueueService {
       }
 
       case "failed": {
-        await this.failRun(task, run, result.message, { exitCode: result.exitCode, stderrTail: result.stderrTail, ...usage });
+        notice = await this.failRun(task, run, result.message, { exitCode: result.exitCode, stderrTail: result.stderrTail, ...usage });
         break;
       }
     }
 
     await this.publish();
+    if (notice) this.deps.broadcaster.notify(task.id, notice.title, notice.body);
     void this.tick();
   }
 
-  /** A failed reply goes back to review (the earlier work stays); a failed first run leaves the queue. */
-  private async failRun(task: Task, run: LiveRun, message: string, data: Record<string, unknown>): Promise<void> {
+  /**
+   * A failed reply goes back to review (the earlier work stays); a failed first run leaves the queue.
+   * Returns the notification to send (null for a hidden repo's task).
+   */
+  private async failRun(task: Task, run: LiveRun, message: string, data: Record<string, unknown>): Promise<Notice | null> {
     const base = { taskId: task.id, repo: task.repo, account: run.account.id };
     const quiet = await this.quiet(task);
     if (run.isReply) {
@@ -2363,8 +2369,14 @@ export class QueueService {
       this.log({ ...base, event: "failed", detail: message.slice(0, 500), data });
       if (!quiet) this.deps.broadcaster.taskStatus(task.id, "failed", message);
     }
-    if (!quiet) this.deps.broadcaster.notify(task.id, "Task failed", `${task.title}: ${message.slice(0, 140)}`);
+    return quiet ? null : { title: "Task failed", body: `${task.title}: ${message.slice(0, 140)}` };
   }
+}
+
+/** A notification about how a run ended. */
+interface Notice {
+  title: string;
+  body: string;
 }
 
 /** A run's session for its activity entry, when the CLI reported one. */

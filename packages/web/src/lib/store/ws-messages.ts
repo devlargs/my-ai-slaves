@@ -1,6 +1,7 @@
 import type { ServerMessage } from "@my-ai-slaves/shared";
+import { playDoneSound, queueIsDone } from "../done-sound";
 import { closeLive, queueLive } from "./live-batch";
-import { setAccounts, setCloudStatus, setQueuePaused, setTasks } from "./state";
+import { getState, setAccounts, setCloudStatus, setQueuePaused, setTasks } from "./state";
 
 // ── Notifications ───────────────────────────────────────────────────────────
 
@@ -52,6 +53,8 @@ export function handleServerMessage(msg: ServerMessage, unpersist: (key: string)
       break;
     case "notify":
       notify(msg.title, msg.body);
+      // Sent after the queue.updated that shows the ended run, and never for a cancel, discard or pause.
+      if (queueIsDone(getState().tasks)) void playDoneSound();
       break;
     default:
       break;

@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO, type Task } from "@my-ai-slaves/shared";
+import { type ActivityEntry, type Attachment, CreateTaskRequest, NO_REPO, type Task, type TaskView } from "@my-ai-slaves/shared";
 import { createAdapters } from "../src/providers";
 import { AccountService } from "../src/services/account-service";
 import { RepoGit } from "../src/services/repo-git";
@@ -2040,6 +2040,27 @@ describe("QueueService: pausing the whole queue", () => {
     await fresh.setPaused(false);
     await waitFor(taskWith(fresh, task.id, "needs-review"));
     await fresh.shutdown();
+  });
+});
+
+describe("QueueService: notification when a run ends", () => {
+  it.each([
+    ["finishes", "one job", "Task ready for review", "needs-review"],
+    ["fails", "FAIL one job", "Task failed", undefined],
+  ])("goes out after the queue update that shows it, when a task %s", async (_how, message, title, status) => {
+    // What a page knows when the notification arrives (it plays a sound if nothing is left to do).
+    let shown: TaskView[] = [];
+    const seen: { title: string; status: string | undefined }[] = [];
+    const { queue, repo } = await setup(undefined, {
+      ...nullBroadcaster,
+      queueUpdated: (tasks) => {
+        shown = structuredClone(tasks);
+      },
+      notify: (taskId, t) => seen.push({ title: t, status: shown.find((x) => x.id === taskId)?.status }),
+    });
+    await queue.create({ repo: repo.id, message });
+    await waitFor(async () => seen.length > 0);
+    expect(seen).toEqual([{ title, status }]);
   });
 });
 
