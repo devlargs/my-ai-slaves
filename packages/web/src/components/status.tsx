@@ -1,20 +1,8 @@
 import { type AccountView, PROVIDER_NAMES, type ProviderId } from "@my-ai-slaves/shared";
+import { taskVariant } from "@/components/status.utils";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { useNow } from "@/lib/hooks";
 import { cn, formatDuration } from "@/lib/utils";
-
-const taskVariants: Record<string, BadgeVariant> = {
-  draft: "secondary",
-  pending: "outline",
-  running: "signal",
-  "needs-review": "review",
-  answered: "answered",
-  interrupted: "destructive",
-  done: "success",
-  failed: "destructive",
-  discarded: "secondary",
-  cancelled: "secondary",
-};
 
 const taskLabels: Record<string, string> = { "needs-review": "review" };
 
@@ -30,7 +18,7 @@ export function LiveDot({ className }: { className?: string }) {
 
 export function TaskStatusBadge({ status, className }: { status: string; className?: string }) {
   return (
-    <Badge variant={taskVariants[status] ?? "outline"} className={className}>
+    <Badge variant={taskVariant(status)} className={className}>
       {status === "running" && <LiveDot />}
       {taskLabels[status] ?? status}
     </Badge>

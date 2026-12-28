@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickedText, repoOptions, toggleValue } from "../src/components/filter-select/filter-select.utils";
+import { pickedText, pickedTones, repoOptions, toggleValue } from "../src/components/filter-select/filter-select.utils";
 
 const options = [
   { value: "a", label: "Alpha", count: 1 },
@@ -18,6 +18,15 @@ describe("filter select", () => {
     expect(pickedText(options, [])).toBeNull();
     expect(pickedText(options, ["b"])).toBe("Beta");
     expect(pickedText(options, ["a", "b"])).toBe("2");
+  });
+
+  it("gives the closed dropdown the colours of the ticked options that have one", () => {
+    const toned = [options[0]!, { ...options[1]!, tone: { text: "green" } }, { ...options[2]!, tone: { text: "red" } }];
+    expect(pickedTones(toned, ["c", "a", "b"])).toEqual([
+      { value: "b", tone: { text: "green" } },
+      { value: "c", tone: { text: "red" } },
+    ]);
+    expect(pickedTones(toned, [])).toEqual([]);
   });
 
   it("lists repos by name and keeps a ticked one that has no task left", () => {

@@ -1,7 +1,8 @@
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactElement } from "react";
+import { ToneDot } from "@/components/filter-select/components/tone-dot";
 import type { FilterOption } from "@/components/filter-select/filter-select.types";
-import { filterTriggerClass, pickedText, toggleValue } from "@/components/filter-select/filter-select.utils";
+import { filterTriggerClass, pickedText, pickedTones, toggleValue } from "@/components/filter-select/filter-select.utils";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -9,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 export interface FilterSelectProps<T extends string> {
   /** What it filters by ("Status"). */
@@ -24,6 +26,7 @@ export interface FilterSelectProps<T extends string> {
 /** A multi-select filter dropdown: All, then each option with its count. It stays open while ticking. */
 export function FilterSelect<T extends string>({ label, options, total, value, onChange }: FilterSelectProps<T>): ReactElement {
   const picked = pickedText(options, value);
+  const tones = pickedTones(options, value);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className={filterTriggerClass(picked !== null)}>
@@ -31,6 +34,13 @@ export function FilterSelect<T extends string>({ label, options, total, value, o
           {label}
           {picked !== null && `: ${picked}`}
         </span>
+        {tones.length > 0 && (
+          <span className="flex shrink-0 items-center gap-0.5">
+            {tones.map((t) => (
+              <ToneDot key={t.value} tone={t.tone} />
+            ))}
+          </span>
+        )}
         <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} aria-label={`Filter by ${label.toLowerCase()}`} className="max-w-72">
@@ -45,7 +55,8 @@ export function FilterSelect<T extends string>({ label, options, total, value, o
             checked={value.includes(o.value)}
             onCheckedChange={() => onChange(toggleValue(options, value, o.value))}
           >
-            <span className="min-w-0 flex-1 truncate" title={o.label}>
+            {o.tone && <ToneDot tone={o.tone} />}
+            <span className={cn("min-w-0 flex-1 truncate", o.tone?.text)} title={o.label}>
               {o.label}
             </span>
             <span className="num text-[11px] text-muted-foreground">{o.count}</span>

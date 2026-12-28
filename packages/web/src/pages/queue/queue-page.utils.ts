@@ -1,5 +1,6 @@
 import { matchesSearch, shownStatus, type TaskView } from "@my-ai-slaves/shared";
 import type { FilterOption, RepoCount } from "@/components/filter-select";
+import { statusTone } from "@/components/status.utils";
 import {
   byLatest,
   byStatusGroup,
@@ -60,9 +61,9 @@ export function noMatchText(search: string, view: QueueView): string {
   return search.trim() && !canClear(view) ? "No task matches your search." : "No task matches these filters.";
 }
 
-/** The Status dropdown's options: Pinned, then each status, with their counts. */
+/** The Status dropdown's options: Pinned, then each status, with their counts and their badges' colours. */
 export function statusOptions(counts: Record<QueueFilterStatus, number>): FilterOption<QueueFilterStatus>[] {
-  return QUEUE_FILTER_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s], count: counts[s] }));
+  return QUEUE_FILTER_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s], count: counts[s], tone: statusTone(s) }));
 }
 
 /** How many of the queue's tasks use each repo, as main or other repo. */

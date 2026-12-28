@@ -13,6 +13,11 @@ export function pickedText<T extends string>(options: readonly FilterOption<T>[]
   return String(picked.length);
 }
 
+/** The ticked options that have a colour, in the options' order: the closed dropdown's dots. */
+export function pickedTones<T extends string>(options: readonly FilterOption<T>[], picked: readonly T[]): Pick<Required<FilterOption<T>>, "value" | "tone">[] {
+  return options.flatMap((o) => (o.tone && picked.includes(o.value) ? [{ value: o.value, tone: o.tone }] : []));
+}
+
 /** The repos by name; a ticked one whose last task has left the list stays, with 0, so it can be unticked. */
 export function repoOptions(repos: readonly RepoCount[], picked: readonly string[], repoName: (id: string) => string): FilterOption[] {
   const gone = picked.filter((id) => !repos.some((r) => r.id === id)).map((id) => ({ id, count: 0 }));

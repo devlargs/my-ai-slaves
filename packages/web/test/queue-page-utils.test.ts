@@ -96,6 +96,17 @@ describe("queue page utils", () => {
   it("lists each status with its count", () => {
     const options = statusOptions({ pinned: 0, running: 1, pending: 2, "needs-review": 0, answered: 3, interrupted: 0, draft: 0 });
     expect(options.map((o) => o.label)).toEqual(["Pinned", "Running", "Pending", "Review", "Answered", "Interrupted", "Draft"]);
-    expect(options[4]).toEqual({ value: "answered", label: "Answered", count: 3 });
+    expect(options[4]).toEqual({ value: "answered", label: "Answered", count: 3, tone: { text: "text-answered-ink" } });
+    expect(options.map((o) => o.tone?.text)).toEqual([
+      "text-ink-2",
+      "text-signal-ink",
+      "text-muted-foreground",
+      "text-review-ink",
+      "text-answered-ink",
+      "text-danger-ink",
+      "text-muted-foreground",
+    ]);
+    // Pending and Draft share a colour; the hollow dot tells them apart.
+    expect(options.filter((o) => o.tone?.hollow).map((o) => o.value)).toEqual(["pending"]);
   });
 });
