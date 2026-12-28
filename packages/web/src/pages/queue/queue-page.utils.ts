@@ -1,4 +1,5 @@
-import { matchesSearch, type TaskView } from "@my-ai-slaves/shared";
+import { matchesSearch, shownStatus, type TaskView } from "@my-ai-slaves/shared";
+import type { FilterOption, RepoCount } from "@/components/filter-select";
 import {
   byLatest,
   byStatusGroup,
@@ -7,7 +8,8 @@ import {
   type QueueFilterStatus,
   type QueueSort,
 } from "@/lib/queue-order";
-import { STATUS_LABELS, type StatusChip } from "./queue-page.types";
+import { taskRepos } from "./queue-list.utils";
+import { STATUS_LABELS } from "./queue-page.types";
 
 /**
  * The task to open when the open one left the queue: the one that was next in line (or the one before it
@@ -29,57 +31,66 @@ export function nextAfterRemoval(before: TaskView[], tasks: TaskView[], selected
 }
 
 /**
- * The queue as listed: filtered by search, then either by status and grouped (running, pending, needing review,
- * the rest) or, sorted by latest, every status newest first (the status filter is ignored).
+ * The queue as listed: filtered by repo, status and search, then grouped (running, pending, needing review, answered,
+ * the rest) or, sorted by latest, every status newest first.
  */
-export function shownQueue(
-  tasks: TaskView[],
-  search: string,
-  statusFilter: QueueFilterStatus | null,
-  repoName: (id: string) => string,
-  sort: QueueSort = "grouped",
-): TaskView[] {
-  const latest = sort === "latest";
-  const byStatus = filterByStatus(tasks, latest ? null : statusFilter);
+export function shownQueue(tasks: TaskView[], search: string, view: QueueView, repoName: (id: string) => string): TaskView[] {
+  const latest = view.sort === "latest";
+  const inRepos = view.repos.length === 0 ? tasks : tasks.filter((t) => taskRepos(t).some((r) => view.repos.includes(r)));
+  const byStatus = filterByStatus(inRepos, latest ? [] : view.statuses);
   const found = search.trim()
     ? byStatus.filter((t) =>
         matchesSearch(search, [
           t.title,
           t.message,
           t.id,
-          t.status,
+          shownStatus(t),
           t.currentAccount,
           t.pendingReply,
           t.waitingReply?.message,
-          ...[t.repo, ...t.extraRepos.map((x) => x.repo)].flatMap((r) => [r, repoName(r)]),
+          ...taskRepos(t).flatMap((r) => [r, repoName(r)]),
         ]),
       )
     : byStatus;
   return latest ? byLatest(found) : byStatusGroup(found);
 }
 
-/** The queue's chips: All, Pinned, then each status, with their counts. */
-export function statusChips(total: number, counts: Record<QueueFilterStatus, number>): StatusChip[] {
-  return [
-    { key: null, label: "All", count: total },
-    ...QUEUE_FILTER_STATUSES.map((s) => ({ key: s, label: STATUS_LABELS[s], count: counts[s] })),
-  ];
+/** What the list says when tasks are queued but none is shown. */
+export function noMatchText(search: string, view: QueueView): string {
+  return search.trim() && !canClear(view) ? "No task matches your search." : "No task matches these filters.";
 }
 
-/** What the chip row picks: one status (null = All) and the sort; Latest and a status chip never both apply. */
+/** The Status dropdown's options: Pinned, then each status, with their counts. */
+export function statusOptions(counts: Record<QueueFilterStatus, number>): FilterOption<QueueFilterStatus>[] {
+  return QUEUE_FILTER_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s], count: counts[s] }));
+}
+
+/** How many of the queue's tasks use each repo, as main or other repo. */
+export function queueRepoCounts(tasks: TaskView[]): RepoCount[] {
+  const counts = new Map<string, number>();
+  for (const t of tasks) for (const id of new Set(taskRepos(t))) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return [...counts].map(([id, count]) => ({ id, count }));
+}
+
+/** What the row under the search box picks (nothing ticked = all); Latest and a status never both apply. */
 export interface QueueView {
-  status: QueueFilterStatus | null;
+  statuses: QueueFilterStatus[];
+  repos: string[];
   sort: QueueSort;
 }
 
-export const DEFAULT_QUEUE_VIEW: QueueView = { status: null, sort: "grouped" };
+export const DEFAULT_QUEUE_VIEW: QueueView = { statuses: [], repos: [], sort: "grouped" };
 
-/** Picking a status chip (null = All) ends the Latest sort. */
-export const pickStatus = (status: QueueFilterStatus | null): QueueView => ({ status, sort: "grouped" });
+/** Ticking statuses ends the Latest sort. */
+export const pickStatuses = (view: QueueView, statuses: QueueFilterStatus[]): QueueView => ({ ...view, statuses, sort: "grouped" });
 
-/** Latest on lists every status (the chips go back to All); off goes back to the grouped order. */
-export const toggleLatest = (view: QueueView): QueueView =>
-  view.sort === "latest" ? DEFAULT_QUEUE_VIEW : { status: null, sort: "latest" };
+/** Latest on lists every status (Status goes back to All); off goes back to the grouped order. The repos stay. */
+export const toggleLatest = (view: QueueView): QueueView => ({
+  ...view,
+  statuses: [],
+  sort: view.sort === "latest" ? "grouped" : "latest",
+});
 
-/** Clear is offered while a status chip other than All is picked or Latest is on. */
-export const canClear = (view: QueueView): boolean => view.status !== null || view.sort !== "grouped";
+/** Clear is offered while a status or repo is ticked or Latest is on. */
+export const canClear = (view: QueueView): boolean =>
+  view.statuses.length > 0 || view.repos.length > 0 || view.sort !== "grouped";

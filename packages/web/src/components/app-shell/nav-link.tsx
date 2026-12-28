@@ -26,7 +26,7 @@ export function NavLink({ item: { route: r, label, icon: Icon }, active, tally, 
     >
       <Icon className={cn("size-4", active ? "text-ink" : "text-muted-foreground")} />
       {label}
-      {r === "queue" && <QueueCounts total={tally.total} running={tally.running} review={tally.review} className="ml-auto" />}
+      {r === "queue" && <QueueCounts total={tally.total} running={tally.running} review={tally.review} answered={tally.answered} className="ml-auto" />}
       {r === "scripts" && runningScripts > 0 && (
         <span
           title={`${runningScripts} running`}

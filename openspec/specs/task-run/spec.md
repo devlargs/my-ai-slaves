@@ -218,7 +218,7 @@ The system SHALL tell the page when the CLI last wrote anything (at most every 5
 - **THEN** the working row shows "no output from the CLI for <time>" in the warning colour
 
 ### Requirement: Run outcomes
-The system SHALL end a run as: success → "needs review" (session recorded, "Task ready for review" notification); failed first run → off the queue into History as failed ("Task failed" notification); failed reply → back to "needs review" with a "Reply run failed" warning in its log; stopped → "interrupted" with its session kept. A failed run, first run or reply, SHALL send the "Task failed" notification.
+The system SHALL end a run as: success → "needs review" (session recorded, "Task ready for review" notification, or "Task answered" for an Ask or Plan run); failed first run → off the queue into History as failed ("Task failed" notification); failed reply → back to "needs review" with a "Reply run failed" warning in its log; stopped → "interrupted" with its session kept. A failed run, first run or reply, SHALL send the "Task failed" notification.
 
 #### Scenario: Successful run
 - **WHEN** the CLI exits with a successful result

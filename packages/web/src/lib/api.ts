@@ -195,7 +195,7 @@ export const api = {
   pinTask: (id: string, pinned: boolean) => request<Ok>("POST", `/tasks/${enc(id)}/pin`, { pinned } satisfies PinTaskRequest),
   discardTask: (id: string) => request<Ok>("POST", `/tasks/${enc(id)}/discard`, { confirm: true }),
 
-  history: (offset = 0, limit = 50, search = "") =>
-    request<HistoryPage>("GET", `/history?offset=${offset}&limit=${limit}${search ? `&q=${enc(search)}` : ""}`),
+  history: (offset = 0, limit = 50, search = "", repos: readonly string[] = []) =>
+    request<HistoryPage>("GET", `/history?offset=${offset}&limit=${limit}${search ? `&q=${enc(search)}` : ""}${repos.map((r) => `&repo=${enc(r)}`).join("")}`),
   usageStats: () => request<UsageStatsResponse>("GET", "/stats/usage"),
 };

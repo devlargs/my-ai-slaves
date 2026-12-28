@@ -44,6 +44,9 @@
   /* review: a light, warm leaf green; yellower and paler than success so "review" never reads as "done" */
   --color-review-soft: oklch(95.2% 0.055 128);
   --color-review-ink: oklch(46% 0.11 132);
+  /* answered: a quiet slate blue; a finished question or plan, nothing to check */
+  --color-answered-soft: oklch(95% 0.022 245);
+  --color-answered-ink: oklch(45% 0.085 248);
 
   /* floating layers only (popover, select, dialog) */
   --shadow-float: 0 1px 2px oklch(23% 0.012 55 / 0.06), 0 8px 24px -6px oklch(23% 0.012 55 / 0.14);
@@ -121,6 +124,8 @@
   --color-danger-ink: oklch(80% 0.12 27);
   --color-review-soft: oklch(28% 0.055 130);
   --color-review-ink: oklch(87% 0.13 128);
+  --color-answered-soft: oklch(28% 0.04 245);
+  --color-answered-ink: oklch(82% 0.075 240);
 
   --shadow-float: 0 1px 2px oklch(0% 0 0 / 0.3), 0 10px 28px -6px oklch(0% 0 0 / 0.5);
   --color-scrim: oklch(10% 0.006 55 / 0.6);

@@ -14,6 +14,7 @@ const badgeVariants = cva(
         outline: "border-rule bg-transparent text-muted-foreground",
         success: "border-transparent bg-success-soft text-success-ink",
         review: "border-transparent bg-review-soft text-review-ink",
+        answered: "border-transparent bg-answered-soft text-answered-ink",
         warning: "border-transparent bg-warning-soft text-warning-ink",
         destructive: "border-transparent bg-danger-soft text-danger-ink",
       },

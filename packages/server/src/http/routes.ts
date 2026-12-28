@@ -555,10 +555,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
 
   app.get("/api/history", async (req) => {
-    const q = req.query as { offset?: string; limit?: string; q?: string };
+    const q = req.query as { offset?: string; limit?: string; q?: string; repo?: string | string[] };
     const offset = Math.max(0, Math.floor(Number(q.offset) || 0));
     const limit = Math.min(500, Math.max(1, Math.floor(Number(q.limit) || 50)));
-    return queue.historyPage(offset, limit, typeof q.q === "string" ? q.q.slice(0, 500) : "");
+    return queue.historyPage(offset, limit, typeof q.q === "string" ? q.q.slice(0, 500) : "", [q.repo ?? []].flat().filter(Boolean));
   });
 
   // ── prompt library ────────────────────────────────────────────────────────

@@ -19,9 +19,7 @@ export function QueuePaneBody({ page }: QueuePaneBodyProps) {
           </p>
         </div>
       ) : page.shownTasks.length === 0 ? (
-        <p className="px-1 text-[13px] text-muted-foreground">
-          {page.search.trim() ? "No task matches your search." : "No task has this status."}
-        </p>
+        <p className="px-1 text-[13px] text-muted-foreground">{page.noMatch}</p>
       ) : (
         <QueueList
           tasks={page.shownTasks}

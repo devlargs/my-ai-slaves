@@ -34,4 +34,5 @@ export interface QueueTally {
   total: number;
   running: number;
   review: number;
+  answered: number;
 }

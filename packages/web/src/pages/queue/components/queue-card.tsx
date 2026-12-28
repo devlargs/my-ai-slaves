@@ -1,4 +1,4 @@
-import type { TaskView } from "@my-ai-slaves/shared";
+import { shownStatus, type TaskView } from "@my-ai-slaves/shared";
 import { ClockIcon, CornerDownRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { TaskStatusBadge } from "@/components/status";
@@ -48,7 +48,7 @@ export function QueueCard({ task, handle, current, onOpen, onOpenDraft }: QueueC
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={task.message}>
             {task.title || task.message}
           </span>
-          <TaskStatusBadge status={task.status} className="shrink-0" />
+          <TaskStatusBadge status={shownStatus(task)} className="shrink-0" />
         </div>
         <QueueCardMeta task={task} />
         {task.waitingNote && (

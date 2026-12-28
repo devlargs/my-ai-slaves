@@ -1,5 +1,6 @@
 import type { HistoryItem, HistoryPage as HistoryPageData } from "@my-ai-slaves/shared";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import type { RepoCount } from "@/components/filter-select";
 import { api, attempt } from "@/lib/api";
 import { useApi, useRepoName } from "@/lib/hooks";
 import { PAGE_SIZE } from "@/pages/history/history.types";
@@ -9,6 +10,11 @@ export interface HistoryPageModel {
   searchInput: string;
   setSearchInput: (value: string) => void;
   search: string;
+  /** The repos ticked in the Repo filter (none = every repo). */
+  repos: string[];
+  setRepos: (repos: string[]) => void;
+  /** Every repo in History, with its number of tasks. */
+  repoCounts: RepoCount[];
   data: HistoryPageData | undefined;
   items: HistoryItem[] | undefined;
   loading: boolean;
@@ -38,13 +44,17 @@ export function useHistoryPage(): HistoryPageModel {
     const t = setTimeout(() => setSearch(value), value ? 200 : 0);
     return () => clearTimeout(t);
   }, [searchInput]);
+  const [repos, setRepos] = useState<string[]>([]);
   const { data, setData, loading, reload } = useApi<HistoryPageData>(
-    () => api.history(0, firstPageSize(shownRef.current), search),
-    [search],
-    historyCacheKey(search),
+    () => api.history(0, firstPageSize(shownRef.current), search, repos),
+    [search, repos],
+    historyCacheKey(search, repos),
   );
   shownRef.current = data?.items.length ?? 0;
   const items = data?.items;
+  // Kept while another search or repo loads, so the filter's options don't flicker away.
+  const repoCountsRef = useRef<RepoCount[]>([]);
+  if (data?.repos) repoCountsRef.current = data.repos;
   const repoName = useRepoName();
   const [selected, setSelected] = useState<string | null>(null);
   const item = items?.find((h) => h.taskId === selected) ?? null;
@@ -57,14 +67,14 @@ export function useHistoryPage(): HistoryPageModel {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const page = await attempt(api.history(nextOffset, PAGE_SIZE, search));
+      const page = await attempt(api.history(nextOffset, PAGE_SIZE, search, repos));
       if (!page) return;
       setData((prev) => appendHistoryPage(prev, page));
     } finally {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [nextOffset, setData, search]);
+  }, [nextOffset, setData, search, repos]);
 
   // Load the next page when the end of the list scrolls into view.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,6 +94,9 @@ export function useHistoryPage(): HistoryPageModel {
     searchInput,
     setSearchInput,
     search,
+    repos,
+    setRepos,
+    repoCounts: repoCountsRef.current,
     data,
     items,
     loading,

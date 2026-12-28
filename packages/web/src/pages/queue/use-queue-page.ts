@@ -1,5 +1,6 @@
 import type { TaskView } from "@my-ai-slaves/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { RepoCount } from "@/components/filter-select";
 import { useResizableWidth } from "@/components/resize-handle";
 import { useRepoName } from "@/lib/hooks";
 import { OPEN_TASK_EVENT, takeTaskToOpen } from "@/lib/open-task";
@@ -7,7 +8,17 @@ import { type QueueFilterStatus, statusCounts } from "@/lib/queue-order";
 import { useStore } from "@/lib/store";
 import { storageGet, storageRemove, storageSet } from "@/lib/utils";
 import { EDITING_DRAFT_KEY } from "./drafts";
-import { canClear, DEFAULT_QUEUE_VIEW, nextAfterRemoval, pickStatus, type QueueView, shownQueue, toggleLatest } from "./queue-page.utils";
+import {
+  canClear,
+  DEFAULT_QUEUE_VIEW,
+  nextAfterRemoval,
+  noMatchText,
+  pickStatuses,
+  type QueueView,
+  queueRepoCounts,
+  shownQueue,
+  toggleLatest,
+} from "./queue-page.utils";
 
 export interface QueuePageState {
   tasks: TaskView[];
@@ -21,15 +32,18 @@ export interface QueuePageState {
   setEditingDraftId: (id: string | null) => void;
   search: string;
   setSearch: (search: string) => void;
-  statusFilter: QueueFilterStatus | null;
-  setStatusFilter: (filter: QueueFilterStatus | null) => void;
-  /** Sorted by the last thing you sent, newest first (the status chips show All meanwhile). */
-  latest: boolean;
+  /** The ticked statuses and repos, and the sort. */
+  view: QueueView;
+  setStatuses: (statuses: QueueFilterStatus[]) => void;
+  setRepos: (repos: string[]) => void;
   toggleLatest: () => void;
-  /** A status chip other than All is picked or Latest is on. */
+  /** A status or repo is ticked or Latest is on. */
   canClear: boolean;
   clearFilters: () => void;
   counts: Record<QueueFilterStatus, number>;
+  repoCounts: RepoCount[];
+  /** What the list says when nothing is shown. */
+  noMatch: string;
   filtering: boolean;
   shownTasks: TaskView[];
   listWidth: ReturnType<typeof useResizableWidth>;
@@ -88,13 +102,14 @@ export function useQueuePage(): QueuePageState {
 
   const repoName = useRepoName();
   const [search, setSearch] = useState("");
-  // The chips under the search box: one status at a time (like a tab) or Latest; not remembered.
+  // The row under the search box: statuses, repos and Latest; not remembered.
   const [view, setView] = useState<QueueView>(DEFAULT_QUEUE_VIEW);
   const counts = useMemo(() => statusCounts(tasks), [tasks]);
+  const repoCounts = useMemo(() => queueRepoCounts(tasks), [tasks]);
   // Dragging is off while the list is narrowed or not in queue order.
   const filtering = search.trim() !== "" || canClear(view);
   const shownTasks = useMemo(
-    () => shownQueue(tasks, search, view.status, repoName, view.sort),
+    () => shownQueue(tasks, search, view, repoName),
     [tasks, search, view, repoName],
   );
 
@@ -115,13 +130,15 @@ export function useQueuePage(): QueuePageState {
     setEditingDraftId,
     search,
     setSearch,
-    statusFilter: view.status,
-    setStatusFilter: (filter) => setView(pickStatus(filter)),
-    latest: view.sort === "latest",
+    view,
+    setStatuses: (statuses) => setView((v) => pickStatuses(v, statuses)),
+    setRepos: (repos) => setView((v) => ({ ...v, repos })),
     toggleLatest: () => setView(toggleLatest),
     canClear: canClear(view),
     clearFilters: () => setView(DEFAULT_QUEUE_VIEW),
     counts,
+    repoCounts,
+    noMatch: noMatchText(search, view),
     filtering,
     shownTasks,
     listWidth,

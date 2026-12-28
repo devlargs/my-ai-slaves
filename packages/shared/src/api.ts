@@ -488,13 +488,15 @@ export interface DiffResponse {
 /** POST /api/tasks/:id/discard (body { confirm: true }) → { ok: true } — stops it if running, off the queue; nothing in the repo is touched */
 
 // ── History ─────────────────────────────────────────────────────────────────
-/** GET /api/history?offset=0&limit=50 → HistoryPage (newest first; tasks no longer in the queue) */
+/** GET /api/history?offset=0&limit=50&q=<search>&repo=<id> (repeated for several) → HistoryPage (newest first; tasks no longer in the queue) */
 export interface HistoryPage {
   items: HistoryItem[];
   /** How many history items there are in all. */
   total: number;
   /** The offset to ask for next, or null when this page reached the end. */
   nextOffset: number | null;
+  /** Every repo in History with its number of tasks, whatever the search and filter. Absent from an older server. */
+  repos?: { id: string; count: number }[];
 }
 export interface HistoryItem {
   taskId: string;

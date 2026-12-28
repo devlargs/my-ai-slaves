@@ -5,8 +5,8 @@ import { SearchField } from "@/components/search-field";
 import { cn } from "@/lib/utils";
 import { Composer } from "./queue/composer";
 import { PauseQueueButton } from "./queue/components/pause-queue-button";
+import { QueueFilters } from "./queue/components/queue-filters";
 import { QueuePaneBody } from "./queue/components/queue-pane-body";
-import { StatusFilter } from "./queue/components/status-filter";
 import { TaskDetail } from "./queue/task-detail";
 import { useQueuePage } from "./queue/use-queue-page";
 
@@ -31,16 +31,7 @@ export function QueuePage() {
         {tasks.length > 0 && (
           <div className="border-b border-rule px-3 py-2">
             <SearchField value={page.search} onChange={page.setSearch} placeholder="Search the queue" />
-            <StatusFilter
-              value={page.statusFilter}
-              onChange={page.setStatusFilter}
-              total={tasks.length}
-              counts={page.counts}
-              latest={page.latest}
-              onToggleLatest={page.toggleLatest}
-              canClear={page.canClear}
-              onClear={page.clearFilters}
-            />
+            <QueueFilters page={page} />
           </div>
         )}
         <QueuePaneBody page={page} />

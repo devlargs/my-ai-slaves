@@ -5,13 +5,7 @@ export const STATUS_LABELS: Record<QueueFilterStatus, string> = {
   running: "Running",
   pending: "Pending",
   "needs-review": "Review",
+  answered: "Answered",
   interrupted: "Interrupted",
   draft: "Draft",
 };
-
-/** One of the queue's filter chips (`key` null = All). */
-export interface StatusChip {
-  key: QueueFilterStatus | null;
-  label: string;
-  count: number;
-}

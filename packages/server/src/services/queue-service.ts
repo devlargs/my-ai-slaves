@@ -17,7 +17,7 @@ import {
   skillRefs,
   type StreamEvent,
   Task,
-  type TaskMode,
+  TaskMode,
   TaskSession,
   TaskSource,
   type TaskView,
@@ -940,13 +940,15 @@ export class QueueService {
       });
       this.deps.broadcaster.taskStatus(id, "failed", "Cancelled");
     } else if (task.pendingReply !== null && task.session) {
-      // Cancelling a queued reply: back to review, work kept.
+      // Cancelling a queued reply: back to review, work kept, in the mode that work was done in.
+      const mode = lastRunMode(await this.stores.activity.forTask(id)) ?? task.mode;
       await this.updateTask(id, (t) => {
         t.status = "needs-review";
         t.pendingReply = null;
         t.replies = t.replies.slice(0, -1);
+        t.mode = mode;
       });
-      this.log({ taskId: id, repo: task.repo, account: null, event: "cancelled", detail: "Queued reply cancelled." });
+      this.log({ taskId: id, repo: task.repo, account: null, event: "cancelled", detail: "Queued reply cancelled.", data: { mode } });
     } else {
       await this.removeTask(id);
       this.log({ taskId: id, repo: task.repo, account: null, event: "cancelled", detail: "Cancelled before it ran." });
@@ -1175,7 +1177,7 @@ export class QueueService {
       accountOverride: override,
       model: field(Task.shape.model, queuedData.model, null),
       effort: field(Task.shape.effort, queuedData.effort, null),
-      mode: repo.id === NO_REPO ? "ask" : field(Task.shape.mode, queuedData.mode, "auto"),
+      mode: repo.id === NO_REPO ? "ask" : (lastRunMode(entries) ?? "auto"),
       ...(Array.isArray(queuedData.skills) && queuedData.skills.length ? { skills: field(Task.shape.skills, queuedData.skills, undefined) } : {}),
       checkout: started ? { ref: String(started.data?.ref), commit: String(started.data?.commit) } : null,
       source: field(TaskSource.nullable(), queuedData.source ?? null, null),
@@ -1450,10 +1452,13 @@ export class QueueService {
     return items;
   }
 
-  /** One page of history (newest first), for the History page's lazy loading. */
-  /** A page of History; `search` keeps the items whose title, message, repo (id or name), account, branch or id match it. */
-  async historyPage(offset: number, limit: number, search = ""): Promise<HistoryPage> {
+  /** A page of History (newest first); `repoIds` keeps those repos' tasks (none = every repo) and `search` keeps the items whose title, message, repo (id or name), account, branch or id match it. */
+  async historyPage(offset: number, limit: number, search = "", repoIds: readonly string[] = []): Promise<HistoryPage> {
     let all = await this.history();
+    const counts = new Map<string, number>();
+    for (const h of all) counts.set(h.repo, (counts.get(h.repo) ?? 0) + 1);
+    const repos = [...counts].map(([id, count]) => ({ id, count }));
+    if (repoIds.length > 0) all = all.filter((h) => repoIds.includes(h.repo));
     if (search.trim()) {
       const names = new Map((await this.deps.repos.list()).map((r) => [r.id, r.name]));
       names.set(NO_REPO, NO_REPO_NAME);
@@ -1463,7 +1468,7 @@ export class QueueService {
     }
     const items = all.slice(offset, offset + limit);
     const next = offset + items.length;
-    return { items, total: all.length, nextOffset: items.length > 0 && next < all.length ? next : null };
+    return { items, total: all.length, nextOffset: items.length > 0 && next < all.length ? next : null, repos };
   }
 
   // ── scheduler ────────────────────────────────────────────────────────────
@@ -2198,10 +2203,12 @@ export class QueueService {
           t.session = result.sessionId ? { provider: account.provider, account: account.id, sessionId: result.sessionId } : t.session;
           followUp = sendWaitingReply(t);
         });
+        // The mode this run had: `done` may already have the next reply's.
+        const answered = task.mode !== "auto";
         this.log({
           ...base,
           event: "finished",
-          detail: `Finished on ${account.id}. Ready for review.`,
+          detail: `Finished on ${account.id}. ${answered ? "Answered" : "Ready for review"}.`,
           // The session, so a reply from History can resume it once the task has left the queue.
           data: { result: result.resultText, costUsd: result.costUsd, ...sessionData(account, result.sessionId), ...usage },
         });
@@ -2210,8 +2217,8 @@ export class QueueService {
           this.logReply(done, followUp);
           if (!quiet) this.deps.broadcaster.taskStatus(task.id, "pending", "Reply queued");
         } else if (!quiet) {
-          this.deps.broadcaster.taskStatus(task.id, "needs-review", "Ready for review");
-          this.deps.broadcaster.notify(task.id, "Task ready for review", task.title);
+          this.deps.broadcaster.taskStatus(task.id, "needs-review", answered ? "Answered" : "Ready for review");
+          this.deps.broadcaster.notify(task.id, answered ? "Task answered" : "Task ready for review", task.title);
         }
         break;
       }
@@ -2404,6 +2411,21 @@ export function statusBeforeEnd(entries: readonly ActivityEntry[]): "pending" | 
     }
   }
   return "pending";
+}
+
+/**
+ * The mode of a task's last run, from its activity log: the one picked when it was queued or with the reply that run
+ * sent. A reply that never ran doesn't count; a task that never ran has the mode it was queued with.
+ */
+export function lastRunMode(entries: readonly ActivityEntry[]): TaskMode | undefined {
+  let picked: TaskMode | undefined;
+  let ran: TaskMode | undefined;
+  for (const e of entries) {
+    const mode = TaskMode.safeParse(e.data?.mode);
+    if (mode.success) picked = mode.data;
+    if (e.event === "started") ran = picked;
+  }
+  return ran ?? picked;
 }
 
 /** Ends with a full stop, so a note can go on after it. */

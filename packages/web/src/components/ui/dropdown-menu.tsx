@@ -1,4 +1,4 @@
-import { ChevronRightIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as MenuPrimitive } from "radix-ui";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
@@ -34,6 +34,35 @@ export function DropdownMenuItem({
       className={cn(row, destructive && "text-danger-ink data-[highlighted]:text-danger-ink", className)}
       {...props}
     />
+  );
+}
+
+/** A tickable row; the menu stays open, so several can be ticked in one go. */
+export function DropdownMenuCheckboxItem({
+  className,
+  children,
+  onSelect,
+  ...props
+}: React.ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
+  return (
+    <MenuPrimitive.CheckboxItem
+      className={cn(row, "group/check", className)}
+      onSelect={(e) => {
+        e.preventDefault();
+        onSelect?.(e);
+      }}
+      {...props}
+    >
+      <span
+        aria-hidden
+        className="flex size-4 shrink-0 items-center justify-center rounded-sm border border-rule-strong bg-surface text-paper group-data-[state=checked]/check:border-ink group-data-[state=checked]/check:bg-ink"
+      >
+        <MenuPrimitive.ItemIndicator>
+          <CheckIcon className="size-3!" />
+        </MenuPrimitive.ItemIndicator>
+      </span>
+      {children}
+    </MenuPrimitive.CheckboxItem>
   );
 }
 

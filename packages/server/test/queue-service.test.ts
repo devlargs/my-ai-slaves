@@ -1169,6 +1169,28 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     await expect(queue.reply(created.id, "again")).resolves.toBeUndefined();
   });
 
+  it("a cancelled reply and Back to queue leave the task in the mode of its last run", async () => {
+    const { queue, repo, stores } = await setup();
+    const created = await queue.create({ repo: repo.id, message: "plan it", mode: "plan" });
+    const get = async () => (await queue.list()).find((t) => t.id === created.id);
+    await waitFor(taskWith(queue, created.id, "needs-review"));
+    expect((await stores.activity.forTask(created.id)).find((e) => e.event === "finished")?.detail).toContain("Answered.");
+    await queue.reply(created.id, "go ahead", [], [], "auto");
+    await waitFor(async () => (await get())?.status === "needs-review" && (await get())?.pendingReply === null);
+
+    let acting = true;
+    queue.useRepoActionLock(() => acting); // the reply stays queued
+    await queue.reply(created.id, "what changed?", [], [], "ask");
+    expect((await get())?.mode).toBe("ask");
+    await queue.cancelReply(created.id);
+    expect(await get()).toMatchObject({ status: "needs-review", mode: "auto" });
+    acting = false;
+
+    await queue.markFinished(created.id);
+    await queue.restore(created.id);
+    expect(await get()).toMatchObject({ status: "needs-review", mode: "auto" });
+  });
+
   it("a reply to a History task with no recorded session queues it again as a new session", async () => {
     const { queue, repo, received } = await setup();
     const created = await queue.create({ repo: repo.id, message: "FAIL first" });
@@ -1550,16 +1572,20 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     const outcomes = Object.fromEntries((await queue.history()).map((h) => [h.taskId, h.outcome]));
     expect(outcomes).toEqual({ [running.id]: "discarded", [pending.id]: "discarded" });
     const all = await queue.history();
+    const repos = [{ id: repo.id, count: 2 }];
     const first = await queue.historyPage(0, 1);
-    expect(first).toEqual({ items: [all[0]], total: 2, nextOffset: 1 });
-    expect(await queue.historyPage(1, 1)).toEqual({ items: [all[1]], total: 2, nextOffset: null });
-    expect(await queue.historyPage(5, 10)).toEqual({ items: [], total: 2, nextOffset: null });
+    expect(first).toEqual({ items: [all[0]], total: 2, nextOffset: 1, repos });
+    expect(await queue.historyPage(1, 1)).toEqual({ items: [all[1]], total: 2, nextOffset: null, repos });
+    expect(await queue.historyPage(5, 10)).toEqual({ items: [], total: 2, nextOffset: null, repos });
     expect(await queue.historyPage(0, 10, "NEVER started")).toEqual({
       items: [all.find((h) => h.taskId === pending.id)],
       total: 1,
       nextOffset: null,
+      repos,
     });
     expect((await queue.historyPage(0, 10, "no such words")).total).toBe(0);
+    expect((await queue.historyPage(0, 10, "never", [repo.id])).total).toBe(1);
+    expect(await queue.historyPage(0, 10, "", ["other"])).toEqual({ items: [], total: 0, nextOffset: null, repos });
     expect((await stores.activity.forTask(running.id)).at(-1)?.detail).toContain("Stopped and discarded");
   });
 

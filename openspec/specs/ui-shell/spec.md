@@ -15,11 +15,15 @@ The sidebar SHALL list, in this order: Queue, Repos, Prompts, Settings, Account,
 - **THEN** the Queue page is shown and Queue is marked current
 
 ### Requirement: Sidebar counts
-The Queue item SHALL show the number of tasks in the queue (light green while any waits for review, with a tooltip saying how many) and, while tasks run, a coral running count with a live dot; nothing when the queue is empty. The Running Scripts item's count is specified in `repo-scripts` › "Sidebar count".
+The Queue item SHALL show the number of tasks in the queue (light green while any waits for review, with a tooltip saying how many wait for review and how many are answered, `task-review` › Answered tasks) and, while tasks run, a coral running count with a live dot; nothing when the queue is empty. The Running Scripts item's count is specified in `repo-scripts` › "Sidebar count".
 
 #### Scenario: Running and review tasks
 - **WHEN** the queue has 5 tasks, 1 running and 2 needing review
 - **THEN** the Queue item shows a running badge "1" and a light green "5" titled "5 in the queue · 2 waiting for review"
+
+#### Scenario: Only answered tasks
+- **WHEN** the queue has 3 tasks, 1 of them answered and none needing review
+- **THEN** the "3" is not green and is titled "3 in the queue · 1 answered"
 
 ### Requirement: Sidebar header and footer
 The sidebar SHALL show the app mark and name, "Reconnecting…" only while the live connection is down, and the cloud sync state (owned by cloud-sync). Its footer SHALL hold "Enable notifications" (only while the browser has not been asked), the desktop update control (owned by desktop-updater) and the Appearance switch. On wide windows the sidebar SHALL be resizable (180 to 400 px, remembered per browser).
@@ -160,7 +164,7 @@ Long lists SHALL draw only what is near view: live output shows the most recent 
 - **THEN** only files within about 800 px of the visible area are drawn
 
 ### Requirement: Task notifications
-When a task needs review or fails, the server SHALL send a notification ("Task ready for review" with the title, or "Task failed" with the title and up to 140 characters of the reason) to every page that follows the queue; the page SHALL show a system notification when permission was granted. The desktop app's own notifications are the desktop-app capability's.
+When a task needs review or fails, the server SHALL send a notification ("Task ready for review" with the title, "Task answered" with the title for an answered one, or "Task failed" with the title and up to 140 characters of the reason) to every page that follows the queue; the page SHALL show a system notification when permission was granted. The desktop app's own notifications are the desktop-app capability's.
 
 #### Scenario: Permission granted
 - **WHEN** notifications are allowed and a task finishes its run
@@ -169,6 +173,10 @@ When a task needs review or fails, the server SHALL send a notification ("Task r
 #### Scenario: Permission not asked yet
 - **WHEN** the browser has not been asked for notification permission
 - **THEN** the sidebar footer shows "Enable notifications", which asks once and then disappears
+
+#### Scenario: A question is answered
+- **WHEN** an Ask or Plan task finishes its run
+- **THEN** the notification reads "Task answered" with the task title
 
 ### Requirement: Links in shown text are clickable
 Every web link (starting `http://`, `https://` or `www.`) in text the app shows SHALL be clickable and open in a new

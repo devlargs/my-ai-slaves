@@ -24,6 +24,8 @@ describe("historyCacheKey", () => {
   it("keys a search apart from the plain list", () => {
     expect(historyCacheKey("")).toBe("history");
     expect(historyCacheKey("fix")).toBe("history?q=fix");
+    expect(historyCacheKey("fix", ["b", "a"])).toBe("history?q=fix&repo=a&repo=b");
+    expect(historyCacheKey("", ["a"])).toBe("history?repo=a");
   });
 });
 

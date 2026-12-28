@@ -6,6 +6,7 @@ interface QueueCountsProps {
   total: number;
   running: number;
   review: number;
+  answered: number;
   className?: string;
 }
 
@@ -13,9 +14,9 @@ interface QueueCountsProps {
  * How many tasks are running (coral, live dot) and how many are in the queue: the same number as the Queue
  * pane's header, light green while any of them wait for review. Nothing when the queue is empty.
  */
-export function QueueCounts({ total, running, review, className }: QueueCountsProps) {
+export function QueueCounts({ total, running, review, answered, className }: QueueCountsProps) {
   if (total === 0) return null;
-  const title = queueCountsTitle(total, review);
+  const title = queueCountsTitle(total, review, answered);
   return (
     <span className={cn("flex items-center gap-1", className)}>
       {running > 0 && (

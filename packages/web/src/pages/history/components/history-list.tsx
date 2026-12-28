@@ -1,9 +1,11 @@
 import { RefreshCwIcon } from "lucide-react";
+import { RepoFilter } from "@/components/filter-select";
 import { PanelHeader } from "@/components/page-header";
 import { SearchField } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { HistoryListItem } from "@/pages/history/components/history-list-item";
+import { emptyHistoryText } from "@/pages/history/history.utils";
 import type { HistoryPageModel } from "@/pages/history/use-history-page";
 
 interface HistoryListProps {
@@ -26,11 +28,19 @@ export function HistoryList({ page }: HistoryListProps) {
       </PanelHeader>
       <div className="border-b border-rule px-3 py-2">
         <SearchField value={page.searchInput} onChange={page.setSearchInput} placeholder="Search history" />
+        <div className="mt-2 flex flex-wrap gap-1">
+          <RepoFilter
+            repos={page.repoCounts}
+            value={page.repos}
+            onChange={page.setRepos}
+            total={page.repoCounts.reduce((sum, r) => sum + r.count, 0)}
+          />
+        </div>
       </div>
       <div ref={page.scrollRef} className="scroll-quiet min-h-0 flex-1 overflow-auto px-3 py-3">
         {items?.length === 0 && (
           <p className="px-1 text-[13px] text-muted-foreground">
-            {search ? "No task matches your search." : "Finished, failed and discarded tasks show up here."}
+            {emptyHistoryText(search, page.repos)}
           </p>
         )}
         <div className="flex flex-col gap-1.5">

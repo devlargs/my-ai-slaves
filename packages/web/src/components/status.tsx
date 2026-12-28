@@ -8,6 +8,7 @@ const taskVariants: Record<string, BadgeVariant> = {
   pending: "outline",
   running: "signal",
   "needs-review": "review",
+  answered: "answered",
   interrupted: "destructive",
   done: "success",
   failed: "destructive",

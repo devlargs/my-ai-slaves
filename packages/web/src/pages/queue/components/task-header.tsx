@@ -1,4 +1,4 @@
-import type { TaskView } from "@my-ai-slaves/shared";
+import { shownStatus, type TaskView } from "@my-ai-slaves/shared";
 import { ClockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { TaskStatusBadge } from "@/components/status";
@@ -22,7 +22,7 @@ export function TaskHeader({ task, children }: TaskHeaderProps) {
         <h2 className="title-display min-w-0 flex-1 basis-48 truncate text-lg leading-snug" title={task.title}>
           {task.title}
         </h2>
-        <TaskStatusBadge status={task.status} className="mt-1 shrink-0" />
+        <TaskStatusBadge status={shownStatus(task)} className="mt-1 shrink-0" />
         <RepoGraphButton repos={taskRepos(task)} />
         {(task.status === "pending" || task.status === "running") && !task.pinned && <DiscardTaskButton task={task} withLabel />}
         <PinTaskButton task={task} withLabel />

@@ -9,9 +9,16 @@ export function firstPageSize(shown: number): number {
   return Math.max(PAGE_SIZE, Math.ceil(shown / PAGE_SIZE) * PAGE_SIZE);
 }
 
-/** The cache key of the History list for a search. */
-export function historyCacheKey(search: string): string {
-  return search ? `history?q=${search}` : "history";
+/** The cache key of the History list for a search and the ticked repos (in any order). */
+export function historyCacheKey(search: string, repos: readonly string[] = []): string {
+  const query = [search && `q=${search}`, ...[...repos].sort().map((r) => `repo=${r}`)].filter(Boolean).join("&");
+  return query ? `history?${query}` : "history";
+}
+
+/** What an empty History list says. */
+export function emptyHistoryText(search: string, repos: readonly string[]): string {
+  if (repos.length > 0) return "No task matches these filters.";
+  return search ? "No task matches your search." : "Finished, failed and discarded tasks show up here.";
 }
 
 /** The next page appended to what's shown: items already there are skipped, the totals are the new page's. */
@@ -21,6 +28,7 @@ export function appendHistoryPage(prev: HistoryPageData | undefined, page: Histo
     items: [...(prev?.items ?? []), ...page.items.filter((h) => !have.has(h.taskId))],
     total: page.total,
     nextOffset: page.nextOffset,
+    ...(page.repos ? { repos: page.repos } : {}),
   };
 }
 
