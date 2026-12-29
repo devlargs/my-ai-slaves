@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { childEnv } from "../security/child-env";
 import { localInvocation, REMOTE_PID_MARKER, remoteTreeKillScript, runOn, scriptOn } from "../remote/machine";
 import { badRequest, conflict, notFound } from "./common";
 import { localPorts, localSnapshot, remotePorts } from "./script-ports";
+import { consoleProcesses, windowsTreeKill } from "./windows-console";
 
 /** The last this many characters of a run's output are kept. */
 const OUTPUT_CAP = 256 * 1024;
@@ -141,8 +142,10 @@ export class ScriptService {
         if (withPorts) {
           if (r.host) ports = r.remotePid ? await remotePorts(r.host, r.remotePid).catch(() => null) : null;
           else {
-            const snapshot = await local;
-            ports = snapshot && r.child.pid ? localPorts(snapshot, r.child.pid) : null;
+            const pid = r.child.pid;
+            // Windows: what shares the run's console counts too (its parent-pid links can break).
+            const [snapshot, attached] = await Promise.all([local, pid ? consoleProcesses(pid) : []]);
+            ports = snapshot && pid ? localPorts(snapshot, pid, attached) : null;
           }
         }
         return { ...r.info, repoName: names.get(r.info.repoId) ?? r.info.repoId, host: r.host, ports };
@@ -296,6 +299,7 @@ export class ScriptService {
     state.stopping = true;
     const { child, host } = state;
     const pid = child.pid;
+    let windowsKill: Promise<void> = Promise.resolve();
     const signal = (sig: "INT" | "TERM" | "KILL") => {
       if (host) {
         if (state.remotePid && /^\d+$/.test(state.remotePid)) {
@@ -304,8 +308,8 @@ export class ScriptService {
         }
         if (sig === "KILL") child.kill("SIGKILL");
       } else if (process.platform === "win32") {
-        // No signals there: end the whole tree.
-        if (pid) execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
+        // No signals there: end the whole tree, and whatever shares its console.
+        if (pid) windowsKill = windowsTreeKill(pid);
       } else if (pid) {
         try {
           process.kill(-pid, `SIG${sig}`); // the whole process group
@@ -317,7 +321,8 @@ export class ScriptService {
     signal(process.platform === "win32" && !host ? "KILL" : "INT");
     const term = setTimeout(() => signal("TERM"), 3000);
     const kill = setTimeout(() => signal("KILL"), 8000);
-    await state.exited;
+    // Re-run starts the script again right after this: its old dev server must be gone by then.
+    await Promise.all([state.exited, windowsKill]);
     clearTimeout(term);
     clearTimeout(kill);
   }

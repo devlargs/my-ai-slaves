@@ -18,6 +18,7 @@ describe("script ports", () => {
     const rows = parseProcessTable("  10   1  10\n  11  10  10\n  12  11  10\n  20   1  20\n  30   1  10\n");
     expect([...processTree(rows, 10)].sort()).toEqual([10, 11, 12]);
     expect([...processTree(rows, 10, 10)].sort()).toEqual([10, 11, 12, 30]);
+    expect([...processTree(rows, [11, 20])].sort()).toEqual([11, 12, 20]);
     expect(parseProcessTable("4 1\r\n5 4\r\n")).toEqual([
       { pid: 4, ppid: 1 },
       { pid: 5, ppid: 4 },

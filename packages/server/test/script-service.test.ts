@@ -146,6 +146,46 @@ server.unref();
     }
   }, 30_000);
 
+  it.runIf(process.platform === "win32")("stops a server whose parent process is gone (Windows), and reports its port", async () => {
+    // What Git Bash does as npm's script-shell: the server starts through a stub that exits at once
+    // (here cmd's `start /b`), so no parent-pid walk from the script reaches it. It still shares the
+    // run's console.
+    const main = `require("node:child_process").spawn(process.env.ComSpec, ["/d", "/c", "start", "/b", "node", "server.js"], { stdio: "inherit" });
+setInterval(() => {}, 1000);`;
+    const server = `require("node:fs").writeFileSync("server.pid", String(process.pid));
+require("node:http").createServer((q, s) => s.end()).listen(0, "127.0.0.1", function () {
+  require("node:fs").writeFileSync("server.port", String(this.address().port));
+});`;
+    const dir = await repoWith({ dev: "node main.js" }, { "main.js": main, "server.js": server });
+    const { scripts, ended } = service();
+    await scripts.run(repo(dir), "dev");
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let pid = 0;
+    let port = 0;
+    try {
+      while (!pid || !port) {
+        await new Promise((r) => setTimeout(r, 50));
+        pid = Number(await readFile(join(dir, "server.pid"), "utf8").catch(() => "0"));
+        port = Number(await readFile(join(dir, "server.port"), "utf8").catch(() => "0"));
+      }
+      const [running] = await scripts.running([{ id: "demo", name: "demo" }], true);
+      expect(running?.ports).toContain(port);
+
+      await scripts.stop("demo", "dev");
+      expect(await ended("dev")).toMatchObject({ status: "stopped" });
+      expect(alive(pid)).toBe(false);
+    } finally {
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  }, 30_000);
+
   it.skipIf(process.platform === "win32")("runs and stops scripts on an SSH host", async () => {
     await chmod(FAKE_SSH, 0o755);
     process.env.SLAVES_SSH_BIN = FAKE_SSH;

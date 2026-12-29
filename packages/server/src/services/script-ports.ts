@@ -32,8 +32,8 @@ export function parseProcessTable(text: string): ProcessRow[] {
   return rows;
 }
 
-/** `root` and every process under it, plus (macOS/Linux) anything left in its process group. */
-export function processTree(rows: ProcessRow[], root: number, group?: number): Set<number> {
+/** `root` (or each of several) and every process under it, plus (macOS/Linux) anything left in its process group. */
+export function processTree(rows: ProcessRow[], root: number | number[], group?: number): Set<number> {
   const children = new Map<number, number[]>();
   for (const r of rows) {
     if (r.pid === r.ppid) continue;
@@ -42,7 +42,7 @@ export function processTree(rows: ProcessRow[], root: number, group?: number): S
     children.set(r.ppid, list);
   }
   const seen = new Set<number>();
-  const stack = [root];
+  const stack = Array.isArray(root) ? [...root] : [root];
   if (group !== undefined) for (const r of rows) if (r.pgid === group) stack.push(r.pid);
   while (stack.length) {
     const pid = stack.pop() as number;
@@ -146,10 +146,13 @@ export async function localSnapshot(): Promise<LocalSnapshot> {
   return { rows: parseProcessTable(procs), listeners: sockets };
 }
 
-/** A local run's ports. On macOS/Linux the run is its own process group (it's started detached). */
-export function localPorts(snapshot: LocalSnapshot, pid: number): number[] {
+/**
+ * A local run's ports. On macOS/Linux the run is its own process group (it's started detached); on
+ * Windows `attached` adds the processes sharing its console, and what runs under them.
+ */
+export function localPorts(snapshot: LocalSnapshot, pid: number, attached: number[] = []): number[] {
   const group = process.platform === "win32" ? undefined : pid;
-  return portsOf(snapshot.listeners, processTree(snapshot.rows, pid, group));
+  return portsOf(snapshot.listeners, processTree(snapshot.rows, [pid, ...attached], group));
 }
 
 const SECTION = "---my-ai-slaves-sockets---";
