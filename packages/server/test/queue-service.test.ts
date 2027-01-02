@@ -351,6 +351,27 @@ describe("QueueService: runs in the repo as it is (no branches, no worktrees)", 
     expect(await attachments.find(draftFile.id)).toBeNull();
   });
 
+  it("keeps a draft in its repo's backlog and gives it back unchanged", async () => {
+    const { queue, repo, stores, repos } = await setup();
+    const saved = async (id: string) => (await stores.queue.read()).tasks.find((t) => t.id === id);
+    const draft = await queue.create({ repo: repo.id, message: "some day", model: "opus", draft: true });
+    const before = await saved(draft.id);
+    await queue.setBacklog(draft.id, true);
+    expect(await saved(draft.id)).toMatchObject({ status: "draft", backlog: true, message: "some day", model: "opus" });
+    await expect(repos.assertRemovable(repo.id)).rejects.toThrow(/\(backlog\).*Backlogs tab/);
+
+    await queue.setBacklog(draft.id, false);
+    const after = await saved(draft.id);
+    expect(after).not.toHaveProperty("backlog");
+    expect({ ...after, updatedAt: null }).toEqual({ ...before, updatedAt: null });
+
+    const task = await queue.create({ repo: repo.id, message: "now" });
+    await expect(queue.setBacklog(task.id, true)).rejects.toThrow("Only a draft can be added to the backlog.");
+    const bare = await queue.create({ repo: NO_REPO, message: "a question", draft: true });
+    await expect(queue.setBacklog(bare.id, true)).rejects.toThrow("no repository has no backlog");
+    await waitFor(taskWith(queue, task.id, "needs-review"));
+  });
+
   it("pins only a review task and locks it until it is unpinned", async () => {
     const { queue, repo, stores } = await setup();
     const waiting = await queue.create({ repo: repo.id, message: "later", draft: true });

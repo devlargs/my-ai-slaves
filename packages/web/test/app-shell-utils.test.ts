@@ -23,6 +23,7 @@ describe("queueTally", () => {
       { status: "running", mode: "auto" },
     ] as const;
     expect(queueTally(tasks)).toEqual({ total: 4, running: 2, review: 1, answered: 1 });
+    expect(queueTally([...tasks, { status: "draft", mode: "auto", backlog: true }]).total).toBe(4);
     expect(queueTally([])).toEqual({ total: 0, running: 0, review: 0, answered: 0 });
   });
 });

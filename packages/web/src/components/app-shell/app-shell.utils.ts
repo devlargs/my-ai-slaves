@@ -7,10 +7,10 @@ export function routeFromHash(hash: string): Route {
   return NAV.some((n) => n.route === r) ? (r as Route) : "queue";
 }
 
-/** The queue's size, and how many of its tasks are running, waiting for review or answered. */
-export function queueTally(tasks: readonly { status: TaskStatus; mode: TaskMode }[]): QueueTally {
+/** The queue's size (a repo's backlog isn't on it), and how many of its tasks are running, waiting for review or answered. */
+export function queueTally(tasks: readonly { status: TaskStatus; mode: TaskMode; backlog?: boolean }[]): QueueTally {
   return {
-    total: tasks.length,
+    total: tasks.filter((t) => !t.backlog).length,
     running: tasks.filter((t) => t.status === "running").length,
     review: tasks.filter((t) => t.status === "needs-review" && !isAnswered(t)).length,
     answered: tasks.filter(isAnswered).length,

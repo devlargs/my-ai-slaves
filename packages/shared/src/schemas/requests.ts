@@ -277,6 +277,10 @@ export type PauseTaskRequest = z.infer<typeof PauseTaskRequest>;
 export const PinTaskRequest = z.object({ pinned: z.boolean() });
 export type PinTaskRequest = z.infer<typeof PinTaskRequest>;
 
+/** POST /api/tasks/:id/backlog: put a draft in its repo's backlog (true) or back with the drafts (false). */
+export const BacklogTaskRequest = z.object({ backlog: z.boolean() });
+export type BacklogTaskRequest = z.infer<typeof BacklogTaskRequest>;
+
 /** PUT /api/queue/pause: pause (true) or resume (false) the whole queue. */
 export const PauseQueueRequest = z.object({ paused: z.boolean() });
 export type PauseQueueRequest = z.infer<typeof PauseQueueRequest>;

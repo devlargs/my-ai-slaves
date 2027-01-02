@@ -165,6 +165,8 @@ export const api = {
   /** Back to the composer: the task becomes a draft in its place (stopped first if it runs). */
   editTask: (id: string) => request<TaskView>("POST", `/tasks/${enc(id)}/edit`),
   queueDraft: (id: string) => request<TaskView>("POST", `/tasks/${enc(id)}/queue`),
+  /** Put a draft in its repo's backlog (true) or back on the Queue page as a draft (false). */
+  setBacklog: (id: string, backlog: boolean) => request<Ok>("POST", `/tasks/${enc(id)}/backlog`, { backlog }),
   restoreTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/restore`),
   retryTask: (id: string) => request<unknown>("POST", `/tasks/${enc(id)}/retry`),
   replyTask: (id: string, message: string, attachmentIds: string[] = [], promptIds: string[] = [], mode?: TaskMode, skills: string[] = []) =>

@@ -1,6 +1,7 @@
 import type { TaskView } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
-import { editable, queuedReply, replyCancellable, replyNote, reorderTasks, sortableIds, taskRepos } from "@/pages/queue/queue-list.utils";
+import { canGoToBacklog, editable, queuedReply, replyCancellable, replyNote, reorderTasks, sortableIds, taskRepos } from "@/pages/queue/queue-list.utils";
+import { withoutBacklog } from "@/pages/queue/queue-page.utils";
 
 const task = (id: string, status = "pending", fields: Partial<TaskView> = {}): TaskView =>
   ({ id, status, replies: [], pendingReply: null, repo: "r", extraRepos: [], ...fields }) as unknown as TaskView;
@@ -41,6 +42,21 @@ describe("queue list utils", () => {
 
   it("reorders by ids, dropping unknown ones", () => {
     expect(reorderTasks([task("a"), task("b")], ["b", "x", "a"]).map((t) => t.id)).toEqual(["b", "a"]);
+  });
+
+  it("keeps the tasks an order doesn't name (the backlog)", () => {
+    expect(reorderTasks([task("a"), task("later", "draft", { backlog: true }), task("b")], ["b", "a"]).map((t) => t.id)).toEqual(["b", "a", "later"]);
+  });
+
+  it("offers the backlog for a repo's draft that isn't in the composer", () => {
+    expect(canGoToBacklog(task("a", "draft"), false)).toBe(true);
+    expect(canGoToBacklog(task("a", "draft"), true)).toBe(false);
+    expect(canGoToBacklog(task("a", "draft", { repo: "_none" }), false)).toBe(false);
+    expect(canGoToBacklog(task("a", "pending"), false)).toBe(false);
+  });
+
+  it("leaves the backlog out of the Queue page", () => {
+    expect(withoutBacklog([task("a", "draft"), task("b", "draft", { backlog: true })]).map((t) => t.id)).toEqual(["a"]);
   });
 
   it("lists every repo of a task, main first", () => {

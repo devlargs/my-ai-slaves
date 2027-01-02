@@ -7,7 +7,9 @@ import type {
   RemoteHost,
   Repo,
   RepoView,
+  TaskView,
 } from "@my-ai-slaves/shared";
+import { promptCount } from "@/pages/queue/drafts";
 import { LABEL_SUFFIX, type LabelCount, NO_LABEL, REMOTE_PROVIDERS, type RepoLock } from "./repos.types";
 
 /** Repos by name, case-insensitive and with numbers in order ("repo-2" before "repo-10"). */
@@ -146,4 +148,14 @@ export function errorText(e: unknown): string {
 /** An example folder path for the placeholder, in this computer's style. */
 export function examplePath(machine: string): string {
   return machine === "PC" ? "C:\\Users\\you\\code\\my-repo" : "/Users/you/code/my-repo";
+}
+
+/** The backlog items this repo keeps (those it's the main repo of), in queue order. */
+export const backlogOf = (tasks: TaskView[], repoId: string): TaskView[] =>
+  tasks.filter((t) => t.backlog && t.repo === repoId);
+
+/** What a backlog item carries besides its message: "2 prompts", "1 file". */
+export function backlogContents(task: TaskView): string[] {
+  const count = (n: number, what: string) => (n === 0 ? [] : [`${n} ${what}${n === 1 ? "" : "s"}`]);
+  return [...count(promptCount(task), "prompt"), ...count(task.attachments.length, "file")];
 }

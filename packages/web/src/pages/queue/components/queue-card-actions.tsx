@@ -1,9 +1,9 @@
 import type { TaskView } from "@my-ai-slaves/shared";
-import { CheckCheckIcon, PencilIcon, PlayIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, CheckCheckIcon, PencilIcon, PlayIcon, RotateCcwIcon, SendIcon, XIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api, attempt } from "@/lib/api";
-import { editable, replyCancellable } from "../queue-list.utils";
+import { canGoToBacklog, editable, replyCancellable } from "../queue-list.utils";
 import { DiscardTaskButton } from "./discard-task-button";
 import { PinTaskButton } from "./pin-task-button";
 
@@ -19,7 +19,7 @@ const quiet = (run: () => void) => (e: MouseEvent) => {
   run();
 };
 
-/** The card's column of icon buttons: pin, edit, queue a draft, stop, resume, cancel a reply, retry, finish, discard. */
+/** The card's column of icon buttons: pin, edit, queue a draft, add it to the backlog, stop, resume, cancel a reply, retry, finish, discard. */
 export function QueueCardActions({ task, current, onOpenDraft }: QueueCardActionsProps) {
   const draft = task.status === "draft";
   return (
@@ -53,6 +53,17 @@ export function QueueCardActions({ task, current, onOpenDraft }: QueueCardAction
           onClick={quiet(() => void attempt(api.queueDraft(task.id)))}
         >
           <SendIcon />
+        </Button>
+      )}
+      {canGoToBacklog(task, current) && (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title="Add to backlog: off the queue, kept for later in the repo's Backlogs tab"
+          aria-label={`Add ${task.title} to backlog`}
+          onClick={quiet(() => void attempt(api.setBacklog(task.id, true)))}
+        >
+          <ArchiveIcon />
         </Button>
       )}
       {task.status === "running" && (

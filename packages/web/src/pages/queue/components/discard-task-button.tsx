@@ -24,7 +24,7 @@ export function DiscardTaskButton({ task, withLabel = false }: DiscardTaskButton
         title={`Discard “${task.title}”?`}
         description={
           task.status === "draft" ? (
-            <p>Deletes the draft. It never ran, so nothing is kept in History.</p>
+            <p>Deletes {task.backlog ? "it from the backlog" : "the draft"}. It never ran, so nothing is kept in History.</p>
           ) : (
             <p>
               {task.status === "running" ? "Stops the run, then " : "This "}

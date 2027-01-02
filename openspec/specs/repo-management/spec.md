@@ -166,7 +166,7 @@ An unreachable repo SHALL show a warning icon with the reason, "Tasks for it wai
 - **THEN** the repo is re-checked at once and its card updates
 
 ### Requirement: Remove a repository
-The user SHALL be able to remove a repo after confirming. Removing SHALL unregister it, delete its repo prompts file, and stop its running scripts, and SHALL NOT touch the repository on disk. A repo used by any task on the queue (as main or other repo) SHALL NOT be removed; the refusal SHALL list those tasks.
+The user SHALL be able to remove a repo after confirming. Removing SHALL unregister it, delete its repo prompts file, and stop its running scripts, and SHALL NOT touch the repository on disk. A repo used by any task on the queue or in a backlog (as main or other repo) SHALL NOT be removed; the refusal SHALL list those tasks.
 
 #### Scenario: Remove
 - **WHEN** the user removes a repo with no queued tasks
@@ -175,6 +175,10 @@ The user SHALL be able to remove a repo after confirming. Removing SHALL unregis
 #### Scenario: Tasks still queued
 - **WHEN** the user removes a repo that has a pending task
 - **THEN** removal is refused, naming the task and its status, and its running scripts keep running
+
+#### Scenario: Items still in the backlog
+- **WHEN** the user removes a repo that has a backlog item
+- **THEN** removal is refused, naming the item as backlog and pointing to the Backlogs tab
 
 ### Requirement: Repos page layout
 Repo cards SHALL start collapsed each time the page opens, except repos with a script running, and SHALL offer Expand all / Collapse all. A collapsed card SHALL show the name, labels, SSH host, path, base branch and account chain. A link to `#/repos?repo=<id>` SHALL expand and scroll to that repo. Hidden repos SHALL NOT be listed (see visibility). This is the List view; the page also has a Grid view ("Repos page views").
@@ -266,7 +270,7 @@ The periodic reachability check SHALL run every minute while a window of the app
 - **THEN** the periodic check doesn't contact it
 
 ### Requirement: Tabs on an opened repo
-An expanded repo card SHALL show one of four tabs at a time: Repo prompts, Scripts, GitHub issues and Settings (name, labels, base branch, account chain, committer and, for a local repo, its folder). Repo prompts SHALL be picked first. The Repo prompts and Scripts tabs SHALL show how many the repo has where there is room (from 640 px wide). Switching tabs SHALL keep unsaved edits. A field that is saved with a button SHALL show that button only while the field differs from what is saved.
+An expanded repo card SHALL show one of five tabs at a time: Repo prompts, Scripts, Backlogs (`repo-backlog`), GitHub issues and Settings (name, labels, base branch, account chain, committer and, for a local repo, its folder). Repo prompts SHALL be picked first. Switching tabs SHALL keep unsaved edits. A field that is saved with a button SHALL show that button only while the field differs from what is saved.
 
 #### Scenario: Open a repo
 - **WHEN** the user opens repo `app`, which has 2 repo prompts
@@ -279,3 +283,14 @@ An expanded repo card SHALL show one of four tabs at a time: Repo prompts, Scrip
 #### Scenario: Nothing to save
 - **WHEN** the user opens the Settings tab and changes nothing
 - **THEN** no Save button shows next to the name or the base branch
+
+### Requirement: Repo tab counts and narrow screens
+The Repo prompts, Scripts and Backlogs tabs SHALL show how many the repo has where there is room (from 640 px wide). Every tab SHALL be reachable from 320 px wide.
+
+#### Scenario: Backlog count
+- **WHEN** the user opens repo `app`, which has 3 backlog items, in a wide window
+- **THEN** its Backlogs tab is marked 3
+
+#### Scenario: Narrow window
+- **WHEN** the window is 320 px wide
+- **THEN** the tabs show no counts and the row scrolls sideways to the ones that don't fit

@@ -12,6 +12,9 @@ import {
 import { taskRepos } from "./queue-list.utils";
 import { STATUS_LABELS } from "./queue-page.types";
 
+/** The tasks the Queue page is about: all but the drafts kept in a repo's backlog. */
+export const withoutBacklog = (tasks: TaskView[]): TaskView[] => tasks.filter((t) => !t.backlog);
+
 /**
  * The task to open when the open one left the queue: the one that was next in line (or the one before it
  * if it was last), skipping drafts (they open in the composer). Null with nothing left; undefined when the

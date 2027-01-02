@@ -18,6 +18,7 @@ import {
   queueRepoCounts,
   shownQueue,
   toggleLatest,
+  withoutBacklog,
 } from "./queue-page.utils";
 
 export interface QueuePageState {
@@ -50,7 +51,9 @@ export interface QueuePageState {
 }
 
 export function useQueuePage(): QueuePageState {
-  const tasks = useStore((s) => s.tasks);
+  const allTasks = useStore((s) => s.tasks);
+  // Memoized: the effects below run when the list changes.
+  const tasks = useMemo(() => withoutBacklog(allTasks), [allTasks]);
   const tasksLoaded = useStore((s) => s.tasksLoaded);
   // A task sent here from another page (a reply from History) opens straight away.
   const [opened] = useState(takeTaskToOpen);

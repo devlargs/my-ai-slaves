@@ -10,6 +10,7 @@ import {
   type DataFolderUsage,
   DiscardRequest,
   PauseQueueRequest,
+  BacklogTaskRequest,
   PinTaskRequest,
   PauseTaskRequest,
   GitBranchRequest,
@@ -530,6 +531,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   app.post("/api/tasks/:id/pin", async (req) => {
     await queue.setPinned(params(req).id, parseBody(PinTaskRequest, req.body).pinned);
+    return { ok: true };
+  });
+  app.post("/api/tasks/:id/backlog", async (req) => {
+    await queue.setBacklog(params(req).id, parseBody(BacklogTaskRequest, req.body).backlog);
     return { ok: true };
   });
   app.post("/api/tasks/:id/keep-running", async (req) => {

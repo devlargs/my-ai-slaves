@@ -1,7 +1,9 @@
-import type { Committer, GithubIssueStatus, RemoteHost, Repo, RepoView } from "@my-ai-slaves/shared";
+import type { Committer, GithubIssueStatus, RemoteHost, Repo, RepoView, TaskView } from "@my-ai-slaves/shared";
 import { describe, expect, it } from "vitest";
 import { NO_LABEL } from "../src/pages/repos/repos.types";
 import {
+  backlogContents,
+  backlogOf,
   collectLabels,
   committerText,
   errorText,
@@ -204,5 +206,25 @@ describe("errorText / examplePath", () => {
   it("gives a path in this computer's style", () => {
     expect(examplePath("PC")).toBe("C:\\Users\\you\\code\\my-repo");
     expect(examplePath("Mac")).toBe("/Users/you/code/my-repo");
+  });
+});
+
+describe("backlog", () => {
+  const item = (id: string, fields: Partial<TaskView> = {}): TaskView =>
+    ({ id, repo: "app", backlog: true, promptIds: [], repoPromptIds: null, extraRepos: [], attachments: [], ...fields }) as unknown as TaskView;
+
+  it("lists the items whose main repo it is, not its other drafts", () => {
+    const tasks = [
+      item("a"),
+      item("draft", { backlog: undefined }),
+      item("web", { repo: "web", extraRepos: [{ repo: "app", promptIds: [] }] }),
+      item("b"),
+    ];
+    expect(backlogOf(tasks, "app").map((t) => t.id)).toEqual(["a", "b"]);
+  });
+
+  it("says what an item carries", () => {
+    expect(backlogContents(item("a"))).toEqual([]);
+    expect(backlogContents(item("a", { promptIds: ["p"], repoPromptIds: ["q"], attachments: [{}] as TaskView["attachments"] }))).toEqual(["2 prompts", "1 file"]);
   });
 });

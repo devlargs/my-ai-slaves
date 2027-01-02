@@ -40,7 +40,8 @@ The same Workbench, one pane at a time. Checked at 320 / 375 / 414 / 768px, on m
   ("← Queue", "← History").
 - The commit graph dialog swaps its three panes with Branches / Graph / Details tabs.
 - Single-column pages drop to 16px gutters; rows of actions wrap as a group, labels never wrap.
-- Nothing scrolls sideways except wide data that says so (the statistics table, diffs, the graph toolbar).
+- Nothing scrolls sideways except wide data that says so (the statistics table, diffs, the graph toolbar) and an opened
+  repo's tab row on phones.
 
 ## Theme: Coral (light + dark: follows the OS, or the System / Light / Dark switch in the sidebar footer)
 

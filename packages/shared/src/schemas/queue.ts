@@ -172,6 +172,8 @@ export const Task = z.object({
   paused: z.literal(true).optional(),
   /** Pinned by you (needs-review only): listed first and locked until unpinned. Absent = not pinned. */
   pinned: z.boolean().optional(),
+  /** A draft kept for later in its main repo's backlog, off the Queue page (drafts only). Absent = on the queue. */
+  backlog: z.literal(true).optional(),
   createdAt: timestampNow(),
   updatedAt: timestampNow(),
 });

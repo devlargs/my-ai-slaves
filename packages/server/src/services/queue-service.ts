@@ -1242,6 +1242,20 @@ export class QueueService {
     await this.publish();
   }
 
+  /** Keep a draft for later in its repo's backlog (off the Queue page), or put it back with the drafts. */
+  async setBacklog(id: string, backlog: boolean): Promise<void> {
+    await this.updateTask(id, (t) => {
+      if (!backlog) {
+        delete t.backlog; // absent = on the queue, so a draft moved back looks as it did before
+        return;
+      }
+      if (t.status !== "draft") throw conflict("Only a draft can be added to the backlog.");
+      if (t.repo === NO_REPO) throw conflict("A draft with no repository has no backlog to go to.");
+      t.backlog = true;
+    });
+    await this.publish();
+  }
+
   /** You're done with it: off the queue, into History as done. Nothing in the repo is touched. */
   async markFinished(id: string): Promise<void> {
     let task: Task | undefined;

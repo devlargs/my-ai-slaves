@@ -574,9 +574,10 @@ export class RepoService {
     await this.get(id);
     const tasks = (await this.stores.queue.read()).tasks.filter((t) => t.repo === id || t.extraRepos.some((x) => x.repo === id));
     if (tasks.length) {
-      const names = tasks.map((t) => `"${t.title}" (${t.status})`).join(", ");
+      const names = tasks.map((t) => `"${t.title}" (${t.backlog ? "backlog" : t.status})`).join(", ");
+      const where = tasks.some((t) => t.backlog) ? "on the Queue page or in the Backlogs tab" : "on the Queue page";
       throw conflict(
-        `"${id}" still has ${tasks.length} task(s) in the queue: ${names}. Mark them finished or discard them on the Queue page first.`,
+        `"${id}" still has ${tasks.length} task(s) in the queue: ${names}. Mark them finished or discard them ${where} first.`,
       );
     }
   }

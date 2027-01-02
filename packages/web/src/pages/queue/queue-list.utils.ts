@@ -1,4 +1,4 @@
-import type { TaskView } from "@my-ai-slaves/shared";
+import { NO_REPO, type TaskView } from "@my-ai-slaves/shared";
 
 /** A message sent too soon can go back to the composer until the conversation has moved on (a reply). */
 export const editable = (task: TaskView): boolean =>
@@ -27,10 +27,18 @@ export function sortableIds(tasks: TaskView[], reorderable: boolean): Set<string
   return new Set(reorderable ? tasks.filter((t) => t.status === "pending").map((t) => t.id) : []);
 }
 
-/** The tasks in a new order (`ids`), dropping ids no longer in the list. */
+/** A draft its repo can keep for later: not one in the composer (unsaved edits), nor one with no repo to keep it. */
+export const canGoToBacklog = (task: TaskView, current: boolean): boolean =>
+  task.status === "draft" && !current && task.repo !== NO_REPO;
+
+/** The tasks in a new order (`ids`), dropping ids no longer in the list; tasks not ordered (the backlog) follow. */
 export function reorderTasks(tasks: TaskView[], ids: string[]): TaskView[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  return ids.map((id) => byId.get(id)).filter((t): t is TaskView => Boolean(t));
+  const ordered = new Set(ids);
+  return [
+    ...ids.map((id) => byId.get(id)).filter((t): t is TaskView => Boolean(t)),
+    ...tasks.filter((t) => !ordered.has(t.id)),
+  ];
 }
 
 /** Every repo a task works in (main first). */
